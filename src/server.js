@@ -7,7 +7,7 @@ import { declaresVite, startVite } from "./vite.js";
 import { Queue } from "./queue.js";
 import { createDraft } from "./draft.js";
 import { existsSync, readFileSync } from "node:fs";
-import { createHost, loopback, openBrowser } from "./host.js";
+import { createHost, loopback, openBrowser, reachable } from "./host.js";
 import pkg from "../package.json" with { type: "json" };
 const server = new McpServer({ name: pkg.name, version: pkg.version });
 let session,
@@ -60,11 +60,12 @@ tool(
     if (session) {
       if (root !== session.root || upstream?.origin !== session.upstream)
         throw Error("Close current project first");
-      if (browser) openBrowser(session.url + "#od=" + session.token);
+      const link = session.url + "#od=" + session.token;
+      if (browser) openBrowser(link);
       return {
         status: "open",
         mode: session.mode,
-        url: session.url,
+        url: browser ? session.url : link,
         draft: session.draft?.root,
       };
     }
@@ -80,7 +81,15 @@ tool(
             root +
             ". Start the project's dev server and pass its local url.",
         );
+      if (upstream && !(await reachable(upstream)))
+        throw Error(
+          "Nothing answers at " +
+            upstream.origin +
+            ". Start the dev server, then call open_design again.",
+        );
       if (mode !== "proxy") draft = createDraft(root);
+      const pending = draft?.review().files ?? [];
+      queue.draft = draft ? pending.length : null;
       host =
         mode === "vite"
           ? await startVite(root, draft.root, queue, token)
@@ -102,6 +111,8 @@ tool(
         mode,
         draft: draft?.root,
         url: browser ? url : url + "#od=" + token,
+        // A resumed draft carries edits from an earlier session that are not applied yet.
+        ...(draft?.resumed && pending.length && { resumed: pending }),
       };
     } catch (e) {
       session = null;
@@ -157,6 +168,8 @@ tool(
   { ...fields, success: z.boolean().default(true) },
   ({ id, feedback, success }) => {
     session.queue.update(id, feedback, success ? "done" : "failed");
+    if (session.draft)
+      session.queue.draft = session.draft.review().files.length;
     return { ok: true };
   },
 );
@@ -184,7 +197,9 @@ tool(
       )
     )
       throw Error("Finish pending edits first");
-    return session.draft.apply(revision);
+    const result = session.draft.apply(revision);
+    session.queue.draft = 0;
+    return result;
   },
 );
 tool("close_design", "Stop preview, keeping any unapplied draft", {}, close);

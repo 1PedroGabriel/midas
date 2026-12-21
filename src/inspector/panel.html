@@ -31,17 +31,17 @@
     </button>
   </header>
   <nav>
-    <button id="browse" title="Alt + N">
+    <button id="browse" title="Alt + N" aria-pressed="false">
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path
           d="M8 10V5a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a8 8 0 0 1-14 5l-4-7a2 2 0 0 1 3-2l3 3Z"
         /></svg
       >{{browse}}</button
-    ><button id="pick" class="on" title="Alt + I">
+    ><button id="pick" class="on" title="Alt + I" aria-pressed="true">
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M4 3l16 10-7 1-4 7Z" /></svg
       >{{inspect}}</button
-    ><button id="crop" title="Alt + R">
+    ><button id="crop" title="Alt + R" aria-pressed="false">
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M3 7h14v14M7 3v14h14" /></svg
       >{{crop}}
@@ -96,8 +96,9 @@
         </details>
       </div>
     </div>
-    <div id="jobs" aria-live="polite"></div>
+    <div id="jobs"></div>
     <p id="notice" role="status"></p>
+    <p id="draft" role="status" hidden></p>
     <div id="composer">
       <div id="changes"></div>
       <textarea

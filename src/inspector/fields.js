@@ -55,7 +55,10 @@ export function buildFields($, change) {
       input.id = prop;
       input.autocomplete = "off";
       input.spellcheck = false;
+      input.setAttribute("aria-label", t(prop));
       const apply = (v) => {
+        // Bare numbers mean pixels where a length is expected, as in design tools.
+        if (/^-?\d*\.?\d+$/.test(v) && !CSS.supports(prop, v)) v = v + "px";
         if (v && (!CSS.supports(prop, v) || /url\s*\(|\\/i.test(v))) {
           input.setAttribute("aria-invalid", "true");
           return;

@@ -40,6 +40,8 @@ export class Queue {
   jobs = new Map();
   listeners = new Set();
   selection = null;
+  // Files changed in the draft, shown in the panel; null when there is no draft.
+  draft = null;
   wake() {
     for (const f of [...this.listeners]) f();
   }
@@ -94,8 +96,11 @@ export class Queue {
       });
       this.wake();
     }
-    if (m.action === "cancel") this.update(m.id, "Cancelado", "cancelled");
-    return [...this.jobs.values()].map(({ selection, ...rest }) => rest);
+    if (m.action === "cancel") this.update(m.id, "", "cancelled");
+    return {
+      jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
+      draft: this.draft,
+    };
   }
   middleware(token) {
     return async (req, res, next) => {

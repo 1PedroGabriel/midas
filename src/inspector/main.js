@@ -169,9 +169,12 @@ function mount() {
     redo = [];
     before = false;
     $("edit").hidden = !items.length;
+    $("parent").disabled = !items.some(
+      (n) => n.parentElement && n.parentElement !== document.body,
+    );
     $("vector").hidden =
       !items.length || !items.every((n) => n instanceof SVGElement);
-    $("send").disabled = !token || sending;
+    $("send").disabled = !token || sending || closed;
     $("prompt").placeholder = t(
       items.length ? "placeholder" : "placeholderPage",
     );
@@ -232,7 +235,11 @@ function mount() {
     () => original,
     select,
   );
-  const { rpc, error, start } = connect($, token);
+  let closed = false;
+  const { rpc, error, start } = connect($, token, () => {
+    closed = $("send").disabled = true;
+    $("browse").click();
+  });
   let timer;
   function sync() {
     if (token) {
@@ -246,7 +253,7 @@ function mount() {
   let retry;
   $("send").disabled = true;
   $("send").onclick = async () => {
-    if (sending || !token || (items.length && !reconcile())) return;
+    if (sending || closed || !token || (items.length && !reconcile())) return;
     // CSS tweaks alone are a valid request.
     const prompt =
       $("prompt").value.trim() ||
@@ -265,13 +272,15 @@ function mount() {
       await rpc({ ...data, id: retry.id });
       retry = null;
       if ($("prompt").value.trim() === prompt) $("prompt").value = "";
+      // The previewed CSS travelled with the request; the agent's edit replaces it.
+      if (Object.keys(changes).length) select(items);
       saveDraft();
       $("notice").textContent = "";
     } catch (e) {
       error(e);
     } finally {
       sending = false;
-      $("send").disabled = false;
+      $("send").disabled = closed;
     }
   };
   if (token) {
@@ -279,5 +288,13 @@ function mount() {
     if (document.readyState === "complete") restoreDraft();
     else window.addEventListener("load", () => restoreDraft(), { once: true });
     start();
-  } else $("notice").textContent = t("offline");
+  } else {
+    // Without a session this tab cannot send, so leave the app clickable.
+    $("notice").textContent = t("offline");
+    $("browse").click();
+  }
+  // A new session link pasted into this tab replaces the old token.
+  window.addEventListener("hashchange", () => {
+    if (/^#od=[a-f0-9]{64}$/.test(location.hash)) location.reload();
+  });
 }

@@ -52,8 +52,10 @@ export function attachPicker({
     mode = value;
     start = hover = null;
     $("cropBox").hidden = true;
-    for (const k of ["pick", "browse", "crop"])
+    for (const k of ["pick", "browse", "crop"]) {
       $(k).classList.toggle("on", k === mode);
+      $(k).setAttribute("aria-pressed", String(k === mode));
+    }
     if (mode === "crop") $("info").textContent = t("cropping");
   }
   for (const k of ["pick", "browse", "crop"]) $(k).onclick = () => setMode(k);
@@ -98,24 +100,26 @@ export function attachPicker({
         if (type === "pointerup" && start) {
           const a = region(e);
           setMode("pick");
-          select(
-            [...document.querySelectorAll("body *")].filter((n) => {
-              if (n === host) return false;
-              if (n.ownerSVGElement && isIcon(n.ownerSVGElement)) return false;
-              const b = visible(n);
-              if (
-                !b ||
-                b.x < a.x ||
-                b.y < a.y ||
-                b.x + b.width > a.x + a.width ||
-                b.y + b.height > a.y + a.height
-              )
-                return false;
-              return n.contains(
-                hitTarget(b.x + b.width / 2, b.y + b.height / 2, host),
-              );
-            }),
-          );
+          // Outermost elements only: a card counts once, not once per nested child.
+          const kept = [];
+          for (const n of document.querySelectorAll("body *")) {
+            if (n === host || kept.some((k) => k.contains(n))) continue;
+            if (n.ownerSVGElement && isIcon(n.ownerSVGElement)) continue;
+            const b = visible(n);
+            if (
+              !b ||
+              b.x < a.x ||
+              b.y < a.y ||
+              b.x + b.width > a.x + a.width ||
+              b.y + b.height > a.y + a.height
+            )
+              continue;
+            if (
+              n.contains(hitTarget(b.x + b.width / 2, b.y + b.height / 2, host))
+            )
+              kept.push(n);
+          }
+          select(kept);
         } else if (type === "pointerup" && mode === "pick" && target) {
           select(
             e.shiftKey
@@ -133,14 +137,21 @@ export function attachPicker({
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.key === "Escape" && mode !== "browse") {
-        setMode("browse");
-        select([]);
+      // Keys typed into the page belong to the app; only the panel owns Esc and Ctrl+Enter.
+      const inPanel = e.composedPath().includes(host);
+      if (e.key === "Escape" && !inPanel) {
+        if (mode === "crop") setMode("pick");
+        else if (selection().length) select([]);
         return;
       }
-      if (e.altKey && ["i", "r", "n"].includes(e.key))
-        setMode({ i: "pick", r: "crop", n: "browse" }[e.key]);
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") $("send").click();
+      // e.code, because Option+letter on macOS changes e.key.
+      const shortcut = { KeyI: "pick", KeyR: "crop", KeyN: "browse" }[e.code];
+      if (e.altKey && shortcut) {
+        e.preventDefault();
+        setMode(shortcut);
+      }
+      if (inPanel && (e.ctrlKey || e.metaKey) && e.key === "Enter")
+        $("send").click();
       if (
         mode !== "browse" &&
         !e.composedPath().includes(host) &&

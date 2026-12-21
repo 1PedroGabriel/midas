@@ -11,6 +11,7 @@ import { Queue } from "../src/queue.js";
 import { instrument, instrumentHtml } from "../src/instrument.js";
 import { createHost } from "../src/host.js";
 import { toHex } from "../src/inspector/fields.js";
+import { createDraft } from "../src/draft.js";
 
 test("JSX elements get source and component", () => {
   const src = instrument("function Card(){return <button/>}", "Card.tsx");
@@ -149,4 +150,32 @@ test("proxy injects HTML only, rewrites redirects and survives bad encodings", a
 
 test("plugin manifests match package.json version", () => {
   execFileSync(process.execPath, ["scripts/sync-version.js", "--check"]);
+});
+
+test("an unapplied draft resumes and follows untouched originals", () => {
+  const project = fs.mkdtempSync(join(os.tmpdir(), "od-draft-"));
+  fs.writeFileSync(join(project, "a.css"), "a{}");
+  fs.writeFileSync(join(project, "b.css"), "b{}");
+  try {
+    const first = createDraft(project);
+    fs.writeFileSync(join(first.root, "a.css"), "a{color:red}");
+    assert(first.close().draft, "pending edits keep the draft");
+    fs.writeFileSync(join(project, "b.css"), "b{margin:0}");
+    const second = createDraft(project);
+    assert.equal(second.resumed, true);
+    assert.deepEqual(second.review().files, ["a.css"]);
+    assert.equal(
+      fs.readFileSync(join(second.root, "b.css"), "utf8"),
+      "b{margin:0}",
+    );
+    second.apply(second.review().revision);
+    assert.equal(
+      fs.readFileSync(join(project, "a.css"), "utf8"),
+      "a{color:red}",
+    );
+    assert.deepEqual(second.close(), {});
+    assert(!fs.existsSync(join(project, ".open-designer-drafts")));
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
 });

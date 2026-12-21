@@ -22,7 +22,15 @@ try {
     }),
   );
   assert.equal((await client.listTools()).tools.length, 9);
-  const { url } = await call("open_design", {
+  await assert.rejects(
+    call("open_design", {
+      project: fixture,
+      url: "http://127.0.0.1:1",
+      browser: false,
+    }),
+    /Nothing answers/,
+  );
+  const { url, draft } = await call("open_design", {
     browser: false,
     project: process.env.OD_PROJECT || fixture,
   });
@@ -205,6 +213,15 @@ try {
       ),
     );
     await click(first);
+    // Keys typed in the app or the prompt never clear work or send by accident.
+    await btn("background-color").fill("#00ff00");
+    await btn("prompt").fill("draft text");
+    await btn("prompt").press("Escape");
+    assert.equal(await ui.locator(".chip").count(), 1);
+    await p.locator("input[placeholder='Search project']").focus();
+    await p.keyboard.press("Control+Enter");
+    await p.waitForTimeout(150);
+    assert.equal((await call("get_pending_requests")).length, 0);
     const pending = call("wait_for_request", { seconds: 10 });
     await btn("prompt").fill("Aumente o contraste");
     const submittedAt = performance.now();
@@ -222,10 +239,16 @@ try {
     await btn("jobs")
       .getByText(/Recebido/)
       .waitFor();
+    assert.equal(await ui.locator(".chip").count(), 0);
+    fs.writeFileSync(resolve(draft, "notes.txt"), "pending");
     await call("finish_request", { id, feedback: "Terminado" });
     await btn("jobs")
       .getByText(/Terminado/)
       .waitFor();
+    await btn("draft")
+      .getByText(/1 file changed in the draft/)
+      .waitFor();
+    fs.rmSync(resolve(draft, "notes.txt"));
     await btn("prompt").fill("Segundo pedido");
     await p.reload();
     await btn("jobs")
@@ -370,6 +393,8 @@ try {
   }
   assert.deepEqual(errors, []);
   await call("close_design");
+  await ui.locator("#status").getByText("Closed").waitFor({ timeout: 10000 });
+  assert(await ui.locator("#send").isDisabled());
   if (!process.env.OD_PROJECT) {
     const project = fs.mkdtempSync(resolve("tests/fixture/.batch-test-"));
     try {

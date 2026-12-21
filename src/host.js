@@ -42,6 +42,23 @@ export function loopback(url) {
   return u;
 }
 
+const bare = (u) => u.hostname.replace(/^\[|\]$/g, "");
+
+// A TCP connect is enough: an HTTP probe could time out on a dev server's first compile.
+export function reachable(u) {
+  return new Promise((ok) => {
+    const s = net.connect(u.port || 80, bare(u));
+    const done = (up) => {
+      s.destroy();
+      ok(up);
+    };
+    s.setTimeout(3000);
+    s.once("connect", () => done(true));
+    s.once("error", () => done(false));
+    s.once("timeout", () => done(false));
+  });
+}
+
 // One local origin for overlay, bridge and app: either a reverse proxy in front of any dev server or a static file server.
 export async function createHost({ queue, token, upstream, root }) {
   const bridge = queue.middleware(token);

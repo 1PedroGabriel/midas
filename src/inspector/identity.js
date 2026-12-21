@@ -19,11 +19,12 @@ function source(el) {
   for (const [, url, line, col] of String(f?._debugStack?.stack).matchAll(
     /(https?:\/\/[^\s()]+):(\d+):(\d+)/g,
   ))
-    if (!url.includes("/node_modules/"))
+    if (!url.includes("node_modules"))
       try {
-        return clip(
-          "~" + new URL(url).pathname.slice(1) + ":" + line + ":" + col,
-        );
+        const path = new URL(url).pathname;
+        // Bundled chunks (Next/Turbopack, webpack) name no source file: better no answer than a wrong one.
+        if (/^\/(_next|static|assets)\//.test(path)) return null;
+        return clip("~" + path.slice(1) + ":" + line + ":" + col);
       } catch {}
   const file = el.__vueParentComponent?.type?.__file;
   return file ? clip(file) : null;
