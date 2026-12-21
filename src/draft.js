@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 const ignored = new Set([
   ".git",
@@ -14,18 +15,67 @@ const ignored = new Set([
   "coverage",
   ".vite",
   ".next",
+  ".nuxt",
+  ".output",
+  ".svelte-kit",
+  ".turbo",
+  ".parcel-cache",
   ".cache",
-  ".od-test",
+  ".venv",
+  "venv",
+  "__pycache__",
 ]);
+const skipped = (key) =>
+  key
+    .split(/[\\/]/)
+    .some((n) => ignored.has(n) || n.startsWith(".env") || n === ".npmrc");
 const hash = (data) => createHash("sha256").update(data).digest("hex");
+
+// Files git would keep: tracked plus untracked, minus .gitignore. Null outside a work tree.
+function gitFiles(root) {
+  try {
+    return execFileSync(
+      "git",
+      ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 },
+    )
+      .toString()
+      .split("\0")
+      .filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+// Copying costs per file, so build output and caches must stay out of the draft.
+function copyProject(root, copyTo) {
+  const list = gitFiles(root);
+  if (!list) return scan(root, copyTo);
+  const files = new Map(),
+    made = new Set();
+  for (const rel of list) {
+    if (skipped(rel)) continue;
+    const path = join(root, rel);
+    // Deleted-but-tracked entries and symlinks are left out, as in a walk.
+    if (!fs.lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+    const key = relative(root, path),
+      target = join(copyTo, key);
+    files.set(key, hash(fs.readFileSync(path)));
+    if (!made.has(dirname(target))) {
+      fs.mkdirSync(dirname(target), { recursive: true });
+      made.add(dirname(target));
+    }
+    fs.copyFileSync(path, target);
+  }
+  return files;
+}
 
 function scan(root, copyTo) {
   const files = new Map();
   function visit(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const name = entry.name;
-      if (ignored.has(name) || name.startsWith(".env") || name === ".npmrc")
-        continue;
+      if (skipped(name)) continue;
       const path = join(dir, name),
         key = relative(root, path);
       if (entry.isSymbolicLink()) {
@@ -53,8 +103,12 @@ export function createDraft(project) {
     throw Error("Invalid draft directory");
   if (created)
     fs.writeFileSync(join(base, ".gitignore"), "*\n", { flag: "wx" });
-  const root = fs.mkdtempSync(join(base, "session-"));
-  const baseline = scan(project, root);
+  // A stable path keeps tool caches keyed by root (Vite) warm across sessions.
+  const stable = join(base, "session");
+  const root = fs.existsSync(stable)
+    ? fs.mkdtempSync(join(base, "session-"))
+    : (fs.mkdirSync(stable), stable);
+  const baseline = copyProject(project, root);
   function review() {
     for (const dir of [base, root])
       if (fs.lstatSync(dir).isSymbolicLink())

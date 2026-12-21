@@ -718,7 +718,7 @@
   // src/inspector/connection.js
   var IDLE_MS = 15e3;
   function connect($, token) {
-    let last = "", busy = false, rev;
+    let last = "", busy = false, live = false, rev;
     const queuedAt = /* @__PURE__ */ new Map();
     async function rpc(message) {
       const res = await fetch("/__open_designer", {
@@ -735,6 +735,7 @@
       if (next !== null && rev !== void 0 && next !== rev) location.reload();
       rev = next;
       const jobs = await res.json();
+      live = jobs.some((j) => ["queued", "active"].includes(j.status));
       $("status").textContent = "";
       $("status").setAttribute("data-online", "");
       idle(jobs);
@@ -792,7 +793,10 @@
         busy = false;
       }
     }
-    return { rpc, error, poll };
+    function start() {
+      poll().finally(() => setTimeout(start, live ? 400 : 2e3));
+    }
+    return { rpc, error, start };
   }
 
   // src/inspector/main.js
@@ -842,15 +846,17 @@
       const context = original.map((item, i) => {
         const geometry = describe(items[i]);
         const key = JSON.stringify([item.source, item.styles, item.variables]);
-        const repeat = seen.has(key);
+        const brief = seen.has(key) || i >= 3;
         seen.add(key);
         return {
           ...item,
           path: geometry.path,
           box: geometry.box,
-          scroll: geometry.scroll,
-          styles: repeat ? {} : item.styles,
-          variables: repeat ? {} : item.variables
+          scroll: brief ? [] : geometry.scroll,
+          styles: brief ? {} : item.styles,
+          variables: brief ? {} : item.variables,
+          parents: brief ? [] : item.parents,
+          related: brief ? [] : item.related
         };
       });
       return {
@@ -988,7 +994,7 @@
       () => original,
       select
     );
-    const { rpc, error, poll } = connect($, token);
+    const { rpc, error, start } = connect($, token);
     let timer;
     function sync() {
       if (token) {
@@ -1031,8 +1037,7 @@
       $("send").disabled = false;
       if (document.readyState === "complete") restoreDraft();
       else window.addEventListener("load", () => restoreDraft(), { once: true });
-      poll();
-      setInterval(poll, 1500);
+      start();
     } else $("notice").textContent = t("offline");
   }
 })();

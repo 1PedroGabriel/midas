@@ -5,6 +5,7 @@ const IDLE_MS = 15000;
 export function connect($, token) {
   let last = "",
     busy = false,
+    live = false,
     rev;
   const queuedAt = new Map();
   async function rpc(message) {
@@ -23,6 +24,7 @@ export function connect($, token) {
     if (next !== null && rev !== undefined && next !== rev) location.reload();
     rev = next;
     const jobs = await res.json();
+    live = jobs.some((j) => ["queued", "active"].includes(j.status));
     $("status").textContent = "";
     $("status").setAttribute("data-online", "");
     idle(jobs);
@@ -87,5 +89,9 @@ export function connect($, token) {
       busy = false;
     }
   }
-  return { rpc, error, poll };
+  // Poll fast while a request is in flight, slowly when idle.
+  function start() {
+    poll().finally(() => setTimeout(start, live ? 400 : 2000));
+  }
+  return { rpc, error, start };
 }

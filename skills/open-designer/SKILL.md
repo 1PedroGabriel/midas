@@ -20,24 +20,25 @@ Use the open-designer MCP tools in this conversation. Never spawn another agent.
 
 ## Wait loop
 
-- Keep the turn active and call `wait_for_request` with `seconds` 15. It returns as soon as a request arrives.
+- Keep the turn active and call `wait_for_request` with `seconds` 25. It returns as soon as a request arrives, and the panel already shows it as in progress.
 - On `idle`, wait again without posting a message.
 - After a client interruption, check `get_pending_requests` and resume when the user asks.
 - On `closed` or when the user stops, call `close_design` if still open and report any retained draft path.
 
 ## Each request
 
-1. Acknowledge the change and target in chat right away, as a progress message, before reading files. Never claim a queued request was posted as a user message.
-2. Send a short confirmation to the browser with `send_feedback` and the request `id`.
-3. Locate the target:
+Keep tool calls per request to a minimum: each one costs the user a model round trip.
+
+1. Acknowledge the change and target in chat in one line, as a progress message, then start working in the same turn. Never claim a queued request was posted as a user message.
+2. Locate the target:
    - No selected items means the whole page.
    - `source` is `file:line:column`. A leading `~` means approximate compiled coordinates: find it by file, component and markup.
    - A null `source` means no metadata: search by classes, text and structure.
    - Verify coordinates against the current code. For `instance` scope, preserve siblings and use a stable item key; ask if it is ambiguous. Never treat a DOM index as a permanent identifier without verifying it.
    - `changes` holds CSS the user previewed; apply it in the project's styling approach.
-4. Check `get_pending_requests` for cancellation before writing.
-5. Edit with normal client permissions, verify, then call `finish_request` with the `id`, `success` and brief feedback.
-6. Report the result in chat and return to `wait_for_request`.
+3. Right before writing, send one short progress note with `send_feedback` and the request `id`. If it fails because the request was cancelled, stop without writing.
+4. Edit with normal client permissions, verify, then call `finish_request` with the `id`, `success` and brief feedback.
+5. Report the result in chat in one or two lines and return to `wait_for_request`.
 
 ## Apply
 

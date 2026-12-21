@@ -2,6 +2,8 @@ import { relative, isAbsolute, resolve, dirname } from "node:path";
 import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { homedir } from "node:os";
+import { createHash } from "node:crypto";
 import { instrument } from "./instrument.js";
 
 const configs = ["js", "mjs", "ts", "cjs", "mts", "cts"].map(
@@ -90,7 +92,13 @@ export async function startVite(root, draftRoot, queue, token) {
   const vite = await createServer({
     root: draftRoot,
     configFile: configFile ?? false,
-    cacheDir: resolve(draftRoot, "node_modules/.vite"),
+    // Each session gets a new draft; a per-project cache keeps dependency pre-bundling warm.
+    cacheDir: resolve(
+      homedir(),
+      ".open-designer",
+      "vite-cache",
+      createHash("sha256").update(root).digest("hex").slice(0, 16),
+    ),
     envDir: root,
     mode: "design",
     logLevel: "silent",

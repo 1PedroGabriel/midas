@@ -72,15 +72,18 @@ function mount() {
     const context = original.map((item, i) => {
       const geometry = describe(items[i]);
       const key = JSON.stringify([item.source, item.styles, item.variables]);
-      const repeat = seen.has(key);
+      // Full context for the first items only: big selections stay cheap for the model to read.
+      const brief = seen.has(key) || i >= 3;
       seen.add(key);
       return {
         ...item,
         path: geometry.path,
         box: geometry.box,
-        scroll: geometry.scroll,
-        styles: repeat ? {} : item.styles,
-        variables: repeat ? {} : item.variables,
+        scroll: brief ? [] : geometry.scroll,
+        styles: brief ? {} : item.styles,
+        variables: brief ? {} : item.variables,
+        parents: brief ? [] : item.parents,
+        related: brief ? [] : item.related,
       };
     });
     return {
@@ -229,7 +232,7 @@ function mount() {
     () => original,
     select,
   );
-  const { rpc, error, poll } = connect($, token);
+  const { rpc, error, start } = connect($, token);
   let timer;
   function sync() {
     if (token) {
@@ -275,7 +278,6 @@ function mount() {
     $("send").disabled = false;
     if (document.readyState === "complete") restoreDraft();
     else window.addEventListener("load", () => restoreDraft(), { once: true });
-    poll();
-    setInterval(poll, 1500);
+    start();
   } else $("notice").textContent = t("offline");
 }
