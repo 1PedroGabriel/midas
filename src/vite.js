@@ -1,72 +1,31 @@
-import ts from "typescript";
-import { relative, isAbsolute } from "node:path";
-import { readFileSync } from "node:fs";
+import { relative, isAbsolute, resolve, dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { instrument } from "./instrument.js";
 
-export function instrument(code, file) {
-  const src = ts.createSourceFile(
-    file,
-    code,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  );
-  const edits = [];
-  function visit(n, component) {
-    if (ts.isFunctionLike(n) || ts.isClassDeclaration(n)) {
-      const name = n.name?.getText(src) || n.parent?.name?.getText(src);
-      if (name && /^[A-Z]\w*$/.test(name)) component = name;
-    }
-    if (
-      (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) &&
-      /^[a-z][\w-]*$/.test(n.tagName.getText(src))
-    ) {
-      const { line, character } = src.getLineAndCharacterOfPosition(
-        n.getStart(src),
-      );
-      edits.push([
-        n.tagName.end,
-        ' data-od-source="' +
-          encodeURIComponent(file) +
-          ":" +
-          (line + 1) +
-          ":" +
-          (character + 1) +
-          '"' +
-          (component ? ' data-od-component="' + component + '"' : ""),
-      ]);
-    }
-    ts.forEachChild(n, (c) => visit(c, component));
-  }
-  visit(src);
-  for (const [i, s] of edits.reverse())
-    code = code.slice(0, i) + s + code.slice(i);
-  return code;
+const configs = ["js", "mjs", "ts", "cjs", "mts", "cts"].map(
+  (ext) => "vite.config." + ext,
+);
+
+function viteEntry(root) {
+  try {
+    return createRequire(resolve(root, "package.json")).resolve(
+      "vite/package.json",
+    );
+  } catch {}
 }
-// shortcut: regex scan, not a full HTML parser; tags inside attribute values get skipped only when quoted cleanly.
-export function instrumentHtml(html, file) {
-  const skip = /^(html|head|meta|link|title|base|script|style|template)$/i;
-  let pos = 0,
-    line = 1,
-    lineStart = 0;
-  return html.replace(
-    /<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1\s*>|<([a-z][\w-]*)(?=[\s/>])/gi,
-    (m, block, name, at) => {
-      if (!name || skip.test(name)) return m;
-      for (; pos < at; pos++)
-        if (html[pos] === "\n") (line++, (lineStart = pos + 1));
-      return (
-        m +
-        ' data-od-source="' +
-        encodeURIComponent(file) +
-        ":" +
-        line +
-        ":" +
-        (at - lineStart + 1) +
-        '"'
-      );
-    },
+
+// The app must declare Vite itself: a copy hoisted by a monorepo root is not enough.
+export function declaresVite(root, pkg) {
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  return (
+    Boolean(deps.vite || configs.some((f) => existsSync(resolve(root, f)))) &&
+    Boolean(viteEntry(root))
   );
 }
+
+// Public plugin: `vite --mode design` injects the overlay and tags JSX sources.
 export default function designer() {
   let root;
   return {
@@ -103,4 +62,52 @@ export default function designer() {
       return { code: instrument(code, file), map: null };
     },
   };
+}
+
+// Vite mode: the project's own Vite serves the draft copy with the bridge and plugin added.
+export async function startVite(root, draftRoot, queue, token) {
+  const { createServer } = await import(
+    pathToFileURL(resolve(dirname(viteEntry(root)), "dist/node/index.js")).href
+  );
+  const bridge = {
+    name: "designer-bridge",
+    enforce: "pre",
+    configureServer(s) {
+      s.middlewares.use(queue.middleware(token));
+    },
+    configResolved(c) {
+      if (
+        c.server.host !== "127.0.0.1" ||
+        c.server.https ||
+        c.server.middlewareMode ||
+        c.server.hmr?.port ||
+        c.server.hmr?.host
+      )
+        throw Error("Requires local HTTP Vite with default HMR");
+    },
+  };
+  const configFile = configs.map((f) => resolve(root, f)).find(existsSync);
+  const vite = await createServer({
+    root: draftRoot,
+    configFile: configFile ?? false,
+    cacheDir: resolve(draftRoot, "node_modules/.vite"),
+    envDir: root,
+    mode: "design",
+    logLevel: "silent",
+    plugins: [bridge, designer()],
+    server: {
+      host: "127.0.0.1",
+      port: 5173,
+      strictPort: false,
+      cors: false,
+      open: false,
+    },
+  });
+  try {
+    await vite.listen();
+  } catch (e) {
+    await vite.close();
+    throw e;
+  }
+  return { url: vite.resolvedUrls.local[0], close: () => vite.close() };
 }

@@ -18,7 +18,8 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | `src/setup.js` | Merges MCP entries and the skill into each agent's user (or `--project`) configuration. Refuses symlinks and foreign entries, writes atomically. |
 | `src/server.js` | MCP tools. Picks the mode, owns one session, one host and one queue. |
 | `src/host.js` | Static server and reverse proxy. Injects `/__open_designer/overlay.js` into HTML, forwards WebSocket upgrades (HMR), and bumps `X-OD-Rev` on file changes in static mode. |
-| `src/vite.js` | Vite plugin. Adds `data-od-source="file:line:col"` and `data-od-component` to native JSX/TSX elements; `instrumentHtml` does the same for static HTML. |
+| `src/vite.js` | Vite plugin and the Vite-mode dev server. |
+| `src/instrument.js` | Adds `data-od-source="file:line:col"` (and `data-od-component` for JSX) to native JSX/TSX and static HTML elements. |
 | `src/queue.js` | Validates browser messages with Zod and holds up to 100 jobs. |
 | `src/draft.js` | Working copy under `.open-designer-drafts/` with reviewed, conflict-checked batch apply. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |

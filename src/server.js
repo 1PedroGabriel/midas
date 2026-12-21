@@ -1,11 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { randomBytes } from "node:crypto";
-import { createRequire } from "node:module";
-import { resolve, dirname } from "node:path";
-import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import { z } from "zod";
-import designer from "./vite.js";
+import { declaresVite, startVite } from "./vite.js";
 import { Queue } from "./queue.js";
 import { createDraft } from "./draft.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -33,79 +31,19 @@ async function close() {
   await old?.close();
   return { status: "closed", ...old?.draft?.close() };
 }
-function viteEntry(root) {
-  try {
-    return createRequire(resolve(root, "package.json")).resolve(
-      "vite/package.json",
-    );
-  } catch {}
-}
-const viteConfigs = ["js", "mjs", "ts", "cjs", "mts", "cts"].map(
-  (ext) => "vite.config." + ext,
-);
-// Vite only when this app declares it: a copy hoisted by a monorepo root is not enough.
 // Static only for plain folders: an index.html next to a dev script belongs to a bundler.
 function detectMode(root) {
   let pkg = {};
   try {
     pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   } catch {}
-  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-  const declared =
-    deps.vite || viteConfigs.some((f) => existsSync(resolve(root, f)));
-  if (declared && viteEntry(root)) return "vite";
+  if (declaresVite(root, pkg)) return "vite";
   if (
     existsSync(resolve(root, "index.html")) &&
     !pkg.scripts?.dev &&
     !pkg.scripts?.start
   )
     return "static";
-}
-async function startVite(root, queue, token, draft) {
-  const { createServer } = await import(
-    pathToFileURL(resolve(dirname(viteEntry(root)), "dist/node/index.js")).href
-  );
-  const bridge = {
-    name: "designer-bridge",
-    enforce: "pre",
-    configureServer(s) {
-      s.middlewares.use(queue.middleware(token));
-    },
-    configResolved(c) {
-      if (
-        c.server.host !== "127.0.0.1" ||
-        c.server.https ||
-        c.server.middlewareMode ||
-        c.server.hmr?.port ||
-        c.server.hmr?.host
-      )
-        throw Error("Requires local HTTP Vite with default HMR");
-    },
-  };
-  const configFile = viteConfigs.map((f) => resolve(root, f)).find(existsSync);
-  const vite = await createServer({
-    root: draft.root,
-    configFile: configFile ?? false,
-    cacheDir: resolve(draft.root, "node_modules/.vite"),
-    envDir: root,
-    mode: "design",
-    logLevel: "silent",
-    plugins: [bridge, designer()],
-    server: {
-      host: "127.0.0.1",
-      port: 5173,
-      strictPort: false,
-      cors: false,
-      open: false,
-    },
-  });
-  try {
-    await vite.listen();
-  } catch (e) {
-    await vite.close();
-    throw e;
-  }
-  return { url: vite.resolvedUrls.local[0], close: () => vite.close() };
 }
 tool(
   "open_design",
@@ -145,7 +83,7 @@ tool(
       if (mode !== "proxy") draft = createDraft(root);
       host =
         mode === "vite"
-          ? await startVite(root, queue, token, draft)
+          ? await startVite(root, draft.root, queue, token)
           : await createHost({ queue, token, upstream, root: draft?.root });
       const { url } = host;
       if (new URL(url).hostname !== "127.0.0.1") throw Error("Invalid host");

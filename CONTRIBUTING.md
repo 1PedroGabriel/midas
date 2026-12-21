@@ -1,15 +1,32 @@
 # Contributing
 
-Edit `inspector/` for browser behavior, styles and markup. Run `npm run inspector` to regenerate `overlay.js`; `npm test`, `npm run design` and `npm run bundle` do this automatically. Commit the generated file so GitHub installs stay in sync.
+## Layout
 
-`tests/fixture/` is the React and TypeScript app used by the browser suite. `tests/` also holds the integration and installation suites. The release ZIP and npm package omit `tests/`.
+| Path | Contents |
+| --- | --- |
+| `cli.js` | Package and plugin entry: prepares the runtime, then serves or installs |
+| `src/` | Runtime modules, see [ARCHITECTURE.md](ARCHITECTURE.md) |
+| `src/inspector/` | Browser overlay source; `npm run inspector` bundles it into `src/overlay.js` |
+| `skills/open-designer/` | Agent skill installed next to the MCP entry |
+| `tests/unit.js` | Fast checks without a browser (`node:test`) |
+| `tests/browser.js` | End-to-end MCP and overlay suite against `tests/fixture/` |
+| `tests/integration.js`, `tests/download.js` | Installer and URL install in isolated profiles |
+| `scripts/` | Overlay build, packaging and manifest version sync |
+| Root manifests | `plugin.json`, `mcp*.json`, `.claude-plugin/`, `.cursor-plugin/`, `.agents/` are read by each agent's plugin system and must stay at the root |
 
-Use Node 22.13+ and `npm ci`. Install Chromium with `npx playwright install chromium` on Linux and macOS, or use Edge on Windows. Run `npm test`, `npm run test:integration`, `npm run build` and `npm run bundle`, then `npm run test:download` to exercise URL installation in an isolated user profile. The integration test installs a separate Vite project and needs npm registry access.
+## Workflow
+
+Use Node 22.13+ and `npm ci`. Install Chromium with `npx playwright install chromium` on Linux and macOS, or use Edge on Windows.
+
+- `npm run design` opens the fixture with the inspector.
+- `npm run test:unit` for quick checks, `npm test` for unit plus browser.
+- `npm run test:integration`, `npm run build`, `npm run bundle`, then `npm run test:download` before a release. The integration test needs npm registry access.
+- `npx prettier --check src tests scripts cli.js` must pass. `src/overlay.js` is generated: edit `src/inspector/` and commit the rebuilt file so GitHub installs stay in sync.
 
 Keep browser input untrusted. Never start another model process or embed credentials. Add tests for changed behavior. Do not include personal paths, application data or local credentials in reports.
 
 ## Releasing
 
-1. Bump `version` in `package.json`, `plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.cursor-plugin/plugin.json`.
-2. Push a tag `vX.Y.Z`. The release workflow tests, bundles, publishes `release/open-designer.tgz` to npm and attaches the ZIP and tarball to a GitHub release.
-3. Publish only the bundled tarball. It carries the lockfile as `runtime-lock.json`, which the installer needs; a plain `npm publish` from the root is blocked.
+1. `npm version <patch|minor|major>` bumps `package.json`, syncs the plugin manifests and tags `vX.Y.Z`.
+2. `git push --follow-tags`. The release workflow runs the full check matrix, publishes `release/open-designer.tgz` to npm and attaches the ZIP and tarball to a GitHub release. It needs the `NPM_TOKEN` secret.
+3. Publish only the bundled tarball: it carries the lockfile as `runtime-lock.json`, which the installer needs. A plain `npm publish` from the root is blocked.

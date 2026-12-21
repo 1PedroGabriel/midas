@@ -36,12 +36,14 @@
     "prebundle": "node scripts/build-inspector.js",
     "design": "vite tests/fixture --mode design --host 127.0.0.1 --open",
     "dev": "vite tests/fixture",
-    "test": "node tests/browser.js",
+    "test": "node --test tests/unit.js && node tests/browser.js",
     "build": "vite build tests/fixture",
     "bundle": "node scripts/pack.js",
     "test:integration": "node tests/integration.js",
     "test:download": "node tests/download.js --source && node tests/download.js",
-    "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/open-designer.tgz')\""
+    "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/open-designer.tgz')\"",
+    "test:unit": "node --test tests/unit.js",
+    "version": "node scripts/sync-version.js && git add plugin.json .claude-plugin .cursor-plugin"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -55,9 +57,9 @@
     "fflate": "^0.8.4",
     "playwright": "1.65.2",
     "prettier": "^3.10.3",
-    "vite": "7.3.6",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "vite": "7.3.6"
   },
   "bin": {
     "open-designer": "cli.js"

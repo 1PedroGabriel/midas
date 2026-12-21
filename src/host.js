@@ -4,7 +4,7 @@ import zlib from "node:zlib";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { resolve, sep, extname, relative } from "node:path";
-import { instrumentHtml } from "./vite.js";
+import { instrumentHtml } from "./instrument.js";
 
 const overlayPath = "/__open_designer/overlay.js";
 const tag = '<script type="module" src="' + overlayPath + '"></script>';

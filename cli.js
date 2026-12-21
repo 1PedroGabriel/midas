@@ -29,9 +29,16 @@ const files = [
   "package.json",
   lock,
   // Runtime modules only: the inspector ships prebuilt in src/overlay.js.
-  ...["server", "host", "vite", "queue", "draft", "setup", "overlay"].map(
-    (m) => "src/" + m + ".js",
-  ),
+  ...[
+    "server",
+    "host",
+    "vite",
+    "instrument",
+    "queue",
+    "draft",
+    "setup",
+    "overlay",
+  ].map((m) => "src/" + m + ".js"),
   "skills/open-designer/SKILL.md",
 ];
 const hash = createHash("sha256");
