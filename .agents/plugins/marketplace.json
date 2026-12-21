@@ -1,0 +1,20 @@
+{
+  "name": "designer-tools",
+  "interface": {
+    "displayName": "Designer Tools"
+  },
+  "plugins": [
+    {
+      "name": "open-designer",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+export function attachPanel(ui, $, panel) {
+  let drag;
+  $("fold").onclick = () => {
+    $("body").hidden = !$("body").hidden;
+    $("fold").textContent = $("body").hidden ? "+" : "−";
+    clamp();
+  };
+  const positionKey = "od:panel-position";
+  let position;
+  try {
+    const saved = JSON.parse(localStorage.getItem(positionKey));
+    if (
+      Array.isArray(saved) &&
+      saved.length === 2 &&
+      saved.every(Number.isFinite)
+    )
+      position = saved;
+  } catch {}
+  function clamp() {
+    if (!position) {
+      panel.style.removeProperty("inset");
+      return;
+    }
+    const [x, y] = position;
+    panel.style.inset =
+      Math.max(4, Math.min(y, innerHeight - panel.offsetHeight - 4)) +
+      "px auto auto " +
+      Math.max(4, Math.min(x, innerWidth - panel.offsetWidth - 4)) +
+      "px";
+  }
+  function remember() {
+    try {
+      localStorage.setItem(positionKey, JSON.stringify(position ?? null));
+    } catch {}
+  }
+  function expand(wide) {
+    panel.style.setProperty("--panel-width", wide ? "468px" : "396px");
+    $("expand").setAttribute("aria-pressed", String(wide));
+    $("expand").title = wide ? "Reduzir painel" : "Ampliar painel";
+    $("expand").setAttribute("aria-label", $("expand").title);
+    clamp();
+  }
+  expand(sessionStorage.getItem("od:roomy") === "true");
+  $("expand").onclick = () => {
+    const wide = $("expand").getAttribute("aria-pressed") !== "true";
+    sessionStorage.setItem("od:roomy", String(wide));
+    expand(wide);
+  };
+  new ResizeObserver(() => clamp()).observe(panel);
+  window.addEventListener("resize", () => clamp());
+  const header = ui.querySelector("header");
+  header.ondblclick = (e) => {
+    if (e.target.closest("button")) return;
+    position = undefined;
+    remember();
+    clamp();
+  };
+  $("grip").onkeydown = (e) => {
+    const step = e.shiftKey ? 40 : 10;
+    const delta = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    }[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    position = [panel.offsetLeft + delta[0], panel.offsetTop + delta[1]];
+    clamp();
+    remember();
+  };
+  header.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0 || e.target.closest("button")) return;
+    header.setAttribute("data-moving", "");
+    drag = [e.clientX - panel.offsetLeft, e.clientY - panel.offsetTop];
+    header.setPointerCapture(e.pointerId);
+  };
+  header.onpointermove = (e) => {
+    if (drag) {
+      position = [e.clientX - drag[0], e.clientY - drag[1]];
+      clamp();
+    }
+  };
+  header.onlostpointercapture = () => {
+    drag = null;
+    header.removeAttribute("data-moving");
+    if (position) position = [panel.offsetLeft, panel.offsetTop];
+    remember();
+  };
+}

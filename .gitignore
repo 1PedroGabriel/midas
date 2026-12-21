@@ -1,0 +1,15 @@
+node_modules/
+.npm-cache/
+dist/
+release/
+*.tgz
+*.zip
+*.log
+.env*
+!.env.example
+aponta.json
+open-designer.json
+.od-test/
+playwright-report/
+test-results/
+.DS_Store

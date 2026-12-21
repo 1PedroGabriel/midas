@@ -1,0 +1,15 @@
+{
+  "name": "open-designer",
+  "version": "0.3.0",
+  "description": "Visual design mode for any local web app, with edits sent to the active conversation.",
+  "mcpServers": {
+    "open-designer": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CURSOR_PLUGIN_ROOT}/cli.js",
+        "serve"
+      ]
+    }
+  }
+}

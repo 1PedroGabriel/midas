@@ -1,0 +1,14 @@
+{
+  "name": "designer-tools",
+  "owner": {
+    "name": "Open Designer contributors"
+  },
+  "plugins": [
+    {
+      "name": "open-designer",
+      "version": "0.3.0",
+      "description": "Visual design mode for any local web app, with edits sent to the active conversation.",
+      "source": "./"
+    }
+  ]
+}

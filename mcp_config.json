@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "open-designer": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/cli.js",
+        "serve"
+      ]
+    }
+  }
+}

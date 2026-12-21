@@ -1,0 +1,74 @@
+{
+  "name": "open-designer",
+  "description": "Visual design mode for any local web app: select elements, preview CSS and send scoped edits to your coding agent (Claude Code, Codex, Cursor, Antigravity).",
+  "version": "0.3.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/1PedroGabriel/open-designer.git"
+  },
+  "homepage": "https://github.com/1PedroGabriel/open-designer#readme",
+  "bugs": "https://github.com/1PedroGabriel/open-designer/issues",
+  "keywords": [
+    "design",
+    "visual-editing",
+    "inspector",
+    "mcp",
+    "claude-code",
+    "codex",
+    "cursor",
+    "vite",
+    "react",
+    "devtools"
+  ],
+  "type": "module",
+  "exports": "./index.js",
+  "files": [
+    "index.js",
+    "overlay.js",
+    "server.js",
+    "queue.js",
+    "draft.js",
+    "host.js",
+    "cli.js",
+    "setup.js",
+    "skills",
+    "LICENSE"
+  ],
+  "scripts": {
+    "inspector": "node scripts/build-inspector.js",
+    "predesign": "node scripts/build-inspector.js",
+    "pretest": "node scripts/build-inspector.js",
+    "prebundle": "node scripts/build-inspector.js",
+    "design": "vite tests/fixture --mode design --host 127.0.0.1 --open",
+    "dev": "vite tests/fixture",
+    "test": "node tests/browser.js",
+    "build": "vite build tests/fixture",
+    "bundle": "node scripts/pack.js",
+    "test:integration": "node tests/integration.js",
+    "test:download": "node tests/download.js --source && node tests/download.js",
+    "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/open-designer.tgz')\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "jsonc-parser": "^3.3.1",
+    "smol-toml": "^1.9.1",
+    "typescript": "5.9.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "fflate": "^0.8.4",
+    "playwright": "1.65.2",
+    "prettier": "^3.10.3",
+    "vite": "7.3.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "bin": {
+    "open-designer": "cli.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
