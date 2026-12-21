@@ -1,7 +1,13 @@
 import fs from "node:fs";
-import { join, delimiter, dirname, resolve, isAbsolute } from "node:path";
+import {
+  join,
+  delimiter,
+  dirname,
+  resolve,
+  isAbsolute,
+  basename,
+} from "node:path";
 import { homedir } from "node:os";
-import { createRequire } from "node:module";
 import { parse, modify, applyEdits } from "jsonc-parser";
 import { parse as toml } from "smol-toml";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -13,8 +19,6 @@ const name = "open-designer",
   runtime = join(import.meta.dirname, "server.js");
 const server = { command: "node", args: [runtime] };
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
-const pkg = project ? JSON.parse(read("package.json") || "{}") : {};
-const deps = { ...pkg.dependencies, ...pkg.devDependencies };
 const codexHome =
   !project && process.env.CODEX_HOME && isAbsolute(process.env.CODEX_HOME)
     ? process.env.CODEX_HOME
@@ -59,24 +63,11 @@ if (!agents.length)
   );
 const configs = agents.map((a) => targets[a][0]);
 const skillDirs = [...new Set(agents.map((a) => targets[a][1]))];
-const pm =
-  pkg.packageManager?.split("@")[0] ||
-  Object.entries({
-    "pnpm-lock.yaml": "pnpm",
-    "yarn.lock": "yarn",
-    "bun.lock": "bun",
-    "bun.lockb": "bun",
-  }).find(([f]) => fs.existsSync(f))?.[1] ||
-  "npm";
-if (project) {
-  const framework =
-    ["react", "preact", "vue", "svelte", "solid-js"].find((k) => deps[k]) ||
-    "Vite";
-  console.log(framework, pm, process.platform);
-}
-if (project && !remove)
-  createRequire(join(root, "package.json")).resolve("vite/package.json");
-const skill = read(join(import.meta.dirname, "skills/open-designer/SKILL.md"));
+const packageRoot = dirname(import.meta.dirname);
+const skill = read(join(packageRoot, "skills", name, "SKILL.md"));
+// Runtimes before 0.3 kept server.js at the package root, later ones under src/.
+const runtimeRoot = (entry) =>
+  basename(dirname(entry)) === "src" ? dirname(dirname(entry)) : dirname(entry);
 const plans = [];
 for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
   for (const path of [
@@ -199,8 +190,8 @@ for (const dir of skillDirs) {
       return (
         skillDir === dir &&
         typeof entry === "string" &&
-        dirname(dirname(resolve(entry))) === dirname(import.meta.dirname) &&
-        old === read(join(dirname(entry), "skills", name, "SKILL.md"))
+        dirname(runtimeRoot(resolve(entry))) === dirname(packageRoot) &&
+        old === read(join(runtimeRoot(entry), "skills", name, "SKILL.md"))
       );
     });
     if (!managed) throw Error("Preserving customized skill " + file);
@@ -232,6 +223,6 @@ console.log(
 );
 if (cmd === "install" || cmd === "update") {
   console.log(
-    'Restart your agent, open a Vite project and ask: "Open Designer and wait for visual edits."',
+    'Restart your agent, open a web project and ask: "Open Designer and wait for visual edits."',
   );
 }

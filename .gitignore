@@ -7,7 +7,6 @@ release/
 *.log
 .env*
 !.env.example
-aponta.json
 open-designer.json
 .od-test/
 playwright-report/

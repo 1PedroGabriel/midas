@@ -5,12 +5,12 @@ import { createRequire } from "node:module";
 import { resolve, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import designer from "./index.js";
+import designer from "./vite.js";
 import { Queue } from "./queue.js";
 import { createDraft } from "./draft.js";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createHost, loopback, openBrowser } from "./host.js";
-import pkg from "./package.json" with { type: "json" };
+import pkg from "../package.json" with { type: "json" };
 const server = new McpServer({ name: pkg.name, version: pkg.version });
 let session,
   opening = false;
@@ -40,6 +40,27 @@ function viteEntry(root) {
     );
   } catch {}
 }
+const viteConfigs = ["js", "mjs", "ts", "cjs", "mts", "cts"].map(
+  (ext) => "vite.config." + ext,
+);
+// Vite only when this app declares it: a copy hoisted by a monorepo root is not enough.
+// Static only for plain folders: an index.html next to a dev script belongs to a bundler.
+function detectMode(root) {
+  let pkg = {};
+  try {
+    pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  } catch {}
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  const declared =
+    deps.vite || viteConfigs.some((f) => existsSync(resolve(root, f)));
+  if (declared && viteEntry(root)) return "vite";
+  if (
+    existsSync(resolve(root, "index.html")) &&
+    !pkg.scripts?.dev &&
+    !pkg.scripts?.start
+  )
+    return "static";
+}
 async function startVite(root, queue, token, draft) {
   const { createServer } = await import(
     pathToFileURL(resolve(dirname(viteEntry(root)), "dist/node/index.js")).href
@@ -61,9 +82,7 @@ async function startVite(root, queue, token, draft) {
         throw Error("Requires local HTTP Vite with default HMR");
     },
   };
-  const configFile = ["js", "mjs", "ts", "cjs", "mts", "cts"]
-    .map((ext) => resolve(root, "vite.config." + ext))
-    .find(existsSync);
+  const configFile = viteConfigs.map((f) => resolve(root, f)).find(existsSync);
   const vite = await createServer({
     root: draft.root,
     configFile: configFile ?? false,
@@ -116,18 +135,12 @@ tool(
     try {
       const token = randomBytes(32).toString("hex"),
         queue = new Queue();
-      const mode = upstream
-        ? "proxy"
-        : viteEntry(root)
-          ? "vite"
-          : existsSync(resolve(root, "index.html"))
-            ? "static"
-            : null;
+      const mode = upstream ? "proxy" : detectMode(root);
       if (!mode)
         throw Error(
-          "No Vite or index.html in " +
+          "No Vite app or plain index.html in " +
             root +
-            ". Start the project's dev server and pass its url.",
+            ". Start the project's dev server and pass its local url.",
         );
       if (mode !== "proxy") draft = createDraft(root);
       host =

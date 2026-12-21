@@ -1,22 +1,53 @@
 # Architecture
 
-A skill asks the active client to start a stdio MCP server. Each server owns one preview host and one in-memory queue. The host is Vite (project has Vite), a static file server over a draft copy (index.html, with HTML source positions and reload on change) or a loopback reverse proxy in front of a running dev server (overlay injected into HTML, WebSocket upgrades forwarded, no draft). The tool refuses a second project until close_design. Clients that pool MCP processes must keep only one active design conversation per process. The protocol has no portable conversation identity. No CLI agent is spawned.
+Open Designer is a stdio MCP server plus a browser overlay. The agent's own conversation does the work: no extra model process, API key or hosted service.
 
-1. open_design loads the trusted project's Vite through Node and starts local HTTP on 127.0.0.1 with an available port. Project configuration and plugins run with the agent's permissions. HTTPS, middleware mode and separate HMR hosts or ports are unsupported.
-2. index.js uses the TypeScript parser before JSX transforms in design serve mode. Native tags get relative source positions and a nearby component name when identifiable. The inspector identifies repeated elements by their DOM ancestry and sibling position. Reordering can change that path. Verify stable keys before editing.
-3. overlay.js renders in a shadow root. A fragment capability is removed from the URL and retained in tab session storage. Same-origin project scripts can access it. Use only trusted apps. POST /__open_designer checks loopback host, exact origin, bearer token, JSON content type, 128 KiB limit and Zod schema. The browser cannot run commands. Avoid sensitive values in prompts and class names.
-4. The inspector sends select, submit, poll and cancel. Request UUIDs deduplicate retries. Up to 100 jobs remain in memory. get_selection reads the latest snapshot. wait_for_request claims one queued item, get_pending_requests reports status, send_feedback and finish_request update the browser. Cancellation prevents further feedback. Browser reload recovers jobs while the server lives. Process restart clears state.
-5. cli.js prepares a versioned user cache from the lockfile with lifecycle scripts disabled. setup.js merges MCP entries and skills into the selected user profiles by default. Only --project targets workspace settings. Vite is resolved from the application at open_design time. The project needs no permanent Vite configuration changes.
+```
+agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin on 127.0.0.1)
+                         │                 ├─ Vite dev server      (project declares Vite)
+                         │                 ├─ static file server   (plain folder with index.html)
+                         │                 └─ reverse proxy        (any running dev server)
+                         └── Queue ◀──POST /__open_designer── overlay (src/overlay.js)
+```
+
+## Modules
+
+| File | Role |
+| --- | --- |
+| `cli.js` | Package entry. Copies the runtime into `~/.open-designer/runtime/<hash>`, installs production dependencies from the lockfile with scripts disabled, then runs `serve` or the installer. |
+| `src/setup.js` | Merges MCP entries and the skill into each agent's user (or `--project`) configuration. Refuses symlinks and foreign entries, writes atomically. |
+| `src/server.js` | MCP tools. Picks the mode, owns one session, one host and one queue. |
+| `src/host.js` | Static server and reverse proxy. Injects `/__open_designer/overlay.js` into HTML, forwards WebSocket upgrades (HMR), and bumps `X-OD-Rev` on file changes in static mode. |
+| `src/vite.js` | Vite plugin. Adds `data-od-source="file:line:col"` and `data-od-component` to native JSX/TSX elements; `instrumentHtml` does the same for static HTML. |
+| `src/queue.js` | Validates browser messages with Zod and holds up to 100 jobs. |
+| `src/draft.js` | Working copy under `.open-designer-drafts/` with reviewed, conflict-checked batch apply. |
+| `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
+
+## Modes
+
+`open_design` chooses in this order:
+
+1. **proxy** when a `url` is passed. Only loopback `http` URLs are accepted. Edits go to the project directly because the dev server serves the originals; there is no draft.
+2. **vite** when the project declares Vite (dependency or `vite.config.*`) and it resolves from the project. A copy hoisted by a monorepo root alone does not count.
+3. **static** when the folder has `index.html` and its `package.json` has no `dev` or `start` script.
+
+Otherwise the agent starts the project's dev server and retries with its URL.
+
+## Element identity
+
+Build-time attributes are the primary source, the same approach as Onlook (`data-oid`) and TanStack's source inspector (`data-tsd-source`). Without them (proxy mode), the overlay reads dev metadata: Svelte `__svelte_meta`, React 18 `_debugSource`, React 19 `_debugStack` (compiled coordinates, prefixed with `~`), and Vue `__file`. Repeated items are tracked by an app-provided `data-record-id` when present, otherwise by DOM path, which reordering can change.
+
+## Request flow
+
+The URL fragment carries a 256-bit token. The overlay moves it to tab session storage and strips it from the address bar. `POST /__open_designer` requires loopback host, exact origin, bearer token, JSON content type, a 128 KiB limit and the Zod schema. The browser can only queue requests and read their status; it cannot run commands.
+
+The agent long-polls `wait_for_request` in calls of up to 25 seconds, below common client tool timeouts. It reports with `send_feedback` and `finish_request`. A queued request nobody claims for 15 seconds shows a hint in the panel. This is the portable pattern; MCP elicitation and tasks are not yet supported widely enough to replace it.
 
 ## Boundaries
 
-The inspector uses viewport rectangles clipped against scroll ancestors and refreshed on animation frames. Rotations have axis-aligned bounds. Arbitrary clip paths, stacked native top-layer elements, cross-origin frames, closed shadow roots and virtualized elements removed from the DOM are not guaranteed. CSS previews are inline and temporary. Shared edits cover currently mounted elements. An application rerender may replace them.
-
-No background notification extension is required. The client owns tool approvals, idle limits and turn scheduling. Claude Channels has client-specific activation requirements. The portable flow uses bounded waits on every client.
-
-## References
-
-- [Codex packaging](https://developers.openai.com/plugins/build/plugins)
-- [Claude plugins](https://code.claude.com/docs/en/plugins-reference) and [Channels](https://code.claude.com/docs/en/channels)
-- [Cursor plugins](https://cursor.com/docs/plugins) and [MCP](https://cursor.com/docs/mcp)
-- [Antigravity plugins](https://antigravity.google/docs/build-plugins/) and [workspace MCP](https://antigravity.google/docs/mcp/?tab=cli)
+- One project per server process. Clients that pool MCP processes must keep one design conversation per process.
+- Same-origin page scripts can read the session token. Use trusted apps only.
+- A page CSP that only allows nonce scripts blocks the overlay in proxy mode.
+- Static mode does not copy `node_modules` into the draft.
+- Rectangles are clipped against scroll ancestors and refreshed every frame. Arbitrary clip paths, cross-origin frames, closed shadow roots and virtualized rows that leave the DOM are not guaranteed.
+- CSS previews are inline and temporary; an app rerender may replace them.

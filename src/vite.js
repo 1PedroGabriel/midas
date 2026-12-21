@@ -25,7 +25,7 @@ export function instrument(code, file) {
       );
       edits.push([
         n.tagName.end,
-        ' data-aponta="' +
+        ' data-od-source="' +
           encodeURIComponent(file) +
           ":" +
           (line + 1) +
@@ -56,7 +56,7 @@ export function instrumentHtml(html, file) {
         if (html[pos] === "\n") (line++, (lineStart = pos + 1));
       return (
         m +
-        ' data-aponta="' +
+        ' data-od-source="' +
         encodeURIComponent(file) +
         ":" +
         line +
@@ -92,7 +92,7 @@ export default function designer() {
     transform(code, id) {
       const file = relative(root, id).replaceAll("\\", "/");
       if (
-        code.includes(' data-aponta="') ||
+        code.includes(' data-od-source="') ||
         !/\.[jt]sx$/.test(file) ||
         file.startsWith("..") ||
         isAbsolute(file) ||

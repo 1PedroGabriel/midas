@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { visible, draw } from "./geometry.js";
 import { hitTarget, isIcon } from "./icons.js";
 export function attachPicker({
@@ -46,15 +47,14 @@ export function attachPicker({
     panel.toggleAttribute("data-browse", value === "browse");
     if (mode === "crop" && value !== "crop")
       $("info").textContent = selection().length
-        ? selection().length + " selecionados"
-        : "Clique para selecionar · Sem seleção vale a página";
+        ? t("selected", selection().length)
+        : t("idle");
     mode = value;
     start = hover = null;
     $("cropBox").hidden = true;
     for (const k of ["pick", "browse", "crop"])
       $(k).classList.toggle("on", k === mode);
-    if (mode === "crop")
-      $("info").textContent = "Arraste uma região · Esc cancela";
+    if (mode === "crop") $("info").textContent = t("cropping");
   }
   for (const k of ["pick", "browse", "crop"]) $(k).onclick = () => setMode(k);
   function region(e) {

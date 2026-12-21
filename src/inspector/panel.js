@@ -1,8 +1,11 @@
+import { t } from "./i18n.js";
 export function attachPanel(ui, $, panel) {
   let drag;
   $("fold").onclick = () => {
-    $("body").hidden = !$("body").hidden;
-    $("fold").textContent = $("body").hidden ? "+" : "−";
+    const folded = ($("body").hidden = !$("body").hidden);
+    $("fold").setAttribute("aria-expanded", String(!folded));
+    $("fold").title = t(folded ? "unfold" : "fold");
+    $("fold").setAttribute("aria-label", $("fold").title);
     clamp();
   };
   const positionKey = "od:panel-position";
@@ -36,7 +39,7 @@ export function attachPanel(ui, $, panel) {
   function expand(wide) {
     panel.style.setProperty("--panel-width", wide ? "468px" : "396px");
     $("expand").setAttribute("aria-pressed", String(wide));
-    $("expand").title = wide ? "Reduzir painel" : "Ampliar painel";
+    $("expand").title = t(wide ? "narrow" : "widen");
     $("expand").setAttribute("aria-label", $("expand").title);
     clamp();
   }

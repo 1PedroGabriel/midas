@@ -22,16 +22,10 @@
     "devtools"
   ],
   "type": "module",
-  "exports": "./index.js",
+  "exports": "./src/vite.js",
   "files": [
-    "index.js",
-    "overlay.js",
-    "server.js",
-    "queue.js",
-    "draft.js",
-    "host.js",
     "cli.js",
-    "setup.js",
+    "src",
     "skills",
     "LICENSE"
   ],

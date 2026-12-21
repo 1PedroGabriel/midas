@@ -5,11 +5,17 @@ import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 const pkg = JSON.parse(fs.readFileSync("package.json"));
+const expand = (f) =>
+  fs.statSync(f).isDirectory()
+    ? fs
+        .readdirSync(f, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => join(e.parentPath, e.name).replaceAll("\\", "/"))
+    : [f];
 const paths = [
-  ...pkg.files,
+  ...pkg.files.flatMap(expand),
   "package.json",
   "package-lock.json",
-  "skills/open-designer/SKILL.md",
   "plugin.json",
   "mcp.json",
   "mcp_config.json",
@@ -25,7 +31,6 @@ const paths = [
 ];
 const entries = {};
 for (const file of paths) {
-  if (file === "skills") continue;
   assert(!/^(playground|tests)\//.test(file));
   const bytes = fs.readFileSync(file);
   assert.doesNotMatch(

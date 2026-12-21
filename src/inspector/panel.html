@@ -1,0 +1,121 @@
+<div id="marks"></div>
+<div id="cropBox" hidden></div>
+<section aria-label="Open Designer">
+  <header title="{{move}}">
+    <span
+      id="grip"
+      tabindex="0"
+      role="button"
+      aria-label="{{grip}}"
+      title="{{gripHint}}"
+    ></span
+    ><b
+      ><svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M3 3l18 10-8 1-4 7Z" /></svg
+      >Open Designer</b
+    ><small id="status" role="status"></small
+    ><button id="expand" title="{{widen}}" aria-label="{{widen}}">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6" />
+      </svg></button
+    ><button
+      id="fold"
+      aria-label="{{fold}}"
+      title="{{fold}}"
+      aria-expanded="true"
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M5 12h14" />
+        <path class="plus" d="M12 5v14" />
+      </svg>
+    </button>
+  </header>
+  <nav>
+    <button id="browse" title="Alt + N">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M8 10V5a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a8 8 0 0 1-14 5l-4-7a2 2 0 0 1 3-2l3 3Z"
+        /></svg
+      >{{browse}}</button
+    ><button id="pick" class="on" title="Alt + I">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M4 3l16 10-7 1-4 7Z" /></svg
+      >{{inspect}}</button
+    ><button id="crop" title="Alt + R">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M3 7h14v14M7 3v14h14" /></svg
+      >{{crop}}
+    </button>
+  </nav>
+  <div id="body">
+    <div id="scroll">
+      <p id="info">{{idle}}</p>
+      <div id="edit" hidden>
+        <div class="row">
+          <button id="parent" title="{{parentTitle}}">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M6 8l6-5 6 5M12 3v12q0 4 4 4h4" /></svg
+            >{{parent}}</button
+          ><select aria-label="{{scope}}" id="scope">
+            <option value="instance">{{instance}}</option>
+            <option value="shared">{{shared}}</option>
+          </select>
+          <button id="undo" aria-label="{{undo}}" title="{{undo}} · Ctrl + Z">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M9 5 3 11l6 6M3 11h11q7 0 7 8" />
+            </svg></button
+          ><button
+            id="redo"
+            aria-label="{{redo}}"
+            title="{{redo}} · Ctrl + Shift + Z"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M15 5l6 6-6 6M21 11H10q-7 0-7 8" />
+            </svg></button
+          ><button
+            id="compare"
+            aria-pressed="false"
+            title="{{before}}"
+            aria-label="{{before}}"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+        </div>
+        <div id="fields"></div>
+        <details id="context">
+          <summary>{{details}}</summary>
+          <button id="save">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg
+            >{{export}}
+          </button>
+          <pre></pre>
+        </details>
+      </div>
+    </div>
+    <div id="jobs" aria-live="polite"></div>
+    <p id="notice" role="status"></p>
+    <div id="composer">
+      <div id="changes"></div>
+      <textarea
+        id="prompt"
+        rows="2"
+        maxlength="4000"
+        aria-label="{{request}}"
+        placeholder="{{placeholderPage}}"
+      ></textarea>
+      <footer>
+        <small>{{hint}}</small
+        ><button id="send" title="Ctrl + Enter">
+          {{send}}
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M12 20V4m-7 7 7-7 7 7" />
+          </svg>
+        </button>
+      </footer>
+    </div>
+  </div>
+</section>

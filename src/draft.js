@@ -1,4 +1,4 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { createHash } from "node:crypto";
 

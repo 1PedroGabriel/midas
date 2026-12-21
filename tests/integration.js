@@ -139,7 +139,10 @@ try {
   });
   run(process.execPath, [file("node_modules/vite/bin/vite.js"), "build"]);
   for (const f of fs.readdirSync(file("dist/assets")))
-    assert.doesNotMatch(read("dist/assets/" + f), /data-aponta|open-designer/);
+    assert.doesNotMatch(
+      read("dist/assets/" + f),
+      /data-od-source|open-designer/,
+    );
   invoke("uninstall");
   invoke("uninstall");
   assert.match(read(".mcp.json"), /existing/);

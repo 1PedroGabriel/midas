@@ -1,4 +1,4 @@
-import { attachExport, attachDraft } from "./draft.js";
+import { attachExport, attachDraft } from "./session.js";
 import styles from "./panel.css";
 import markup from "./panel.html";
 import {
@@ -9,18 +9,26 @@ import {
 } from "./identity.js";
 import { attachPanel } from "./panel.js";
 import { attachPicker } from "./picker.js";
-import { buildFields } from "./fields.js";
+import { buildFields, toHex } from "./fields.js";
 import { connect } from "./connection.js";
 import { isIcon, paintTargets } from "./icons.js";
+import { t, localize } from "./i18n.js";
 if (!document.querySelector("open-designer")) mount();
 function mount() {
   const host = document.createElement("open-designer");
   document.body.append(host);
   const ui = host.attachShadow({ mode: "open" });
-  ui.innerHTML = "<style>" + styles + "</style>" + markup;
+  ui.innerHTML = "<style>" + styles + "</style>" + localize(markup);
   const $ = (id) => ui.getElementById(id),
     panel = ui.querySelector("section");
-  const inputs = buildFields($, (prop, v) => {
+  let items = [],
+    original = [],
+    changes = {},
+    undo = [],
+    redo = [],
+    before = false,
+    restore = [];
+  function setChange(prop, v) {
     const next = { ...changes };
     if (v) next[prop] = v;
     else delete next[prop];
@@ -29,15 +37,9 @@ function mount() {
     changes = next;
     before = false;
     preview();
-  });
+  }
+  const inputs = buildFields($, setChange);
   const describe = (el) => describeElement(el, inputs);
-  let items = [],
-    original = [],
-    changes = {},
-    undo = [],
-    redo = [],
-    before = false,
-    restore = [];
   function reconcile() {
     if (!items.length) return false;
     const next = items.map((n, i) => {
@@ -51,7 +53,7 @@ function mount() {
     });
     if (next.includes(null)) {
       select([]);
-      $("info").textContent = "A lista mudou. Selecione o item novamente.";
+      $("info").textContent = t("listChanged");
       return false;
     }
     if (
@@ -68,8 +70,7 @@ function mount() {
   function payload() {
     const seen = new Set();
     const context = original.map((item, i) => {
-      const current = items[i];
-      const geometry = describe(current);
+      const geometry = describe(items[i]);
       const key = JSON.stringify([item.source, item.styles, item.variables]);
       const repeat = seen.has(key);
       seen.add(key);
@@ -105,7 +106,7 @@ function mount() {
           if (sources.has(key(n))) targets.add(n);
     if (!before)
       for (const target of targets)
-        for (const [k, v] of Object.entries(changes)) {
+        for (const [k, v] of Object.entries(changes))
           for (const n of paintTargets(target, k)) {
             restore.push([
               n,
@@ -115,27 +116,46 @@ function mount() {
             ]);
             n.style.setProperty(k, v, "important");
           }
-        }
-    $("compare").textContent = before ? "Ver depois" : "Ver antes";
+    $("compare").title = t(before ? "after" : "before");
+    $("compare").setAttribute("aria-label", $("compare").title);
+    $("compare").setAttribute("aria-pressed", String(before));
     $("undo").disabled = !undo.length;
     $("redo").disabled = !redo.length;
-    if (refresh && items.length)
+    if (items.length)
       for (const [k, input] of Object.entries(inputs)) {
-        const val = getComputedStyle(items[0]).getPropertyValue(k);
-        if (input.type === "color")
-          input.value =
-            "#" +
-            (val.match(/\d+/g) || ["0", "0", "0"])
-              .slice(0, 3)
-              .map((n) => Number(n).toString(16).padStart(2, "0"))
-              .join("");
-        else {
+        const val = getComputedStyle(items[0]).getPropertyValue(k).trim();
+        if (refresh) {
           input.value = changes[k] || "";
           input.placeholder = val;
+          input.removeAttribute("aria-invalid");
+        }
+        // Swatches follow the live preview, including named and var() colors.
+        if (input.swatch) {
+          const hex = toHex(val);
+          input.swatch.value = hex || "#ffffff";
+          input.swatch.toggleAttribute("data-transparent", !hex);
         }
       }
+    renderChanges();
     ui.querySelector("pre").textContent = JSON.stringify(payload(), null, 2);
     sync();
+  }
+  // Pending CSS shows above the prompt, so a request never carries hidden edits.
+  function renderChanges() {
+    $("changes").replaceChildren(
+      ...Object.entries(changes).map(([k, v]) => {
+        const chip = document.createElement("button");
+        chip.className = "chip";
+        chip.title = t("removeChange", k);
+        chip.setAttribute("aria-label", chip.title);
+        chip.textContent = k + ": " + v;
+        chip.onclick = () => {
+          if (inputs[k]) inputs[k].value = "";
+          setChange(k, "");
+        };
+        return chip;
+      }),
+    );
   }
   function select(list) {
     reset();
@@ -149,33 +169,26 @@ function mount() {
     $("vector").hidden =
       !items.length || !items.every((n) => n instanceof SVGElement);
     $("send").disabled = !token || sending;
+    $("prompt").placeholder = t(
+      items.length ? "placeholder" : "placeholderPage",
+    );
     saveDraft();
-    $("info").textContent =
-      "Clique para selecionar · Sem seleção vale a página";
+    $("info").textContent = t("idle");
     if (items.length) {
       const title = document.createElement("strong");
       const detail = document.createElement("small");
-      const tag = items[0].localName;
+      const { component, tag } = original[0];
       title.textContent =
         items.length > 1
-          ? items.length + " elementos"
+          ? t("elements", items.length)
           : isIcon(items[0])
-            ? "Ícone"
-            : {
-                article: "Cartão",
-                aside: "Menu lateral",
-                button: "Botão",
-                svg: "Gráfico",
-                path: "Forma",
-                strong: "Texto",
-                td: "Célula",
-                h1: "Título",
-                h2: "Título",
-                section: "Seção",
-                div: "Bloco",
-              }[tag] || tag;
+            ? t("icon")
+            : component
+              ? component + " · " + tag
+              : tag;
       detail.textContent =
-        list.length > 40 ? "Limite de 40 itens" : source(items[0]) || "";
+        list.length > 40 ? t("limit") : source(items[0]) || "";
+      detail.title = detail.textContent;
       $("info").replaceChildren(title, detail);
     }
     preview(true);
@@ -231,16 +244,20 @@ function mount() {
   $("send").disabled = true;
   $("send").onclick = async () => {
     if (sending || !token || (items.length && !reconcile())) return;
-    const prompt = $("prompt").value.trim();
+    // CSS tweaks alone are a valid request.
+    const prompt =
+      $("prompt").value.trim() ||
+      (Object.keys(changes).length ? t("applyChanges") : "");
     if (!prompt) {
-      $("notice").textContent = "Escreva um pedido.";
+      $("notice").textContent = t("empty");
+      $("prompt").focus();
       return;
     }
     const data = { action: "submit", selection: payload(), prompt };
     if (!retry || retry.body !== JSON.stringify(data))
       retry = { body: JSON.stringify(data), id: crypto.randomUUID() };
     sending = $("send").disabled = true;
-    $("notice").textContent = "Enviando…";
+    $("notice").textContent = t("sending");
     try {
       await rpc({ ...data, id: retry.id });
       retry = null;
@@ -260,6 +277,5 @@ function mount() {
     else window.addEventListener("load", () => restoreDraft(), { once: true });
     poll();
     setInterval(poll, 1500);
-  } else
-    $("notice").textContent = "Prévia local · Abra pelo agente para enviar.";
+  } else $("notice").textContent = t("offline");
 }

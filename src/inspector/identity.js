@@ -2,7 +2,7 @@ const clip = (s) => (s.length > 240 ? "…" + s.slice(-239) : s);
 const fiber = (el) =>
   el[Object.keys(el).find((k) => k.startsWith("__reactFiber$"))];
 function source(el) {
-  const raw = el.dataset?.aponta;
+  const raw = el.dataset?.odSource;
   if (raw)
     try {
       return decodeURIComponent(raw);

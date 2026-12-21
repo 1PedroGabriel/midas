@@ -3,9 +3,9 @@ import fs from "node:fs";
 import { chromium } from "playwright";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { Queue } from "../queue.js";
-import { instrument, instrumentHtml } from "../index.js";
-import { createHost } from "../host.js";
+import { Queue } from "../src/queue.js";
+import { instrument, instrumentHtml } from "../src/vite.js";
+import { createHost } from "../src/host.js";
 import http from "node:http";
 import os from "node:os";
 import { join } from "node:path";
@@ -30,16 +30,16 @@ const built = await build({
 for (const file of built.output)
   assert.doesNotMatch(
     String(file.code || file.source),
-    /data-aponta|data-od-component|__open_designer|open-designer/,
+    /data-od-source|data-od-component|__open_designer|open-designer/,
   );
 console.log("PASS unit, cancellation, production");
 const html = instrumentHtml(
   '<!doctype html>\n<html><body>\n  <main><!-- <p> --><script>"<b>"</script>\n<h1>Oi</h1></main></body></html>',
   "a b.html",
 );
-assert.match(html, /<main data-aponta="a%20b.html:3:3">/);
-assert.match(html, /<h1 data-aponta="a%20b.html:4:1">/);
-assert.doesNotMatch(html, /<(html|p|b) data-aponta/);
+assert.match(html, /<main data-od-source="a%20b.html:3:3">/);
+assert.match(html, /<h1 data-od-source="a%20b.html:4:1">/);
+assert.doesNotMatch(html, /<(html|p|b) data-od-source/);
 const tmp = fs.mkdtempSync(join(os.tmpdir(), "od-host-"));
 fs.writeFileSync(join(tmp, "index.html"), "<body><h1>Static</h1></body>");
 fs.writeFileSync(join(tmp, ".env"), "SECRET=1");
@@ -78,7 +78,7 @@ for (const opts of [{ root: tmp }, { upstream: upstreamUrl }]) {
     403,
   );
   if (opts.root) {
-    assert.match(page, /<h1 data-aponta="index.html:1:7">/);
+    assert.match(page, /<h1 data-od-source="index.html:1:7">/);
     assert.equal((await get("/.env")).status, 404);
     assert.equal((await get("/..%2f..%2fetc/hosts")).status, 404);
   } else {
@@ -104,7 +104,7 @@ try {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [process.env.OD_SERVER || "server.js"],
+      args: [process.env.OD_SERVER || "src/server.js"],
     }),
   );
   assert.equal((await client.listTools()).tools.length, 9);
@@ -112,7 +112,10 @@ try {
     browser: false,
     project: process.env.OD_PROJECT || fixture,
   });
-  const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const p = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    locale: "en-US",
+  });
   p.setDefaultTimeout(5500);
   p.setDefaultNavigationTimeout(45000);
   const errors = [];
@@ -192,8 +195,8 @@ try {
       fixture.style.cssText =
         "position:fixed;top:80px;left:100px;z-index:500;background:white";
       fixture.innerHTML = `<style>#icon-fixture svg,#icon-fixture i {width:28px;height:28px;display:inline-block}#icon-fixture i::before{content:'★'}</style>
-        <button data-aponta="toolbar.tsx:10:4"><svg style="pointer-events:none" viewBox="0 0 20 20"><path d="M0 0H20V20H0Z" fill="currentColor"/></svg></button>
-        <button><svg data-aponta="toolbar.tsx:11:4" viewBox="0 0 20 20"><path data-aponta="toolbar.tsx:12:8" d="M0 0H20V20H0Z" fill="#222222"/></svg></button>
+        <button data-od-source="toolbar.tsx:10:4"><svg style="pointer-events:none" viewBox="0 0 20 20"><path d="M0 0H20V20H0Z" fill="currentColor"/></svg></button>
+        <button><svg data-od-source="toolbar.tsx:11:4" viewBox="0 0 20 20"><path data-od-source="toolbar.tsx:12:8" d="M0 0H20V20H0Z" fill="#222222"/></svg></button>
         <button><i class="fa-star" style="pointer-events:none"></i></button>`;
       document.body.append(fixture);
     });
@@ -235,8 +238,8 @@ try {
       first = cards.first(),
       second = cards.nth(1);
     assert.equal(
-      await first.getAttribute("data-aponta"),
-      await second.getAttribute("data-aponta"),
+      await first.getAttribute("data-od-source"),
+      await second.getAttribute("data-od-source"),
     );
     const click = async (el, modifiers = []) =>
       el.click({ position: { x: 10, y: 10 }, modifiers });
@@ -245,7 +248,12 @@ try {
     const color = () =>
       first.evaluate((n) => getComputedStyle(n).backgroundColor);
     assert.equal(await color(), "rgb(255, 0, 0)");
+    assert.equal(
+      await ui.locator(".chip").textContent(),
+      "background-color: #ff0000",
+    );
     await btn("undo").click();
+    assert.equal(await ui.locator(".chip").count(), 0);
     assert.notEqual(await color(), "rgb(255, 0, 0)");
     await btn("redo").click();
     assert.equal(await color(), "rgb(255, 0, 0)");
@@ -328,7 +336,7 @@ try {
       .waitFor();
     await btn("prompt").fill("Cancelar teste");
     await btn("send").click();
-    await btn("jobs").getByRole("button", { name: "Cancelar" }).click();
+    await btn("jobs").getByRole("button", { name: "Cancel" }).click();
     assert.equal(
       (await call("get_pending_requests")).at(-1).status,
       "cancelled",
@@ -366,6 +374,11 @@ try {
     assert.equal((await mark.boundingBox()).width, 100);
     await p.locator("#clip").evaluate((n) => n.remove());
     await click(p.locator("main > header"));
+    assert(
+      await ui
+        .locator("#background-color-swatch")
+        .evaluate((n) => n.hasAttribute("data-transparent")),
+    );
     await p.evaluate(() => window.scrollTo(0, 450));
     await p.waitForTimeout(120);
     assert.equal((await mark.boundingBox()).y, 0);
@@ -410,7 +423,7 @@ try {
     const search = p.getByPlaceholder("Search project");
     await search.fill("Project 421");
     await btn("pick").click();
-    assert.match(await btn("info").textContent(), /A lista mudou/);
+    assert.match(await btn("info").textContent(), /list changed/);
     await btn("browse").click();
     await search.fill("Project 420");
     await btn("pick").click();

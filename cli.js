@@ -28,13 +28,10 @@ const lock = fs.existsSync(join(src, "runtime-lock.json"))
 const files = [
   "package.json",
   lock,
-  "server.js",
-  "index.js",
-  "overlay.js",
-  "queue.js",
-  "draft.js",
-  "host.js",
-  "setup.js",
+  // Runtime modules only: the inspector ships prebuilt in src/overlay.js.
+  ...["server", "host", "vite", "queue", "draft", "setup", "overlay"].map(
+    (m) => "src/" + m + ".js",
+  ),
   "skills/open-designer/SKILL.md",
 ];
 const hash = createHash("sha256");
@@ -77,5 +74,7 @@ if (!fs.existsSync(join(dest, "ready"))) {
   }
 }
 await import(
-  pathToFileURL(join(dest, command === "serve" ? "server.js" : "setup.js"))
+  pathToFileURL(
+    join(dest, command === "serve" ? "src/server.js" : "src/setup.js"),
+  )
 );

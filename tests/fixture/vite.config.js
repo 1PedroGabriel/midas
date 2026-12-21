@@ -1,4 +1,4 @@
-import designer from "../../index.js";
+import designer from "../../src/vite.js";
 export default {
   plugins: [designer()],
   esbuild: { jsxFactory: "h" },

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { resolveRecord, source } from "./identity.js";
 export function attachExport($, payload) {
   $("save").onclick = () => {
@@ -73,12 +74,11 @@ export function attachDraft($, selection, select) {
         )
       ) {
         select(nodes);
-        $("info").title = "Confira a seleção restaurada";
+        $("info").title = t("restored");
       } else if (attempt < 20) {
         setTimeout(() => restoreDraft(attempt + 1), 100);
       } else {
-        $("info").textContent =
-          "A página mudou. Selecione o elemento novamente.";
+        $("info").textContent = t("pageChanged");
       }
     } catch {
       sessionStorage.removeItem(draftKey);

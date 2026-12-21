@@ -4,7 +4,7 @@ import zlib from "node:zlib";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { resolve, sep, extname, relative } from "node:path";
-import { instrumentHtml } from "./index.js";
+import { instrumentHtml } from "./vite.js";
 
 const overlayPath = "/__open_designer/overlay.js";
 const tag = '<script type="module" src="' + overlayPath + '"></script>';
@@ -47,22 +47,37 @@ export async function createHost({ queue, token, upstream, root }) {
   const bridge = queue.middleware(token);
   let rev = 0,
     watcher;
-  if (!upstream) watcher = fs.watch(root, { recursive: true }, () => rev++);
+  if (!upstream)
+    watcher = fs
+      .watch(root, { recursive: true }, () => rev++)
+      .on("error", () => {});
+  const overlay = fs.readFileSync(new URL("./overlay.js", import.meta.url));
+  // A failing request must never take down the MCP process that owns the host.
   const server = http.createServer((req, res) => {
-    if (req.url === overlayPath)
-      return res
-        .writeHead(200, {
-          "Content-Type": "text/javascript; charset=utf-8",
-          "Cache-Control": "no-store",
-        })
-        .end(fs.readFileSync(new URL("./overlay.js", import.meta.url)));
-    if (!upstream) res.setHeader("X-OD-Rev", String(rev));
-    bridge(req, res, () => (upstream ? forward(req, res) : serve(req, res)));
+    try {
+      if (req.url === overlayPath)
+        return res
+          .writeHead(200, {
+            "Content-Type": "text/javascript; charset=utf-8",
+            "Cache-Control": "no-store",
+          })
+          .end(overlay);
+      if (!upstream) res.setHeader("X-OD-Rev", String(rev));
+      bridge(req, res, () => (upstream ? forward(req, res) : serve(req, res)));
+    } catch {
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    }
   });
   function headers(req) {
     const h = { ...req.headers, host: upstream.host };
     if (h.origin) h.origin = upstream.origin;
-    if (h.referer) h.referer = upstream.origin + new URL(h.referer).pathname;
+    if (h.referer)
+      try {
+        h.referer = upstream.origin + new URL(h.referer).pathname;
+      } catch {
+        delete h.referer;
+      }
     return h;
   }
   function forward(req, res) {
@@ -76,7 +91,11 @@ export async function createHost({ queue, token, upstream, root }) {
         const h = { ...r.headers };
         if (h.location?.startsWith(upstream.origin))
           h.location = h.location.slice(upstream.origin.length) || "/";
-        if (!/text\/html/.test(h["content-type"] || "")) {
+        if (
+          req.method === "HEAD" ||
+          [204, 304].includes(r.statusCode) ||
+          !/text\/html/.test(h["content-type"] || "")
+        ) {
           res.writeHead(r.statusCode, h);
           return r.pipe(res);
         }
@@ -84,15 +103,23 @@ export async function createHost({ queue, token, upstream, root }) {
         r.on("data", (c) => chunks.push(c));
         r.on("end", () => {
           let body = Buffer.concat(chunks);
-          const enc = h["content-encoding"];
-          if (enc === "gzip") body = zlib.gunzipSync(body);
-          else if (enc === "br") body = zlib.brotliDecompressSync(body);
-          else if (enc === "deflate") body = zlib.inflateSync(body);
+          const decode = {
+            gzip: zlib.gunzipSync,
+            br: zlib.brotliDecompressSync,
+            deflate: zlib.inflateSync,
+          }[h["content-encoding"]];
+          try {
+            if (decode) body = decode(body);
+          } catch {
+            res.writeHead(r.statusCode, h);
+            return res.end(Buffer.concat(chunks));
+          }
           delete h["content-encoding"];
           delete h["content-length"];
           delete h["transfer-encoding"];
           res.writeHead(r.statusCode, h).end(inject(body.toString()));
         });
+        r.on("error", () => res.destroy());
       },
     );
     up.on("error", () => {
@@ -182,5 +209,7 @@ export function openBrowser(url) {
     detached: true,
     stdio: "ignore",
     windowsVerbatimArguments: process.platform === "win32",
-  }).unref();
+  })
+    .on("error", () => {})
+    .unref();
 }
