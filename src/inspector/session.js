@@ -20,7 +20,7 @@ export function attachExport($, payload) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 }
-export function attachDraft($, selection, select) {
+export function attachDraft($, selection, changes, select) {
   const key = "midas:session";
   let token = null;
   if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) {
@@ -42,7 +42,8 @@ export function attachDraft($, selection, select) {
     } catch {}
   const hash = /^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash;
   const draftKey = "midas:draft:" + location.pathname + location.search + hash;
-  let pendingTargets = null;
+  let pendingTargets = null,
+    pendingChanges = {};
 
   function saveDraft() {
     if (!token) return;
@@ -63,6 +64,8 @@ export function attachDraft($, selection, select) {
           prompt: $("prompt").value,
           scope: $("scope").value,
           targets,
+          changes:
+            current.length || !pendingTargets ? changes() : pendingChanges,
         }),
       );
     } catch {}
@@ -77,7 +80,7 @@ export function attachDraft($, selection, select) {
     } catch {}
     if (!raw) return;
     try {
-      const { prompt, scope, targets } = JSON.parse(raw);
+      const { prompt, scope, targets, changes: css } = JSON.parse(raw);
       if (attempt === 0) {
         if (typeof prompt === "string") $("prompt").value = prompt;
         if (scope === "instance" || scope === "shared")
@@ -102,10 +105,11 @@ export function attachDraft($, selection, select) {
         )
       ) {
         pendingTargets = null;
-        select(nodes);
+        select(nodes, css);
         $("info").title = t("restored");
       } else if (attempt < 20) {
         pendingTargets = targets;
+        pendingChanges = css;
         setTimeout(() => restoreDraft(attempt + 1), 100);
       } else {
         pendingTargets = null;

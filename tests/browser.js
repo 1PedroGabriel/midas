@@ -300,10 +300,12 @@ try {
       .getByText(/Recebido/)
       .waitFor();
     assert.equal(await ui.locator(".chip").count(), 0);
+    assert.equal(await color(), "rgb(0, 255, 0)");
     await call("finish_request", { id, feedback: "Terminado" });
     await btn("jobs")
       .getByText(/Terminado/)
       .waitFor();
+    assert.notEqual(await color(), "rgb(0, 255, 0)");
     await btn("prompt").fill("Segundo pedido");
     await p.reload();
     await btn("jobs")
@@ -333,6 +335,118 @@ try {
       (await call("get_pending_requests")).at(-1).status,
       "cancelled",
     );
+    // Held previews stack: finishing the older request keeps the newer one, cancelling restores the app's CSS.
+    const plain = await color();
+    const sendColor = async (value) => {
+      await btn("background-color").fill(value);
+      await btn("send").click();
+      await waitUntil(async () => (await ui.locator(".chip").count()) === 0);
+      return (await call("wait_for_request", { seconds: 3 })).id;
+    };
+    const older = await sendColor("#0000ff");
+    const newer = await sendColor("#ff00ff");
+    await btn("color").fill("banana");
+    await call("finish_request", { id: older, feedback: "Older done" });
+    await btn("jobs")
+      .getByText(/Older done/)
+      .waitFor();
+    assert.equal(await color(), "rgb(255, 0, 255)");
+    assert.equal(await btn("color").inputValue(), "banana");
+    await btn("color").fill("");
+    await btn("jobs").getByRole("button", { name: "Cancel" }).click();
+    await waitUntil(async () => (await color()) === plain);
+    assert.equal(
+      JSON.parse(await ui.locator("pre").textContent()).items[0].styles[
+        "background-color"
+      ],
+      plain,
+    );
+    await assert.rejects(
+      call("finish_request", { id: newer, feedback: "Late" }),
+      /revert any edit/,
+    );
+    // Inline CSS the app writes while the request runs survives the release.
+    const inlineJob = await sendColor("#0000ff");
+    await first.evaluate((n) => (n.style.backgroundColor = "rgb(1, 2, 3)"));
+    await call("finish_request", { id: inlineJob, feedback: "Inline done" });
+    await btn("jobs")
+      .getByText(/Inline done/)
+      .waitFor();
+    assert.equal(await color(), "rgb(1, 2, 3)");
+    await first.evaluate((n) => (n.style.backgroundColor = ""));
+    // A poll answered before the submit but delivered after it must not release the held preview.
+    let openGate, sawPoll;
+    const gate = new Promise((r) => (openGate = r)),
+      pollHeld = new Promise((r) => (sawPoll = r));
+    let latePolls = 0;
+    await p.route("**/__midas", async (route) => {
+      if (route.request().postDataJSON().action !== "poll")
+        return route.continue();
+      if (latePolls++) return route.continue();
+      const response = await route.fetch();
+      sawPoll();
+      await gate;
+      await route.fulfill({ response });
+    });
+    await btn("background-color").fill("#0000ff");
+    await pollHeld;
+    await btn("send").click();
+    await waitUntil(async () => (await ui.locator(".chip").count()) === 0);
+    await p.evaluate(() => {
+      const el = document.querySelector("article");
+      window.__lost = 0;
+      window.__watch = new MutationObserver(() => {
+        if (!el.style.backgroundColor) window.__lost++;
+      });
+      window.__watch.observe(el, { attributeFilter: ["style"] });
+    });
+    openGate();
+    await waitUntil(async () => latePolls >= 2);
+    assert.equal(await p.evaluate(() => window.__lost), 0);
+    await p.evaluate(() => window.__watch.disconnect());
+    assert.equal(await color(), "rgb(0, 0, 255)");
+    await p.unroute("**/__midas");
+    const lateId = (await call("wait_for_request", { seconds: 3 })).id;
+    await call("finish_request", { id: lateId, feedback: "Late poll done" });
+    await waitUntil(async () => (await color()) === plain);
+    // CSS edited while the request is being sent stays in the composer.
+    let release, sawSubmit;
+    const hold = new Promise((r) => (release = r)),
+      submitHeld = new Promise((r) => (sawSubmit = r));
+    await p.route("**/__midas", async (route) => {
+      if (route.request().postDataJSON().action === "submit") {
+        sawSubmit();
+        await hold;
+      }
+      await route.continue();
+    });
+    await btn("background-color").fill("#0000ff");
+    await btn("send").click();
+    await submitHeld;
+    await btn("background-color").fill("#ff00ff");
+    release();
+    const midId = (await call("wait_for_request", { seconds: 3 })).id;
+    await waitUntil(async () => await btn("send").isEnabled());
+    assert.equal(
+      await ui.locator(".chip").textContent(),
+      "background-color: #ff00ff",
+    );
+    await call("finish_request", { id: midId, feedback: "Mid done" });
+    await btn("jobs")
+      .getByText(/Mid done/)
+      .waitFor();
+    assert.equal(await color(), "rgb(255, 0, 255)");
+    await p.unroute("**/__midas");
+    // Unsent CSS survives a reload.
+    await p.reload();
+    await waitUntil(
+      async () =>
+        (await ui.locator(".chip").textContent({ timeout: 500 })) ===
+        "background-color: #ff00ff",
+    );
+    assert.equal(await color(), "rgb(255, 0, 255)");
+    await btn("background-color").fill("");
+    assert.equal(await color(), plain);
     await p.locator("#table").scrollIntoViewIfNeeded();
     const cell = p.locator("tbody tr").nth(3).locator("td").first();
     await click(cell);

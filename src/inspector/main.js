@@ -125,11 +125,25 @@ function mount() {
       changes,
     };
   }
-  function reset() {
-    for (let i = restore.length - 1; i >= 0; i--) {
-      const [el, key, v, p] = restore[i];
-      el.style.setProperty(key, v, p);
+  const inline = (el, prop) => [
+    el.style.getPropertyValue(prop),
+    el.style.getPropertyPriority(prop),
+  ];
+  function paint(layer) {
+    for (const e of layer) {
+      e.old = inline(e.el, e.prop);
+      e.el.style.setProperty(e.prop, e.value, "important");
+      e.now = inline(e.el, e.prop);
     }
+  }
+  // Inline CSS the app changed meanwhile (e.g. the agent's edit over HMR) is kept.
+  function unpaint(layer) {
+    for (const { el, prop, old, now } of [...layer].reverse())
+      if (inline(el, prop).join() === now.join())
+        el.style.setProperty(prop, ...old);
+  }
+  function reset() {
+    unpaint(restore);
     restore = [];
   }
   function preview(refresh = false) {
@@ -159,14 +173,10 @@ function mount() {
     if (!before)
       for (const target of targets)
         for (const [k, v] of Object.entries(changes))
-          for (const n of paintTargets(target, k)) {
-            restore.push([
-              n,
-              k,
-              n.style.getPropertyValue(k),
-              n.style.getPropertyPriority(k),
-            ]);
-            n.style.setProperty(k, v, "important");
+          for (const el of paintTargets(target, k)) {
+            const entry = { el, prop: k, value: v };
+            paint([entry]);
+            restore.push(entry);
           }
     $("compare").title = t(before ? "after" : "before");
     $("compare").setAttribute("aria-label", $("compare").title);
@@ -190,6 +200,7 @@ function mount() {
         }
       }
     renderChanges();
+    saveDraft();
     ui.querySelector("pre").textContent = JSON.stringify(payload(), null, 2);
     sync();
   }
@@ -232,7 +243,6 @@ function mount() {
     $("prompt").placeholder = t(
       items.length ? "placeholder" : "placeholderPage",
     );
-    saveDraft();
     $("info").textContent = t("idle");
     if (items.length) {
       const title = document.createElement("strong");
@@ -292,15 +302,59 @@ function mount() {
   const { token, saveDraft, restoreDraft } = attachDraft(
     $,
     () => original,
-    select,
+    () => changes,
+    (nodes, css) => {
+      select(nodes);
+      changes = Object.fromEntries(
+        Object.entries(css || {}).filter(
+          ([k, v]) => inputs[k] && typeof v === "string" && CSS.supports(k, v),
+        ),
+      );
+      preview(true);
+    },
   );
   $("prompt").addEventListener("input", () => {
     blockedByMissing = false;
   });
-  const { rpc, error, start } = connect($, token, () => {
-    closed = $("send").disabled = true;
-    $("browse").click();
-  });
+  // Previews of sent requests, oldest first, held under the composer's own preview.
+  const pendingPreviews = new Map();
+  function releasePending(ids) {
+    unpaint(restore);
+    for (const layer of [...pendingPreviews.values()].reverse()) unpaint(layer);
+    for (const id of ids) pendingPreviews.delete(id);
+    for (const layer of pendingPreviews.values()) paint(layer);
+    paint(restore);
+  }
+  function onJobs(jobs) {
+    // A job missing from the list is not finished: a poll older than the submit can answer late.
+    const done = jobs
+      .filter(
+        (j) =>
+          pendingPreviews.has(j.id) && !["queued", "active"].includes(j.status),
+      )
+      .map((j) => j.id);
+    if (!done.length) return;
+    releasePending(done);
+    reset();
+    // The selection was described with the held CSS on: read its real styles again.
+    original = original.map((item, i) => {
+      if (!items[i].isConnected) return item;
+      const { styles, variables } = describe(items[i]);
+      return { ...item, styles, variables };
+    });
+    // A refresh rewrites the fields, so skip it while the user types in one.
+    preview(!$("fields").contains(ui.activeElement));
+  }
+  const { rpc, error, start } = connect(
+    $,
+    token,
+    () => {
+      closed = $("send").disabled = true;
+      releasePending([...pendingPreviews.keys()]);
+      $("browse").click();
+    },
+    onJobs,
+  );
   let timer;
   function sync() {
     if (token) {
@@ -338,11 +392,20 @@ function mount() {
     $("notice").removeAttribute("data-warn");
     $("notice").textContent = t("sending");
     try {
-      await rpc({ ...data, id: retry.id });
+      const jobId = retry.id,
+        sent = changes;
+      await rpc({ ...data, id: jobId });
       retry = null;
       if ($("prompt").value.trim() === prompt) $("prompt").value = "";
-      // The previewed CSS travelled with the request; the agent's edit replaces it.
-      if (Object.keys(changes).length) select(items);
+      // Clear composer chips immediately, but hold previewed CSS inline until the job finishes.
+      // CSS or a selection changed while sending is not part of this request and stays.
+      if (changes === sent && Object.keys(sent).length) {
+        if (restore.length && !closed) {
+          pendingPreviews.set(jobId, restore);
+          restore = [];
+        }
+        select(items);
+      }
       saveDraft();
       $("notice").textContent = "";
     } catch (e) {

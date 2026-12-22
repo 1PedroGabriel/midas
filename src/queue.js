@@ -97,7 +97,7 @@ export class Queue {
     const j = this.jobs.get(id);
     if (j?.status === "cancelled")
       throw Error(
-        "Request cancelled by the user. Stop without editing and call wait_for_request.",
+        "Request cancelled by the user. Stop, revert any edit already made for it and call wait_for_request.",
       );
     if (!j || !["active", "queued"].includes(j.status))
       throw Error(

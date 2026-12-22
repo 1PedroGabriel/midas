@@ -180,7 +180,7 @@ function copyProject(root, copyTo) {
 }
 
 // Originals may contain links (skipped); a draft must not (refused).
-function scan(root, copyTo, skipLinks = false) {
+function scan(root, copyTo, skipLinks = false, cache = null) {
   const files = new Map();
   function visit(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -194,7 +194,20 @@ function scan(root, copyTo, skipLinks = false) {
       }
       if (entry.isDirectory()) visit(path);
       if (!entry.isFile()) continue;
-      files.set(key, hash(fs.readFileSync(path)));
+      let digest;
+      if (cache && !copyTo) {
+        const st = fs.lstatSync(path);
+        const hit = cache.get(key);
+        if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
+          digest = hit.hash;
+        } else {
+          digest = hash(fs.readFileSync(path));
+          cache.set(key, { size: st.size, mtimeMs: st.mtimeMs, hash: digest });
+        }
+      } else {
+        digest = hash(fs.readFileSync(path));
+      }
+      files.set(key, digest);
       if (copyTo) {
         const target = join(copyTo, key);
         fs.mkdirSync(dirname(target), { recursive: true });
@@ -203,6 +216,9 @@ function scan(root, copyTo, skipLinks = false) {
     }
   }
   visit(root);
+  if (cache && !copyTo) {
+    for (const key of cache.keys()) if (!files.has(key)) cache.delete(key);
+  }
   return files;
 }
 
@@ -275,6 +291,7 @@ export function createDraft(project) {
     unlock();
     throw e;
   }
+  const statCache = new Map();
   const persist = () => writeAtomic(saved, JSON.stringify([...baseline]));
   // Files left untouched in the draft follow the original, so a resumed preview is never stale.
   function refresh() {
@@ -294,11 +311,12 @@ export function createDraft(project) {
       }
     }
   }
-  function review() {
+  // Cached hashes can miss a same-size edit within one mtime tick: use them only for the panel's count.
+  function review(useCache = false) {
     for (const dir of [base, root])
       if (fs.lstatSync(dir).isSymbolicLink())
         throw Error("Invalid draft directory");
-    const now = scan(root);
+    const now = scan(root, undefined, false, useCache ? statCache : null);
     const changes = [...new Set([...baseline.keys(), ...now.keys()])]
       .sort()
       .filter((key) => baseline.get(key) !== now.get(key))
@@ -308,6 +326,49 @@ export function createDraft(project) {
       revision: hash(JSON.stringify(changes)),
       changes,
     };
+  }
+  // Contents of the edited files (null when deleted); the others still match the baseline.
+  function snapshot() {
+    return new Map(
+      review().changes.map(([key, , after]) => [
+        key,
+        after === undefined ? null : fs.readFileSync(join(root, key)),
+      ]),
+    );
+  }
+  // Puts the draft back to a snapshot. What it undoes is copied to .midas-drafts/cancelled first,
+  // because the user may have edited the draft too. Files whose earlier content is gone are kept as they are.
+  function restore(before) {
+    const now = new Map(review().changes.map(([key, , after]) => [key, after]));
+    const restored = [],
+      kept = [];
+    for (const key of new Set([...before.keys(), ...now.keys()])) {
+      const target = join(root, key);
+      try {
+        let data = null;
+        if (before.has(key)) data = before.get(key);
+        else if (baseline.has(key)) {
+          data = fs.readFileSync(join(project, key));
+          if (hash(data) !== baseline.get(key)) throw Error("Original changed");
+        }
+        const current = now.has(key) ? now.get(key) : baseline.get(key);
+        if (current === (data === null ? undefined : hash(data))) continue;
+        if (current !== undefined) {
+          const backup = join(base, "cancelled", key);
+          fs.mkdirSync(dirname(backup), { recursive: true });
+          fs.copyFileSync(target, backup);
+        }
+        if (data === null) fs.rmSync(target, { force: true });
+        else {
+          fs.mkdirSync(dirname(target), { recursive: true });
+          fs.writeFileSync(target, data);
+        }
+        restored.push(key);
+      } catch {
+        kept.push(key);
+      }
+    }
+    return { restored, kept };
   }
   function apply(revision) {
     const plan = review();
@@ -546,5 +607,5 @@ export function createDraft(project) {
     }
     return out;
   }
-  return { root, resumed, review, diff, apply, close };
+  return { root, resumed, review, diff, snapshot, restore, apply, close };
 }

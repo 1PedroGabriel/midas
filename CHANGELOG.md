@@ -2,6 +2,24 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.2.0
+
+### Added
+
+- Managed drafts for any dev server: Midas runs the `dev`/`start` script, or a `command` you pass, inside the draft.
+- `review_design` returns a unified diff, and the panel has a button that copies the apply prompt.
+- Live updates without HMR: CSS edits are swapped in place and other edits reload the page.
+- Previewed CSS stays on the page until its request finishes, and unsent CSS survives a page reload.
+- Cancelling a request the agent already started restores the draft. The undone versions are copied to `.midas-drafts/cancelled/`.
+
+### Changed
+
+- `send_feedback` is optional for quick single-file edits, so a request takes fewer agent calls.
+
+### Fixed
+
+- The panel no longer reports an idle agent while it is working.
+
 ## 0.1.0
 
 First public release.
