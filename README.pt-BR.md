@@ -32,7 +32,13 @@ npx -y midas-ui                  # todos os agentes detectados
 npx -y midas-ui install claude   # ou codex, cursor, agy (Antigravity)
 ```
 
-Ele adiciona o servidor MCP `midas` e a skill `/midas` à configuração do usuário, preserva as outras configurações e, no Codex, pré-aprova todas as ferramentas do Midas menos a aplicação do rascunho. Confira com `npx -y midas-ui doctor`.
+Ele adiciona o servidor MCP `midas` e a skill `/midas` à configuração do usuário, preserva as outras configurações e, no Codex, pré-aprova todas as ferramentas do Midas menos a aplicação do rascunho. Confira a instalação com:
+
+```sh
+npx -y midas-ui doctor
+```
+
+A partir de um clone local ou ZIP extraído, rode `node cli.js install <agente>` (e `node cli.js doctor <agente>` para conferir).
 
 | Comando | O que faz |
 | --- | --- |
@@ -88,11 +94,46 @@ O repositório também traz um manifesto de plugin do Cursor (`.cursor-plugin/`)
 
 | Agente | Como iniciar |
 | --- | --- |
-| Claude Code, Antigravity | `/midas`, ou peça "Abra o Midas" |
-| Codex | Escolha `$midas` nas skills, ou peça "Abra o Midas" |
-| Cursor | Escolha `midas` no menu de barra, ou peça "Abra o Midas" |
+| Claude Code, Antigravity | `/midas`, ou peça no chat |
+| Codex | Escolha `$midas` nas skills, ou peça no chat |
+| Cursor | Escolha `midas` no menu de barra, ou peça no chat |
 
-O agente abre o app numa aba do navegador com o painel do Midas e fica aguardando pedidos. Selecione um elemento e peça, por exemplo, "Aumente o padding deste cartão para 24px". Sem seleção, o pedido vale para a página inteira. Mantenha a sessão do agente aberta enquanto desenha e peça para fechar o Midas no fim.
+### Fluxo A — Pasta de HTML puro (modo estático, com rascunho)
+
+Para pastas com `index.html` ou `index.htm` e sem script `dev` ou `start` no `package.json`:
+
+1. Abra a pasta do projeto no agente e peça: **"Abra o Midas e aguarde edições visuais."**
+2. O Midas serve a pasta em `127.0.0.1` e abre o navegador com o painel injetado.
+3. Envie pedidos pelo navegador (passos abaixo). O agente edita uma cópia em `.midas-drafts/`, nunca os originais.
+4. Quando gostar da prévia, o painel mostra `"N arquivos alterados no rascunho · peça ao agente para aplicar"`. Diga **"aplicar"** no chat.
+5. O agente revisa os arquivos alterados e grava tudo em lote; o cliente do agente pede a sua aprovação para `apply_design`. Rascunhos não aplicados são retomados na próxima sessão.
+
+### Fluxo B — Qualquer framework ou servidor de dev (modo proxy, sem rascunho)
+
+Para React, Next.js, Vue, Svelte, Astro, Angular, Vite, Rails, Django, Laravel ou qualquer outro app web local:
+
+1. Inicie o seu servidor de dev de sempre (por exemplo `npm run dev`), ou peça ao agente para iniciá-lo.
+2. No agente, peça informando a URL raiz local do servidor — por exemplo: **"Abra o Midas para http://127.0.0.1:3000 e aguarde edições visuais."** (Ou peça **"Inicie o servidor de dev e abra o Midas."**)
+3. O Midas faz proxy desse servidor em `127.0.0.1` mantendo o hot reload (HMR) e abre o navegador com o painel injetado.
+4. As edições vão direto para os arquivos do projeto (sem rascunho); revise ou reverta com `git`.
+
+### No navegador
+
+1. Mantenha a conversa do agente aberta enquanto usa a aba que o Midas abriu.
+2. Escolha um modo: **Inspecionar** (`Alt+I`, padrão) para selecionar elementos, **Recorte** (`Alt+R`) para arrastar uma região ou **Navegar** (`Alt+N`) para usar a página normalmente.
+3. Selecione o alvo: clique num elemento, `Shift+clique` para adicionar ou remover, `Alt+clique` para o filho exato (como o traço de um SVG), `Alt+S` para o elemento em foco ou `Alt+↑`/`Alt+↓` para pai e primeiro filho. Sem seleção, o pedido vale para a página inteira.
+4. *(Opcional)* Teste CSS ao vivo no painel, escolha o **Escopo** (**Só este item** ou **Todos iguais**), compare **Ver antes** / **Ver depois** ou use **Desfazer** / **Refazer**.
+5. Descreva o que quer mudar (ou deixe em branco para aplicar só o CSS da prévia) e clique em **Enviar ao agente** (`Ctrl/Cmd+Enter`).
+6. Acompanhe o status no painel (**Na fila** → **Em andamento** → **Concluído** / **Falhou**). Você pode **Cancelar** pedidos abertos (não desfaz arquivos já gravados) ou **Limpar finalizados**.
+7. Ao terminar, diga ao agente **"Feche o Midas."**
+
+## Solução de problemas
+
+- **URL de proxy recusada:** passe só a origem raiz local `http://` (`localhost`, `127.0.0.1` ou `[::1]`, ex.: `http://127.0.0.1:3000`) — sem `https://`, caminho, query string ou credenciais.
+- **Painel não aparece no modo proxy:** uma Content Security Policy (CSP) estrita que permite só scripts com nonce bloqueia o `/__midas/overlay.js` injetado.
+- **O agente parou de escutar:** cada espera dura até 25 segundos. Se um pedido ficar 15 segundos sem ser atendido, o painel avisa — peça ao agente, na mesma conversa, para retomar o Midas (os pedidos na fila continuam lá).
+- **`Escopo: Todos iguais` aplica só à seleção atual:** exige uma coordenada `source` detectada (HTML estático ou metadados de dev do framework). Sem ela, o painel avisa e aplica apenas ao item selecionado.
+- **Problemas de configuração ou execução:** rode `npx -y midas-ui doctor` e inclua a saída num [relato de bug](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Defina `DEBUG=midas` para ver stack traces.
 
 ## Como funciona
 
@@ -150,11 +191,7 @@ Se você já trabalha dentro de uma das ferramentas embutidas, talvez ela baste.
 
 **Ele envia meu código ou meus dados para algum lugar?** Não. Não há telemetria, conta nem serviço hospedado. O único acesso à rede é o npm baixando o pacote e as dependências; depois disso o Midas funciona offline. O seu agente envia o que lê ao próprio provedor de modelo, como em qualquer outra edição.
 
-**E se o agente parar de escutar?** Cada espera dura até 25 segundos e o agente a repete. Se um pedido ficar 15 segundos sem ser atendido, o painel avisa. Peça ao agente, na mesma conversa, para retomar o Midas: os pedidos na fila continuam lá. Cancelar um pedido no painel não desfaz arquivos.
-
 **O `/midas` não aparece.** As configurações de uma linha (`mcp add`) e por JSON não instalam a skill. Rode `npx -y midas-ui install <agente>`, ou só peça ao agente para abrir o Midas.
-
-**Algo deu errado.** Rode `npx -y midas-ui doctor` e inclua a saída num [relato de bug](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Defina `DEBUG=midas` para ver stack traces.
 
 ## Contribuição
 

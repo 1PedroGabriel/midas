@@ -32,7 +32,13 @@ npx -y midas-ui                  # every detected agent
 npx -y midas-ui install claude   # or codex, cursor, agy (Antigravity)
 ```
 
-It adds the `midas` MCP server and the `/midas` skill to your user configuration, keeps your other settings, and in Codex pre-approves every Midas tool except applying a draft. Check the result with `npx -y midas-ui doctor`.
+It adds the `midas` MCP server and the `/midas` skill to your user configuration, keeps your other settings, and in Codex pre-approves every Midas tool except applying a draft. Verify the setup with:
+
+```sh
+npx -y midas-ui doctor
+```
+
+From a local checkout or extracted ZIP, run `node cli.js install <agent>` instead (and `node cli.js doctor <agent>` to verify).
 
 | Command | What it does |
 | --- | --- |
@@ -88,11 +94,46 @@ The repository also carries a Cursor plugin manifest (`.cursor-plugin/`). To ins
 
 | Agent | Start |
 | --- | --- |
-| Claude Code, Antigravity | `/midas`, or ask "Open Midas" |
-| Codex | Choose `$midas` from skills, or ask "Open Midas" |
-| Cursor | Pick `midas` in the slash menu, or ask "Open Midas" |
+| Claude Code, Antigravity | `/midas`, or ask in chat |
+| Codex | Choose `$midas` from skills, or ask in chat |
+| Cursor | Pick `midas` in the slash menu, or ask in chat |
 
-The agent opens your app in a browser tab with the Midas panel, then waits for requests. Select an element and ask, for example, "Increase padding to 24px for this card only". With nothing selected, a request applies to the whole page. Keep the agent session running while you design, and ask it to close Midas when you are done.
+### Workflow A — Plain HTML folder (static mode, with drafts)
+
+For folders containing `index.html` or `index.htm` and no `dev` or `start` script in `package.json`:
+
+1. Open the project folder in your agent and ask: **"Open Midas and wait for visual edits."**
+2. Midas serves the folder on `127.0.0.1` and opens it in your browser with the panel injected.
+3. Send requests from the browser (steps below). The agent edits a working copy in `.midas-drafts/`, never the originals.
+4. When you are happy with the preview, the panel shows `"N files changed in the draft · ask your agent to apply them"`. Say **"apply"** in chat.
+5. The agent reviews the changed files and writes them in one batch; your agent client asks you to approve `apply_design`. Unapplied drafts resume in the next session.
+
+### Workflow B — Any framework or dev server (proxy mode, no draft)
+
+For React, Next.js, Vue, Svelte, Astro, Angular, Vite, Rails, Django, Laravel, or any other local web app:
+
+1. Start your dev server as usual (for example `npm run dev`), or ask your agent to start it for you.
+2. In your agent, ask with the server's root local URL — for example: **"Open Midas for http://127.0.0.1:3000 and wait for visual edits."** (Or ask **"Start the dev server and open Midas."**)
+3. Midas proxies that server on `127.0.0.1` with hot reload (HMR) intact and opens the browser with the panel injected.
+4. Edits go directly to your project files (no draft copy); review or revert them with `git`.
+
+### In the browser
+
+1. Keep the agent conversation running while you use the browser tab Midas opened.
+2. Choose a mode: **Inspect** (`Alt+I`, default) to pick elements, **Crop** (`Alt+R`) to drag a region, or **Browse** (`Alt+N`) to interact with the app normally.
+3. Select a target: click an element, `Shift+click` to add or remove, `Alt+click` for the exact child (such as an SVG path), `Alt+S` for the focused element, or `Alt+↑`/`Alt+↓` for parent and first child. Leave nothing selected to target the whole page.
+4. *(Optional)* Preview CSS live in the panel, set **Scope** (`This item only` or `All matching`), compare **Show before** / **Show after**, or **Undo** / **Redo**.
+5. Describe what should change (or leave the box blank to apply only your previewed CSS) and click **Send to agent** (`Ctrl/Cmd+Enter`).
+6. Follow progress in the panel (**Queued** → **In progress** → **Done** / **Failed**). You can **Cancel** an open request (does not revert files already written) or **Clear finished** ones.
+7. When you are done, tell the agent **"Close Midas."**
+
+## Troubleshooting
+
+- **Proxy URL rejected:** pass the root local `http://` origin only (`localhost`, `127.0.0.1`, or `[::1]`, e.g. `http://127.0.0.1:3000`) — no `https://`, path, query string, or credentials.
+- **Panel missing in proxy mode:** a strict Content Security Policy (CSP) that allows only nonce scripts blocks the injected `/__midas/overlay.js`.
+- **Agent stopped listening:** each wait lasts up to 25 seconds. If a request stays unclaimed for 15 seconds, the panel warns you — ask the agent in the same conversation to resume Midas (queued requests remain).
+- **`Scope: All matching` applies to one selection only:** it requires a detected `source` coordinate (static HTML or framework dev metadata). When none is present, the panel shows a notice and scopes to the current selection.
+- **Config or launch issues:** run `npx -y midas-ui doctor` and include its output in a [bug report](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Set `DEBUG=midas` for stack traces.
 
 ## How it works
 
@@ -150,11 +191,7 @@ If you already work inside one of the built-in tools, it may be all you need. Mi
 
 **Does it send my code or data anywhere?** No. There is no telemetry, account or hosted service. The only network access is npm downloading the package and its dependencies; after that Midas works offline. Your agent sends what it reads to its own model provider, as it does for any other edit.
 
-**What if my agent stops listening?** Each wait lasts up to 25 seconds and the agent repeats it. If a request sits unclaimed for 15 seconds, the panel says so. Ask the agent in the same conversation to resume Midas: queued requests are still there. Cancelling a request in the panel does not revert files.
-
 **`/midas` is missing.** The one-line `mcp add` and JSON setups do not install the skill. Run `npx -y midas-ui install <agent>`, or just ask the agent to open Midas.
-
-**Something is off.** Run `npx -y midas-ui doctor` and include its output in a [bug report](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Set `DEBUG=midas` for stack traces.
 
 ## Contributing
 
