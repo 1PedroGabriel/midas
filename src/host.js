@@ -155,10 +155,12 @@ export async function createHost({ queue, token, upstream, root }) {
         !name ||
         fs.statSync(resolve(root, name), { throwIfNoEntry: false })?.isFile(),
     );
-    const cssOnly =
-      names.length > 0 &&
-      names.every((name) => extname(name).toLowerCase() === ".css");
     pendingWatch.clear();
+    // macOS can report those alone. A real deletion shows on the reload at finish_request.
+    if (!names.length) return false;
+    const cssOnly = names.every(
+      (name) => extname(name).toLowerCase() === ".css",
+    );
     if (sinceFinish !== "page") sinceFinish = cssOnly ? "css" : "page";
     emitRev(cssOnly ? "css" : "page");
     return true;
