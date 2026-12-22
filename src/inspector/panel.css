@@ -513,7 +513,28 @@ pre {
   overflow-wrap: anywhere;
 }
 #idle {
-  color: var(--bad);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 8px 14px 0;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border-radius: 8px;
+}
+#idle button {
+  flex: none;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+#idle button:hover:enabled {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
 }
 #notice:empty {
   display: none;

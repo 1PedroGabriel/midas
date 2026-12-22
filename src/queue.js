@@ -67,6 +67,12 @@ export class Queue {
   pending() {
     return [...this.jobs.values()].filter((j) => j.status === "queued");
   }
+  agentState() {
+    if (this.listeners.size > 0) return "waiting";
+    for (const j of this.jobs.values())
+      if (j.status === "active") return "busy";
+    return "idle";
+  }
   wait(ms, signal) {
     if (this.pending().length || signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
@@ -128,6 +134,7 @@ export class Queue {
     return {
       jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
       draft: this.draft,
+      agent: this.agentState(),
     };
   }
   middleware(token) {

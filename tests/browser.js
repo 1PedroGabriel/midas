@@ -634,7 +634,7 @@ try {
     await p.unroute("**/__midas");
     await btn("prompt").fill("");
     // Finished requests carry a time and can be cleared for this tab.
-    assert.equal(await btn("status").getAttribute("title"), "Connected");
+    assert.match(await btn("status").getAttribute("title"), /^Connected/);
     assert.match(
       await btn("jobs").locator("time").first().textContent(),
       /\d:\d\d/,
@@ -648,8 +648,80 @@ try {
       .waitFor({ state: "attached", timeout: 20000 });
     assert.equal(await btn("jobs").locator("article").count(), 0);
     assert(await btn("clear").isHidden());
+    // #idle stays hidden while agent is busy (even with a queued 2nd request >15s),
+    // shows when agent is idle with a queued request >15s, and hides again when waiting.
+    await p.evaluate(() => {
+      const origNow = Date.now.bind(Date);
+      window.__origNow = origNow;
+      window.__nowShift = 0;
+      Date.now = () => origNow() + window.__nowShift;
+    });
+    let mockState = {
+      agent: "busy",
+      jobs: [
+        { id: "job-1", prompt: "First", status: "active", feedback: "" },
+        { id: "job-2", prompt: "Second", status: "queued", feedback: "" },
+      ],
+    };
+    let polls = 0;
+    await p.route("**/__midas", async (route) => {
+      if (route.request().postDataJSON?.()?.action === "poll") {
+        polls++;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...mockState, draft: 0 }),
+        });
+      }
+      await route.continue();
+    });
+    const waitPoll = async (target) =>
+      waitUntil(async () => polls >= target, 6000);
+    try {
+      await waitPoll(1);
+      await p.evaluate(() => (window.__nowShift = 20000));
+      await waitPoll(polls + 2);
+      assert(await btn("idle").isHidden(), "busy agent must not show #idle");
+      assert.equal(
+        await btn("status").getAttribute("title"),
+        "Connected · agent working",
+      );
+      mockState = {
+        agent: "idle",
+        jobs: [
+          { id: "job-2", prompt: "Second", status: "queued", feedback: "" },
+        ],
+      };
+      await waitPoll(polls + 1);
+      assert(await btn("idle").isHidden(), "fresh idle must not show #idle");
+      assert.equal(
+        await btn("status").getAttribute("title"),
+        "Connected · agent paused",
+      );
+      await p.evaluate(() => (window.__nowShift = 40000));
+      await waitPoll(polls + 1);
+      await waitUntil(async () => await btn("idle").isVisible(), 6000);
+      assert.match(await btn("idle").textContent(), /Waiting for your agent/);
+      assert(
+        await btn("idle")
+          .getByRole("button", { name: "Copy resume prompt" })
+          .isVisible(),
+      );
+      mockState = { ...mockState, agent: "waiting" };
+      await waitPoll(polls + 1);
+      await waitUntil(async () => await btn("idle").isHidden(), 6000);
+      assert.equal(
+        await btn("status").getAttribute("title"),
+        "Connected · agent listening",
+      );
+    } finally {
+      await p.unroute("**/__midas");
+      await p.evaluate(() => {
+        if (window.__origNow) Date.now = window.__origNow;
+      });
+    }
     console.log(
-      "PASS keyboard selection, grouped undo, invalid reason, hover label, clear finished",
+      "PASS keyboard selection, grouped undo, invalid reason, hover label, clear finished, idle state",
     );
   }
   assert.deepEqual(errors, []);

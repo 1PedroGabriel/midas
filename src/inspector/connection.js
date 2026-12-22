@@ -10,9 +10,9 @@ export function connect($, token, onClosed) {
     closed = false,
     actionError = "",
     connError = "",
+    idleSince = 0,
     rev;
-  const queuedAt = new Map(),
-    rendered = new Map(),
+  const rendered = new Map(),
     threadKey = "midas:thread";
   // shortcut: jobs carry no timestamp, so the time is when this tab first saw the request; add one to the queue if tabs must agree.
   let thread = { at: {}, hidden: [] },
@@ -41,12 +41,22 @@ export function connect($, token, onClosed) {
     $("clear").hidden = true;
     $("prompt").focus();
   };
-  function status(state) {
+  function status(state, agent) {
     const el = $("status");
     el.dataset.state = state;
     el.toggleAttribute("data-online", state === "online");
     el.textContent = state === "online" ? "" : t(state);
-    el.title = t(state === "ended" ? "endedHint" : state);
+    if (state === "online") {
+      const key =
+        agent === "waiting"
+          ? "onlineWaiting"
+          : agent === "busy"
+            ? "onlineBusy"
+            : agent === "idle"
+              ? "onlineIdle"
+              : "online";
+      el.title = t(key);
+    } else el.title = t(state === "ended" ? "endedHint" : state);
   }
   async function rpc(message) {
     let res;
@@ -83,7 +93,13 @@ export function connect($, token, onClosed) {
     const next = res.headers.get("x-midas-rev");
     if (next !== null && rev !== undefined && next !== rev) location.reload();
     rev = next;
-    const { jobs, draft } = await res.json();
+    const { jobs, draft, agent } = await res.json();
+    const agentState =
+      agent === "waiting" || agent === "busy" || agent === "idle"
+        ? agent
+        : jobs.some((j) => j.status === "active")
+          ? "busy"
+          : "idle";
     failures = 0;
     if (connError && $("notice").textContent === connError) {
       $("notice").textContent = "";
@@ -100,8 +116,8 @@ export function connect($, token, onClosed) {
       actionError = "";
     }
     live = jobs.some((j) => ["queued", "active"].includes(j.status));
-    status("online");
-    idle(jobs);
+    status("online", agentState);
+    idle(jobs, agentState);
     render(jobs);
     drafted(draft);
   }
@@ -176,18 +192,48 @@ export function connect($, token, onClosed) {
     if (count)
       line.textContent = t(count === 1 ? "draftOne" : "draftMany", count);
   }
-  // One hint for the whole queue when nobody claims a request.
-  function idle(jobs) {
-    const now = Date.now();
-    for (const id of queuedAt.keys())
-      if (!jobs.some((j) => j.id === id && j.status === "queued"))
-        queuedAt.delete(id);
-    for (const j of jobs)
-      if (j.status === "queued" && !queuedAt.has(j.id)) queuedAt.set(j.id, now);
-    const stale = [...queuedAt.values()].some((at) => now - at > IDLE_MS);
-    const idleEl = $("idle");
+  // One calm, actionable hint for the whole queue when nobody claims a request.
+  const idleEl = $("idle");
+  const idleText = document.createElement("span");
+  const copyResume = document.createElement("button");
+  let copiedTimer = 0;
+  copyResume.type = "button";
+  copyResume.textContent = t("copyResume");
+  copyResume.onclick = async () => {
+    const text = t("resumePrompt");
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      try {
+        const tmp = document.createElement("textarea");
+        tmp.value = text;
+        tmp.setAttribute("readonly", "");
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.append(tmp);
+        tmp.select();
+        ok = document.execCommand("copy");
+        tmp.remove();
+        copyResume.focus();
+      } catch {}
+    }
+    if (!ok) return;
+    clearTimeout(copiedTimer);
+    copyResume.textContent = t("copied");
+    copiedTimer = setTimeout(() => {
+      copyResume.textContent = t("copyResume");
+    }, 2000);
+  };
+  idleEl.replaceChildren(idleText, copyResume);
+  function idle(jobs, agent) {
+    const hasQueued = jobs.some((j) => j.status === "queued");
+    if (agent !== "idle" || !hasQueued) idleSince = 0;
+    else if (!idleSince) idleSince = Date.now();
+    const stale = idleSince > 0 && Date.now() - idleSince > IDLE_MS;
     idleEl.hidden = !stale;
-    idleEl.textContent = stale ? t("agentIdle") : "";
+    idleText.textContent = stale ? t("agentIdle") : "";
   }
   function end() {
     if (closed) return;

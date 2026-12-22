@@ -46,6 +46,45 @@ test("queue rejects unknown actions and releases aborted waits", async () => {
   assert.equal(q.listeners.size, 0);
 });
 
+test("queue reports accurate agent listening state across lifecycle", async () => {
+  const q = new Queue();
+  const sel = {
+    viewport: [100, 100],
+    scroll: [0, 0],
+    items: [],
+    scope: "instance",
+    changes: {},
+  };
+  assert.equal(q.receive({ action: "poll" }).agent, "idle");
+  const abort = new AbortController();
+  const waiting = q.wait(10000, abort.signal);
+  assert.equal(q.receive({ action: "poll" }).agent, "waiting");
+  const id1 = randomUUID();
+  const id2 = randomUUID();
+  const submitted = q.receive({
+    action: "submit",
+    id: id1,
+    prompt: "first",
+    selection: sel,
+  });
+  assert.equal(submitted.agent, "idle");
+  await waiting;
+  q.next();
+  assert.equal(q.receive({ action: "poll" }).agent, "busy");
+  assert.equal(
+    q.receive({ action: "submit", id: id2, prompt: "second", selection: sel })
+      .agent,
+    "busy",
+  );
+  q.update(id1, "done", "done");
+  assert.equal(q.receive({ action: "poll" }).agent, "idle");
+  q.next();
+  assert.equal(q.receive({ action: "poll" }).agent, "busy");
+  q.update(id2, "done", "done");
+  assert.equal(q.receive({ action: "poll" }).agent, "idle");
+  abort.abort();
+});
+
 test("color swatches skip transparent, translucent and non-rgb values", () => {
   assert.equal(toHex("rgb(17, 136, 68)"), "#118844");
   assert.equal(toHex("rgb(17 136 68 / 1)"), "#118844");
