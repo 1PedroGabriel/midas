@@ -125,7 +125,8 @@ export async function createHost({ queue, token, upstream, root }) {
     hmrSockets = 0,
     sawUpgrade = false,
     lastEmitKind = null,
-    lastEmitAt = 0;
+    lastEmitAt = 0,
+    sinceFinish = null;
   const pendingWatch = new Set();
   const sseClients = new Set();
   const suppressReload = () =>
@@ -148,22 +149,30 @@ export async function createHost({ queue, token, upstream, root }) {
     clearTimeout(revTimer);
     revTimer = null;
     if (!pendingWatch.size) return false;
-    let cssOnly = true;
-    for (const name of pendingWatch) {
-      if (!name || extname(name).toLowerCase() !== ".css") {
-        cssOnly = false;
-        break;
-      }
-    }
+    // Saving a file also reports its folder and any temp file already renamed away.
+    const names = [...pendingWatch].filter(
+      (name) =>
+        !name ||
+        fs.statSync(resolve(root, name), { throwIfNoEntry: false })?.isFile(),
+    );
+    const cssOnly =
+      names.length > 0 &&
+      names.every((name) => extname(name).toLowerCase() === ".css");
     pendingWatch.clear();
+    if (sinceFinish !== "page") sinceFinish = cssOnly ? "css" : "page";
     emitRev(cssOnly ? "css" : "page");
     return true;
   };
   const bumpRev = (kind) => {
     if (suppressReload()) return;
     if (!kind) {
-      if (flushWatch()) return;
-      if (lastEmitKind === "css" && Date.now() - lastEmitAt < 2000) return;
+      const flushed = flushWatch(),
+        seen = sinceFinish;
+      sinceFinish = null;
+      if (flushed) return;
+      // Files served from disk are already swapped in; a dev server may still have been rebuilding.
+      if (seen === "css" && (!upstream || Date.now() - lastEmitAt < 2000))
+        return;
       emitRev("page");
       return;
     }
@@ -237,7 +246,10 @@ export async function createHost({ queue, token, upstream, root }) {
         res.once("close", drop);
         return;
       }
-      if (root && !suppressReload()) res.setHeader("X-Midas-Rev", String(rev));
+      if (root && !suppressReload()) {
+        res.setHeader("X-Midas-Rev", String(rev));
+        res.setHeader("X-Midas-Kind", lastEmitKind || "page");
+      }
       bridge(req, res, () => (upstream ? forward(req, res) : serve(req, res)));
     } catch {
       if (!res.headersSent) res.writeHead(500);

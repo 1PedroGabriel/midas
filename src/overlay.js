@@ -338,7 +338,7 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
     };
   }
-  function attachDraft($, selection, select) {
+  function attachDraft($, selection, changes, select) {
     const key = "midas:session";
     let token = null;
     if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) {
@@ -363,7 +363,7 @@
       }
     const hash = /^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash;
     const draftKey = "midas:draft:" + location.pathname + location.search + hash;
-    let pendingTargets = null;
+    let pendingTargets = null, pendingChanges = {};
     function saveDraft() {
       if (!token) return;
       const current = selection();
@@ -380,7 +380,8 @@
           JSON.stringify({
             prompt: $("prompt").value,
             scope: $("scope").value,
-            targets
+            targets,
+            changes: current.length || !pendingTargets ? changes() : pendingChanges
           })
         );
       } catch {
@@ -397,7 +398,7 @@
       }
       if (!raw) return;
       try {
-        const { prompt, scope, targets } = JSON.parse(raw);
+        const { prompt, scope, targets, changes: css } = JSON.parse(raw);
         if (attempt === 0) {
           if (typeof prompt === "string") $("prompt").value = prompt;
           if (scope === "instance" || scope === "shared")
@@ -411,10 +412,11 @@
           (n, i) => n && n.localName === targets[i].tag && source(n) === (targets[i].source ?? null)
         )) {
           pendingTargets = null;
-          select(nodes);
+          select(nodes, css);
           $("info").title = t("restored");
         } else if (attempt < 20) {
           pendingTargets = targets;
+          pendingChanges = css;
           setTimeout(() => restoreDraft(attempt + 1), 100);
         } else {
           pendingTargets = null;
@@ -1019,7 +1021,7 @@
   // src/inspector/connection.js
   var IDLE_MS = 15e3;
   var CLOSED_AFTER = 3;
-  function connect($, token, onClosed) {
+  function connect($, token, onClosed, onJobs) {
     let busy = false, live = false, failures = 0, closed = false, actionError = "", connError = "", idleSince = 0, lastRev = null, reloading = false, sseAbort = null, sseTimer = 0, sseRetry = 500;
     const timers = [], rendered = /* @__PURE__ */ new Map(), threadKey = "midas:thread";
     let thread = { at: {}, hidden: [] }, last = [];
@@ -1093,7 +1095,8 @@
       const next = res.headers.get("x-midas-rev");
       if (next !== null) {
         const nextNum = Number(next);
-        if (Number.isFinite(nextNum)) handleRev(nextNum, "page");
+        if (Number.isFinite(nextNum))
+          handleRev(nextNum, res.headers.get("x-midas-kind"));
       }
       const { jobs, draft, agent } = await res.json();
       const agentState = agent === "waiting" || agent === "busy" || agent === "idle" ? agent : jobs.some((j) => j.status === "active") ? "busy" : "idle";
@@ -1112,6 +1115,7 @@
       status("online", agentState);
       idle(jobs, agentState);
       render(jobs);
+      onJobs?.(jobs);
       drafted(draft);
     }
     const list = $("jobs");
@@ -1251,8 +1255,9 @@
         return;
       }
       if (nextRev <= lastRev || reloading) return;
+      const consecutive = nextRev === lastRev + 1;
       lastRev = nextRev;
-      if (kind === "css" && hotSwapCss(nextRev)) return;
+      if (kind === "css" && consecutive && hotSwapCss(nextRev)) return;
       reloading = true;
       location.reload();
     }
@@ -1445,11 +1450,24 @@
         changes
       };
     }
-    function reset() {
-      for (let i = restore.length - 1; i >= 0; i--) {
-        const [el, key, v, p] = restore[i];
-        el.style.setProperty(key, v, p);
+    const inline = (el, prop) => [
+      el.style.getPropertyValue(prop),
+      el.style.getPropertyPriority(prop)
+    ];
+    function paint(layer) {
+      for (const e of layer) {
+        e.old = inline(e.el, e.prop);
+        e.el.style.setProperty(e.prop, e.value, "important");
+        e.now = inline(e.el, e.prop);
       }
+    }
+    function unpaint(layer) {
+      for (const { el, prop, old, now } of [...layer].reverse())
+        if (inline(el, prop).join() === now.join())
+          el.style.setProperty(prop, ...old);
+    }
+    function reset() {
+      unpaint(restore);
       restore = [];
     }
     function preview(refresh = false) {
@@ -1480,14 +1498,10 @@
       if (!before)
         for (const target of targets)
           for (const [k, v] of Object.entries(changes))
-            for (const n of paintTargets(target, k)) {
-              restore.push([
-                n,
-                k,
-                n.style.getPropertyValue(k),
-                n.style.getPropertyPriority(k)
-              ]);
-              n.style.setProperty(k, v, "important");
+            for (const el of paintTargets(target, k)) {
+              const entry = { el, prop: k, value: v };
+              paint([entry]);
+              restore.push(entry);
             }
       $("compare").title = t(before ? "after" : "before");
       $("compare").setAttribute("aria-label", $("compare").title);
@@ -1510,6 +1524,7 @@
           }
         }
       renderChanges();
+      saveDraft();
       ui.querySelector("pre").textContent = JSON.stringify(payload(), null, 2);
       sync();
     }
@@ -1550,7 +1565,6 @@
       $("prompt").placeholder = t(
         items.length ? "placeholder" : "placeholderPage"
       );
-      saveDraft();
       $("info").textContent = t("idle");
       if (items.length) {
         const title = document.createElement("strong");
@@ -1600,15 +1614,52 @@
     const { token, saveDraft, restoreDraft } = attachDraft(
       $,
       () => original,
-      select
+      () => changes,
+      (nodes, css) => {
+        select(nodes);
+        changes = Object.fromEntries(
+          Object.entries(css || {}).filter(
+            ([k, v]) => inputs[k] && typeof v === "string" && CSS.supports(k, v)
+          )
+        );
+        preview(true);
+      }
     );
     $("prompt").addEventListener("input", () => {
       blockedByMissing = false;
     });
-    const { rpc, error, start } = connect($, token, () => {
-      closed = $("send").disabled = true;
-      $("browse").click();
-    });
+    const pendingPreviews = /* @__PURE__ */ new Map();
+    function releasePending(ids) {
+      unpaint(restore);
+      for (const layer of [...pendingPreviews.values()].reverse()) unpaint(layer);
+      for (const id of ids) pendingPreviews.delete(id);
+      for (const layer of pendingPreviews.values()) paint(layer);
+      paint(restore);
+    }
+    function onJobs(jobs) {
+      const done = jobs.filter(
+        (j) => pendingPreviews.has(j.id) && !["queued", "active"].includes(j.status)
+      ).map((j) => j.id);
+      if (!done.length) return;
+      releasePending(done);
+      reset();
+      original = original.map((item, i) => {
+        if (!items[i].isConnected) return item;
+        const { styles, variables } = describe(items[i]);
+        return { ...item, styles, variables };
+      });
+      preview(!$("fields").contains(ui.activeElement));
+    }
+    const { rpc, error, start } = connect(
+      $,
+      token,
+      () => {
+        closed = $("send").disabled = true;
+        releasePending([...pendingPreviews.keys()]);
+        $("browse").click();
+      },
+      onJobs
+    );
     let timer;
     function sync() {
       if (token) {
@@ -1643,10 +1694,17 @@
       $("notice").removeAttribute("data-warn");
       $("notice").textContent = t("sending");
       try {
-        await rpc({ ...data, id: retry.id });
+        const jobId = retry.id, sent = changes;
+        await rpc({ ...data, id: jobId });
         retry = null;
         if ($("prompt").value.trim() === prompt) $("prompt").value = "";
-        if (Object.keys(changes).length) select(items);
+        if (changes === sent && Object.keys(sent).length) {
+          if (restore.length && !closed) {
+            pendingPreviews.set(jobId, restore);
+            restore = [];
+          }
+          select(items);
+        }
         saveDraft();
         $("notice").textContent = "";
       } catch (e) {

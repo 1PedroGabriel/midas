@@ -3,7 +3,7 @@ import { t } from "./i18n.js";
 const IDLE_MS = 15000,
   CLOSED_AFTER = 3;
 
-export function connect($, token, onClosed) {
+export function connect($, token, onClosed, onJobs) {
   let busy = false,
     live = false,
     failures = 0,
@@ -98,7 +98,8 @@ export function connect($, token, onClosed) {
     const next = res.headers.get("x-midas-rev");
     if (next !== null) {
       const nextNum = Number(next);
-      if (Number.isFinite(nextNum)) handleRev(nextNum, "page");
+      if (Number.isFinite(nextNum))
+        handleRev(nextNum, res.headers.get("x-midas-kind"));
     }
     const { jobs, draft, agent } = await res.json();
     const agentState =
@@ -126,6 +127,7 @@ export function connect($, token, onClosed) {
     status("online", agentState);
     idle(jobs, agentState);
     render(jobs);
+    onJobs?.(jobs);
     drafted(draft);
   }
   // The thread follows new replies only while the reader is near its bottom, also when the panel resizes.
@@ -276,8 +278,10 @@ export function connect($, token, onClosed) {
       return;
     }
     if (nextRev <= lastRev || reloading) return;
+    // A skipped rev may have been a page change, so only the very next one can hot-swap.
+    const consecutive = nextRev === lastRev + 1;
     lastRev = nextRev;
-    if (kind === "css" && hotSwapCss(nextRev)) return;
+    if (kind === "css" && consecutive && hotSwapCss(nextRev)) return;
     reloading = true;
     location.reload();
   }

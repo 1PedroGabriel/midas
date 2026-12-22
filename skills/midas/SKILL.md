@@ -29,16 +29,16 @@ Use the midas MCP tools in this conversation. Never spawn another agent.
 
 Keep tool calls per request to a minimum: each one costs the user a model round trip.
 
-1. Acknowledge the change and target in chat in one line, as a progress message, then start working in the same turn. Never claim a queued request was posted as a user message.
-2. Locate the target:
+1. Acknowledge the change and target in chat in one line, then start working in the same turn. Never claim a queued request was posted as a user message.
+2. Locate the target using the selection payload directly (styles, CSS variables, `source`, `component`, classes):
    - No selected items means the whole page.
    - `source` is `file:line:column`. A leading `~` means approximate compiled coordinates: find it by file, component and markup.
    - A null `source` means no metadata: search by classes, text and structure.
    - Verify coordinates against the current code. For `instance` scope, preserve siblings and use a stable item key; ask if it is ambiguous. Never treat a DOM index as a permanent identifier without verifying it.
    - `changes` holds CSS the user previewed; apply it in the project's styling approach.
-3. Right before writing, send one short progress note with `send_feedback` and the request `id`. If it fails because the request was cancelled, stop without writing.
-4. Edit with normal client permissions, verify, then call `finish_request` with the `id`, `success` and brief feedback.
-5. Report the result in chat in one or two lines and return to `wait_for_request`.
+3. `send_feedback` is optional for quick single-file edits (`wait_for_request` already shows *In progress*). Use it right before writing on longer/multi-file edits; if it fails because the request was cancelled, stop without writing.
+4. Edit with normal client permissions. Skip full builds/test suites for pure visual CSS/text tweaks (the live preview shows them); verify proportionally only for logic or structural changes.
+5. Call `finish_request` with `id`, `success` and brief feedback. If it fails because the request was cancelled, follow the error: Midas restores draft files itself and names any edit you must revert. Then report in chat in one line, and return immediately to `wait_for_request`.
 
 ## Apply
 

@@ -988,6 +988,24 @@ test("an unapplied draft resumes and follows untouched originals", () => {
   }
 });
 
+test("review and close see an edit that keeps size and mtime", () => {
+  const project = fs.mkdtempSync(join(os.tmpdir(), "midas-draft-"));
+  fs.writeFileSync(join(project, "a.css"), "a{color:red}");
+  try {
+    const d = createDraft(project);
+    const file = join(d.root, "a.css");
+    const time = new Date(1700000000000);
+    fs.utimesSync(file, time, time);
+    assert.deepEqual(d.review(true).files, []);
+    fs.writeFileSync(file, "a{color:tan}");
+    fs.utimesSync(file, time, time);
+    assert.deepEqual(d.review().files, ["a.css"]);
+    assert(d.close().draft, "the edited draft is kept");
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test("runner helpers detect PM/scripts, parse ANSI URLs and surface early exit output", async () => {
   assert.equal(hasDevScript({ scripts: { dev: "vite" } }), "dev");
   assert.equal(hasDevScript({ scripts: { start: "node s.js" } }), "start");
@@ -1143,6 +1161,168 @@ test("host /__midas/events streams css/page SSE bumps, enforces auth and suppres
     upstream.closeAllConnections?.();
     upstream.close();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a CSS edit never asks for a full reload: nested folder, temp file, late finish", async () => {
+  const root = fs.realpathSync.native(
+    fs.mkdtempSync(join(os.tmpdir(), "midas-css-")),
+  );
+  fs.mkdirSync(join(root, "css"));
+  fs.writeFileSync(join(root, "css", "a.css"), "a{}");
+  fs.writeFileSync(join(root, "index.html"), "<h1>x</h1>");
+  const host = await createHost({ queue: new Queue(), token: "t", root });
+  const ac = new AbortController();
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  try {
+    await pause(300);
+    const res = await fetch(new URL("/__midas/events", host.url), {
+      headers: { authorization: "Bearer t" },
+      signal: ac.signal,
+    });
+    let buf = "";
+    (async () => {
+      const dec = new TextDecoder();
+      for await (const c of res.body) buf += dec.decode(c, { stream: true });
+    })().catch(() => {});
+    const kinds = () => [...buf.matchAll(/"kind":"(\w+)"/g)].map((m) => m[1]);
+    await pause(200);
+    buf = "";
+    fs.writeFileSync(join(root, "css", "a.css"), "a{color:red}");
+    await pause(500);
+    fs.writeFileSync(join(root, "css", "a.css.tmp.1"), "a{color:blue}");
+    fs.renameSync(join(root, "css", "a.css.tmp.1"), join(root, "css", "a.css"));
+    await pause(2300);
+    host.bumpRev();
+    await pause(200);
+    assert(kinds().length > 0, "CSS edits are announced");
+    assert(!kinds().includes("page"), kinds().join());
+    const head = await fetch(host.url);
+    assert.equal(head.headers.get("x-midas-kind"), "css");
+    buf = "";
+    fs.writeFileSync(join(root, "index.html"), "<h1>y</h1>");
+    await pause(500);
+    assert(kinds().includes("page"));
+  } finally {
+    ac.abort();
+    await host.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cancelling a claimed request restores the draft and keeps earlier edits", async () => {
+  const project = fs.mkdtempSync(join(os.tmpdir(), "midas-cancel-"));
+  for (const [name, text] of [
+    ["index.html", "<h1>x</h1>"],
+    ["a.css", "a{}"],
+    ["b.css", "b{}"],
+    ["c.css", "c{}"],
+  ])
+    fs.writeFileSync(join(project, name), text);
+  const client = new Client({ name: "midas-cancel-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  const call = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    if (r.isError) throw Error(r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  try {
+    const { url, draft } = await call("open_design", {
+      project,
+      browser: false,
+    });
+    const [base, token] = url.split("#midas=");
+    const post = async (body) => {
+      const res = await fetch(new URL("/__midas", base), {
+        method: "POST",
+        headers: {
+          origin: new URL(base).origin,
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const submit = async () => {
+      const id = randomUUID();
+      await post({
+        action: "submit",
+        id,
+        prompt: "p",
+        selection: {
+          viewport: [1, 1],
+          scroll: [0, 0],
+          items: [],
+          scope: "instance",
+          changes: {},
+        },
+      });
+      return id;
+    };
+    const claim = async () => {
+      const id = await submit();
+      assert.equal((await call("wait_for_request", { seconds: 1 })).id, id);
+      return id;
+    };
+    const write = (name, text) => fs.writeFileSync(join(draft, name), text);
+    const read = (name) => fs.readFileSync(join(draft, name), "utf8");
+    const first = await claim();
+    write("a.css", "a{color:red}");
+    await call("finish_request", { id: first, feedback: "" });
+    const second = await claim();
+    write("a.css", "a{color:tan}");
+    write("b.css", "b{color:tan}");
+    write("new.css", "n{}");
+    fs.rmSync(join(draft, "c.css"));
+    await post({ action: "cancel", id: second });
+    await assert.rejects(
+      call("finish_request", { id: second, feedback: "" }),
+      /already restored: (?=.*a\.css)(?=.*b\.css)(?=.*c\.css)(?=.*new\.css)/,
+    );
+    assert.equal(read("a.css"), "a{color:red}");
+    const undone = join(project, ".midas-drafts", "cancelled");
+    assert.equal(
+      fs.readFileSync(join(undone, "a.css"), "utf8"),
+      "a{color:tan}",
+    );
+    assert.equal(fs.readFileSync(join(undone, "new.css"), "utf8"), "n{}");
+    assert.equal(read("b.css"), "b{}");
+    assert.equal(read("c.css"), "c{}");
+    assert(!fs.existsSync(join(draft, "new.css")));
+    assert.equal((await post({ action: "poll" })).draft, 1);
+    // An original that changed meanwhile cannot be restored: the agent is told.
+    const third = await claim();
+    write("b.css", "b{color:tan}");
+    fs.writeFileSync(join(project, "b.css"), "b{margin:0}");
+    await post({ action: "cancel", id: third });
+    await assert.rejects(
+      call("send_feedback", { id: third, feedback: "" }),
+      /Revert your edits yourself in: b\.css/,
+    );
+    assert.equal(read("b.css"), "b{color:tan}");
+    // Two requests claimed at once: edits cannot be told apart, so nothing is touched.
+    const fourth = await claim();
+    const fifth = await claim();
+    write("c.css", "c{color:tan}");
+    for (const id of [fourth, fifth]) {
+      await post({ action: "cancel", id });
+      await assert.rejects(
+        call("finish_request", { id, feedback: "" }),
+        /revert any edit/,
+      );
+    }
+    assert.equal(read("c.css"), "c{color:tan}");
+    await call("close_design");
+  } finally {
+    await client.close();
+    fs.rmSync(project, { recursive: true, force: true });
   }
 });
 
