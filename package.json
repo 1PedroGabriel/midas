@@ -48,7 +48,8 @@
     "test:download": "node tests/download.js --source && node tests/download.js",
     "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/midas-ui.tgz')\"",
     "test:unit": "node --test tests/unit.js",
-    "version": "node scripts/sync-version.js && git add plugin.json .claude-plugin .cursor-plugin server.json"
+    "version": "node scripts/sync-version.js && git add plugin.json .claude-plugin .cursor-plugin server.json",
+    "demo": "node scripts/build-inspector.js && node scripts/demo.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -60,6 +61,7 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "fflate": "^0.8.4",
+    "gifenc": "^1.0.3",
     "playwright": "1.65.2",
     "prettier": "^3.10.3",
     "react": "^19.3.1",
