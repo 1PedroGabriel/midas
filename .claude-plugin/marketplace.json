@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "midas",
-      "version": "0.4.0",
+      "version": "0.1.0",
       "description": "Visual design mode for any local web app, with edits sent to the active conversation.",
       "source": "./"
     }

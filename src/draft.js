@@ -10,7 +10,6 @@ const ignored = new Set([
   ".claude",
   ".cursor",
   ".midas-drafts",
-  ".open-designer-drafts", // left behind by pre-0.4 (Open Designer) sessions
   "node_modules",
   "dist",
   "coverage",

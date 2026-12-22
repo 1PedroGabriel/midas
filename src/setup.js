@@ -70,22 +70,9 @@ const configs = agents.map((a) => targets[a][0]);
 const skillDirs = [...new Set(agents.map((a) => targets[a][1]))];
 const packageRoot = dirname(import.meta.dirname);
 const skill = read(join(packageRoot, "skills", name, "SKILL.md"));
-// Runtimes before 0.3 kept server.js at the package root, later ones under src/.
-const runtimeRoot = (entry) =>
-  basename(dirname(entry)) === "src" ? dirname(dirname(entry)) : dirname(entry);
-// Before 0.4 the product was "Open Designer". Its managed entries and skills are
-// migrated: removed by install, update and uninstall when they match what it wrote.
-const legacy = "open-designer";
-const brands = [
-  {
-    key: legacy,
-    label: "Open Designer",
-    runtimes: join(homedir(), ".open-designer", "runtime"),
-  },
-  { key: name, label: "Midas", runtimes: dirname(packageRoot) },
-];
-const runtimeDir = (key) =>
-  key === legacy ? "/.open-designer/runtime/" : "/.midas/runtime/";
+// Managed entries run <runtime>/src/server.js.
+const runtimeRoot = (entry) => dirname(dirname(entry));
+const runtimes = dirname(packageRoot);
 const slash = (path) => path.replaceAll("\\", "/");
 const midasPackage = (dir) => {
   try {
@@ -95,7 +82,7 @@ const midasPackage = (dir) => {
 // Entries that run Midas: this installer's runtime ("managed"), npx or npm exec
 // midas-ui serve ("npx": claude mcp add, Cursor deeplinks, generic JSON) and
 // node <midas-ui>/cli.js serve ("node"). Anything else belongs to the user.
-function form(entry, key) {
+function form(entry) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
   const {
     type = "stdio",
@@ -127,10 +114,9 @@ function form(entry, key) {
   if (
     exe === "node" &&
     rest.length === 1 &&
-    slash(rest[0]).includes(runtimeDir(key))
+    slash(rest[0]).includes("/.midas/runtime/")
   )
     return "managed";
-  if (key !== name) return;
   if (
     exe === "node" &&
     rest[1] === "serve" &&
@@ -174,10 +160,8 @@ for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
   for (const path of [
     dir,
     join(dir, "skills"),
-    ...brands.flatMap(({ key }) => [
-      join(dir, "skills", key),
-      join(dir, "skills", key, "SKILL.md"),
-    ]),
+    join(dir, "skills", name),
+    join(dir, "skills", name, "SKILL.md"),
   ]) {
     if (fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
       throw Error(
@@ -229,39 +213,34 @@ for (const file of configs) {
         `Cannot parse ${file} (${e.message.split("\n")[0]}). Fix the file, then run: ${rerun}`,
       );
     }
-    for (const { key, label } of brands) {
-      const found = toml(next).mcp_servers?.[key];
-      const re = new RegExp(
-        String.raw`# ${label} managed\r?\n\[mcp_servers\.${key}\]\r?\ncommand = "node"\r?\nargs = \[.*\]\r?\n(?:tools\.\w+\.approval_mode = "(?:approve|prompt)"\r?\n)*# End ${label}\r?\n`,
+    const found = toml(next).mcp_servers?.[name];
+    const re =
+      /# Midas managed\r?\n\[mcp_servers\.midas\]\r?\ncommand = "node"\r?\nargs = \[.*\]\r?\n(?:tools\.\w+\.approval_mode = "(?:approve|prompt)"\r?\n)*# End Midas\r?\n/;
+    const marked =
+      found &&
+      re.test(next) &&
+      equal(
+        { ...found },
+        {
+          command: "node",
+          args: [found.args?.[0]],
+          ...(found.tools && { tools: toml(approvals).tools }),
+        },
       );
-      const marked =
-        found &&
-        re.test(next) &&
-        equal(
-          { ...found },
-          {
-            command: "node",
-            args: [found.args?.[0]],
-            ...(found.tools && { tools: toml(approvals).tools }),
-          },
-        );
-      const kind = marked ? "managed" : form(found, key);
-      if (found !== undefined && !kind) throw foreign(file, key);
-      if (found !== undefined) entries.set(key + " " + file, [kind, found]);
-      if (kind === "managed")
-        priorRuntimes.set(key + " " + file, found.args?.[0]);
-      const drop = remove || key === legacy;
-      if (found && !marked) {
-        next = strip(next, key);
-        if (toml(next).mcp_servers?.[key] !== undefined)
-          throw foreign(file, key);
-      }
-      next = marked
-        ? next.replace(re, () => (drop ? "" : block))
-        : drop
-          ? next
-          : next + (next && !next.endsWith("\n") ? "\n" : "") + block;
+    const kind = marked ? "managed" : form(found);
+    if (found !== undefined && !kind) throw foreign(file, name);
+    if (found !== undefined) entries.set(file, [kind, found]);
+    if (kind === "managed") priorRuntimes.set(file, found.args?.[0]);
+    if (found && !marked) {
+      next = strip(next, name);
+      if (toml(next).mcp_servers?.[name] !== undefined)
+        throw foreign(file, name);
     }
+    next = marked
+      ? next.replace(re, () => (remove ? "" : block))
+      : remove
+        ? next
+        : next + (next && !next.endsWith("\n") ? "\n" : "") + block;
     toml(next);
   } else {
     const errors = [],
@@ -279,22 +258,23 @@ for (const file of configs) {
       throw Error(
         `Cannot parse ${file} as an MCP configuration. Fix the file, then run: ${rerun}`,
       );
-    for (const { key } of brands) {
-      const found = data.mcpServers?.[key];
-      const kind = form(found, key);
-      if (found !== undefined && !kind) throw foreign(file, key);
-      if (found !== undefined) entries.set(key + " " + file, [kind, found]);
-      if (kind === "managed")
-        priorRuntimes.set(key + " " + file, found.args?.[0]);
-      const drop = remove || key === legacy;
-      if ((drop && !found) || (!drop && equal(found, server))) continue;
+    const found = data.mcpServers?.[name];
+    const kind = form(found);
+    if (found !== undefined && !kind) throw foreign(file, name);
+    if (found !== undefined) entries.set(file, [kind, found]);
+    if (kind === "managed") priorRuntimes.set(file, found.args?.[0]);
+    if (remove ? found : !equal(found, server))
       next = applyEdits(
         next || "{}",
-        modify(next || "{}", ["mcpServers", key], drop ? undefined : server, {
-          formattingOptions: { insertSpaces: true, tabSize: 2 },
-        }),
+        modify(
+          next || "{}",
+          ["mcpServers", name],
+          remove ? undefined : server,
+          {
+            formattingOptions: { insertSpaces: true, tabSize: 2 },
+          },
+        ),
       );
-    }
     if (!remove && !equal(parse(next).mcpServers[name], server))
       throw Error("Validation failed " + file);
     // Uninstall leaves no empty container: a file holding only "mcpServers": {} goes.
@@ -312,34 +292,27 @@ for (const file of configs) {
   if (old !== next) plans.push([file, next, old]);
 }
 for (const dir of skillDirs) {
-  for (const { key, runtimes } of brands) {
-    const file = join(dir, "skills", key, "SKILL.md"),
-      old = read(file),
-      drop = remove || key === legacy;
-    if (old && (key === legacy || old !== skill)) {
-      const managed = agents.some((a) => {
-        const [config, skillDir] = targets[a];
-        const entry = priorRuntimes.get(key + " " + config);
-        return (
-          skillDir === dir &&
-          typeof entry === "string" &&
-          dirname(runtimeRoot(resolve(entry))) === runtimes &&
-          old === read(join(runtimeRoot(entry), "skills", key, "SKILL.md"))
-        );
-      });
-      if (!managed && key === legacy) {
-        // A legacy skill we cannot prove is ours stays; it must not block the new install.
-        console.warn("Leaving legacy skill " + file);
-        continue;
-      }
-      if (!managed)
-        throw Error(
-          `${file} differs from the Midas skill. Delete it to accept the current version, then run: ${rerun}`,
-        );
-    }
-    if (drop ? old : old !== skill)
-      plans.push([file, drop ? null : skill, old]);
+  const file = join(dir, "skills", name, "SKILL.md"),
+    old = read(file);
+  if (old && old !== skill) {
+    // An older skill is ours only when it matches the runtime its agent ran before.
+    const managed = agents.some((a) => {
+      const [config, skillDir] = targets[a];
+      const entry = priorRuntimes.get(config);
+      return (
+        skillDir === dir &&
+        typeof entry === "string" &&
+        dirname(runtimeRoot(resolve(entry))) === runtimes &&
+        old === read(join(runtimeRoot(entry), "skills", name, "SKILL.md"))
+      );
+    });
+    if (!managed)
+      throw Error(
+        `${file} differs from the Midas skill. Delete it to accept the current version, then run: ${rerun}`,
+      );
   }
+  if (remove ? old : old !== skill)
+    plans.push([file, remove ? null : skill, old]);
 }
 if (cmd === "doctor") {
   let problems = 0;
@@ -353,7 +326,7 @@ if (cmd === "doctor") {
     const [file, dir] = targets[a];
     const fix = (c) =>
       `Fix: npx -y midas-ui ${c} ${a}${project ? " --project" : ""}`;
-    const [kind, found] = entries.get(name + " " + file) || [];
+    const [kind, found] = entries.get(file) || [];
     const skillFile = join(dir, "skills", name, "SKILL.md");
     if (a === "claude" && plugin) {
       if (!kind) {
@@ -366,8 +339,6 @@ if (cmd === "doctor") {
         `the ${plugin} plugin and ${file} both start Midas. Keep one: npx -y midas-ui uninstall claude, or /plugin uninstall ${plugin}`,
       );
     }
-    if (entries.has(legacy + " " + file))
-      say("FAIL", a, `old open-designer entry in ${file}. ${fix("update")}`);
     if (!kind) say("FAIL", a, `no midas entry in ${file}. ${fix("install")}`);
     else if (kind === "npx")
       say("ok", a, `npx entry in ${file} (fetches midas-ui at each start)`);
@@ -423,10 +394,9 @@ if (cmd === "doctor") {
   // Empty skill folders go; rmdir refuses non-empty ones. Symlinks were refused above.
   if (remove)
     for (const dir of skillDirs)
-      for (const { key } of brands)
-        try {
-          fs.rmdirSync(join(dir, "skills", key));
-        } catch {}
+      try {
+        fs.rmdirSync(join(dir, "skills", name));
+      } catch {}
   const removed = cleanRuntimes();
   console.log(
     `Midas · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes${removed ? ` · removed ${removed} unused runtime${removed > 1 ? "s" : ""}` : ""}`,
@@ -479,7 +449,7 @@ function cleanRuntimes() {
     refs.push(text);
     if (
       listed.has(file) &&
-      /[\\/]\.(midas|open-designer)[\\/]+runtime[\\/]+[0-9a-f]{20}/.test(text)
+      /[\\/]\.midas[\\/]+runtime[\\/]+[0-9a-f]{20}/.test(text)
     )
       kept.push(file);
   }
@@ -502,30 +472,26 @@ function cleanRuntimes() {
   if (blocked) return 0;
   const recent = Date.now() - 7 * 24 * 3600 * 1000;
   let removed = 0;
-  for (const base of [
-    join(homedir(), ".midas", "runtime"),
-    join(homedir(), ".open-designer", "runtime"),
-  ]) {
-    if (!fs.lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) continue;
-    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-      if (
-        !entry.isDirectory() ||
-        !/^[0-9a-f]{20}$/.test(entry.name) ||
-        entry.name === basename(packageRoot) ||
-        refs.some((text) => text.includes(entry.name))
-      )
-        continue;
-      const dir = join(base, entry.name);
-      const built =
-        fs.statSync(join(dir, "ready"), { throwIfNoEntry: false }) ||
-        fs.lstatSync(dir);
-      if (built.mtimeMs > recent) continue;
-      try {
-        fs.rmSync(dir, { recursive: true });
-        removed++;
-      } catch (e) {
-        console.warn(`Could not remove unused runtime: ${e.message}`);
-      }
+  const base = join(homedir(), ".midas", "runtime");
+  if (!fs.lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) return 0;
+  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+    if (
+      !entry.isDirectory() ||
+      !/^[0-9a-f]{20}$/.test(entry.name) ||
+      entry.name === basename(packageRoot) ||
+      refs.some((text) => text.includes(entry.name))
+    )
+      continue;
+    const dir = join(base, entry.name);
+    const built =
+      fs.statSync(join(dir, "ready"), { throwIfNoEntry: false }) ||
+      fs.lstatSync(dir);
+    if (built.mtimeMs > recent) continue;
+    try {
+      fs.rmSync(dir, { recursive: true });
+      removed++;
+    } catch (e) {
+      console.warn(`Could not remove unused runtime: ${e.message}`);
     }
   }
   return removed;

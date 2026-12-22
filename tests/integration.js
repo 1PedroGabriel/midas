@@ -139,75 +139,6 @@ try {
   ])
     assert(!fs.existsSync(join(home, f)), f);
   console.log("PASS user profiles, no application file changes");
-  // An Open Designer (pre-0.4) install is migrated: its managed entries and unmodified skills go.
-  const oldRuntime = join(home, ".open-designer/runtime/0123456789abcdef0123");
-  const oldServer = join(oldRuntime, "src/server.js");
-  const oldSkill = "---\nname: open-designer\n---\nOld skill\n";
-  const legacyJson = () => {
-    // Recreated each time: install deletes runtimes no config references.
-    fs.mkdirSync(join(oldRuntime, "skills/open-designer"), { recursive: true });
-    fs.writeFileSync(
-      join(oldRuntime, "skills/open-designer/SKILL.md"),
-      oldSkill,
-    );
-    const claude = JSON.parse(fs.readFileSync(join(home, ".claude.json")));
-    claude.mcpServers["open-designer"] = { command: "node", args: [oldServer] };
-    fs.writeFileSync(join(home, ".claude.json"), JSON.stringify(claude));
-  };
-  const legacySkill = (base, text = oldSkill) => {
-    fs.mkdirSync(join(home, base, "skills/open-designer"), { recursive: true });
-    fs.writeFileSync(join(home, base, "skills/open-designer/SKILL.md"), text);
-  };
-  const approvals = [
-    "get_selection",
-    "get_pending_requests",
-    "wait_for_request",
-    "send_feedback",
-    "finish_request",
-    "review_design",
-    "close_design",
-    "apply_design",
-  ]
-    .map(
-      (t) =>
-        `tools.${t}.approval_mode = "${t === "apply_design" ? "prompt" : "approve"}"\n`,
-    )
-    .join("");
-  fs.appendFileSync(
-    join(home, ".codex/config.toml"),
-    `# Open Designer managed\n[mcp_servers.open-designer]\ncommand = "node"\nargs = [${JSON.stringify(oldServer)}]\n${approvals}# End Open Designer\n`,
-  );
-  legacyJson();
-  for (const base of [".claude", ".agents"]) legacySkill(base);
-  // Cursor has no legacy entry, so its skill cannot be proven ours and stays.
-  legacySkill(".cursor", oldSkill + "customized\n");
-  user("install", "claude", "codex", "cursor");
-  user("doctor", "claude", "codex", "cursor");
-  const migrated = JSON.parse(fs.readFileSync(join(home, ".claude.json")));
-  assert(!migrated.mcpServers["open-designer"]);
-  assert(migrated.mcpServers.midas);
-  const codexConfig = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
-  assert.doesNotMatch(codexConfig, /open-designer|Open Designer/);
-  assert.match(codexConfig, /# Midas managed\n\[mcp_servers.midas\]/);
-  for (const base of [".claude", ".agents"]) {
-    assert(!fs.existsSync(join(home, base, "skills/open-designer/SKILL.md")));
-    assert(fs.existsSync(join(home, base, "skills/midas/SKILL.md")));
-  }
-  assert(fs.existsSync(join(home, ".cursor/skills/open-designer/SKILL.md")));
-  fs.rmSync(join(home, ".cursor/skills/open-designer"), { recursive: true });
-  legacyJson();
-  legacySkill(".claude");
-  user("uninstall", "claude", "codex", "cursor");
-  assert.deepEqual(JSON.parse(fs.readFileSync(join(home, ".claude.json"))), {
-    other: true,
-    mcpServers: { other: { command: "example" } },
-  });
-  assert(!fs.existsSync(join(home, ".claude/skills/open-designer/SKILL.md")));
-  assert.doesNotMatch(
-    fs.readFileSync(join(home, ".codex/config.toml"), "utf8"),
-    /mcp_servers/,
-  );
-  console.log("PASS migration from open-designer");
   const capture = (args, extra = {}) =>
     spawnSync(process.execPath, [cli, ...args], {
       cwd: dir,
@@ -254,13 +185,12 @@ try {
   const kept = fake(runtimes, "b".repeat(20));
   const recent = fake(runtimes, "e".repeat(20), false);
   const partial = fake(runtimes, "install-123");
-  const oldUnused = fake(at(".open-designer/runtime"), "c".repeat(20));
   const outside = fake(home, "outside");
   fs.symlinkSync(outside, join(runtimes, "d".repeat(20)), "junction");
   // A corrupt registry deletes nothing for one run, then is rebuilt.
   fs.writeFileSync(at(".midas/installs.json"), "{not json");
   user("install", "cursor");
-  assert(fs.existsSync(unused) && fs.existsSync(oldUnused));
+  assert(fs.existsSync(unused));
   assert(Array.isArray(json(".midas/installs.json")));
   putJson(".claude.json", {
     ...json(".claude.json"),
@@ -277,7 +207,7 @@ try {
     dirname(json(".cursor/mcp.json").mcpServers.midas.args[0]),
   );
   assert(fs.existsSync(current));
-  assert(!fs.existsSync(unused) && !fs.existsSync(oldUnused));
+  assert(!fs.existsSync(unused));
   assert(fs.existsSync(kept) && fs.existsSync(partial));
   assert(fs.existsSync(recent));
   assert(fs.existsSync(join(runtimes, "d".repeat(20), "ready")));
