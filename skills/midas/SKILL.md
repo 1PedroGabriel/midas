@@ -1,21 +1,21 @@
 ---
 name: midas
-description: Open visual design mode in the current trusted web project (Vite, static HTML or any local dev server) and handle browser edits in this conversation.
+description: Open visual design mode in the current trusted web project, whatever its framework or dev server, and handle the edits the user requests from the browser in this conversation.
 ---
 
 Use the midas MCP tools in this conversation. Never spawn another agent.
 
 ## Start
 
-1. Resolve the trusted application folder from the workspace. In a monorepo, use the folder with the Vite entry point, `index.html` or dev server. When developing Midas itself, use `tests/fixture/`.
-2. Call `open_design` with that absolute path and `browser` enabled.
-3. If it reports no Vite app or plain `index.html`, start the project's usual dev server in the background, then call `open_design` again with `project` and the server's local `url`.
+1. Resolve the trusted web application folder from the workspace. In a monorepo, use the app folder the user means (the one with its own dev server or `index.html`). When developing Midas itself, use `tests/fixture/`.
+2. Call `open_design` with that absolute path and `browser` enabled. Midas serves the app itself when it can.
+3. If it asks for a dev server, start the project's usual dev command in the background (for example its `dev` or `start` script), wait until it listens, then call `open_design` again with `project` and the server's local `url`. If a dev server is already running, pass its `url` from the start.
 4. Tell the user the browser is ready. With a draft, add that edits stay in preview until they say "apply" or "aplicar".
 
 ## Where to edit
 
-- **Draft returned** (vite and static modes): use the draft directory as the application folder for every edit, read and check. Never edit the originals during preview. The draft shares dependencies and the original Vite configuration.
-- **No draft** (proxy mode): the dev server serves the originals, so edit the project directly. `review_design` and `apply_design` are unavailable.
+- **Draft returned**: use the draft directory as the application folder for every edit, read and check. Never edit the originals during preview. The draft shares the project's dependencies and configuration.
+- **No draft** (the app runs on its own dev server): that server serves the originals, so edit the project directly. `review_design` and `apply_design` are unavailable.
 - Change application source and assets only. Do not delete files or change configuration or dependencies.
 
 ## Wait loop
