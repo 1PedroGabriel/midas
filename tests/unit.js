@@ -18,6 +18,13 @@ import {
   instance,
 } from "../src/inspector/identity.js";
 import { createDraft } from "../src/draft.js";
+import {
+  hasDevScript,
+  detectPackageManager,
+  stripAnsi,
+  parseLocalUrl,
+  startDevServer,
+} from "../src/runner.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -977,6 +984,233 @@ test("an unapplied draft resumes and follows untouched originals", () => {
     assert.deepEqual(second.close(), {});
     assert(!fs.existsSync(join(project, ".midas-drafts")));
   } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("runner helpers detect PM/scripts, parse ANSI URLs and surface early exit output", async () => {
+  assert.equal(hasDevScript({ scripts: { dev: "vite" } }), "dev");
+  assert.equal(hasDevScript({ scripts: { start: "node s.js" } }), "start");
+  assert.equal(hasDevScript({ scripts: { build: "tsc" } }), null);
+  assert.equal(
+    stripAnsi("\x1b[32mhttp://127.0.0.1:4321\x1b[0m"),
+    "http://127.0.0.1:4321",
+  );
+  assert.equal(
+    parseLocalUrl("Local: \x1b[36mhttp://localhost:5173/\x1b[0m").origin,
+    "http://localhost:5173",
+  );
+  assert.equal(parseLocalUrl("http://example.com:3000"), null);
+  const pmDir = fs.mkdtempSync(join(os.tmpdir(), "midas-pm-"));
+  try {
+    assert.equal(detectPackageManager(pmDir), "npm");
+    fs.writeFileSync(join(pmDir, "pnpm-lock.yaml"), "");
+    assert.equal(detectPackageManager(pmDir), "pnpm");
+    fs.rmSync(join(pmDir, "pnpm-lock.yaml"));
+    fs.writeFileSync(join(pmDir, "yarn.lock"), "");
+    assert.equal(detectPackageManager(pmDir), "yarn");
+    fs.rmSync(join(pmDir, "yarn.lock"));
+    fs.writeFileSync(join(pmDir, "bun.lock"), "");
+    assert.equal(detectPackageManager(pmDir), "bun");
+    await assert.rejects(
+      startDevServer(pmDir, pmDir, {
+        command: `"${process.execPath}" -e "console.error('boom-stderr');process.exit(2)"`,
+      }),
+      /boom-stderr/,
+    );
+  } finally {
+    fs.rmSync(pmDir, { recursive: true, force: true });
+  }
+});
+
+test("draft.diff returns unified diffs for modified/new files, truncates large diffs and ignores .astro/.angular", () => {
+  const project = fs.mkdtempSync(join(os.tmpdir(), "midas-diff-"));
+  fs.writeFileSync(join(project, "a.css"), "h1{color:red}\n");
+  try {
+    const d = createDraft(project);
+    fs.writeFileSync(join(d.root, "a.css"), "h1{color:blue}\n");
+    fs.writeFileSync(join(d.root, "new.css"), "p{margin:0}\n");
+    fs.mkdirSync(join(d.root, ".astro"));
+    fs.writeFileSync(join(d.root, ".astro", "cache.js"), "x");
+    fs.mkdirSync(join(d.root, ".angular"));
+    fs.writeFileSync(join(d.root, ".angular", "cache.js"), "y");
+    assert.deepEqual(d.review().files, ["a.css", "new.css"]);
+    const diff = d.diff();
+    assert.match(diff, /-h1\{color:red\}/);
+    assert.match(diff, /\+h1\{color:blue\}/);
+    assert.match(diff, /\+p\{margin:0\}/);
+    fs.writeFileSync(join(d.root, "big.txt"), "line\n".repeat(400));
+    const truncated = d.diff(200);
+    assert.match(truncated, /diff truncated at 200 bytes/);
+    d.close();
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("host /__midas/events streams css/page SSE bumps, enforces auth and suppresses rev when HMR WS is active", async () => {
+  const root = fs.mkdtempSync(join(os.tmpdir(), "midas-sse-"));
+  const upstream = http
+    .createServer((req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<body>ok</body>");
+    })
+    .listen(0, "127.0.0.1");
+  await new Promise((ok) => upstream.once("listening", ok));
+  upstream.on("upgrade", (req, socket) => {
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+    );
+  });
+  const host = await createHost({
+    queue: new Queue(),
+    token: "sse-tok",
+    upstream: new URL("http://127.0.0.1:" + upstream.address().port),
+    root,
+  });
+  try {
+    const eventsUrl = new URL("/__midas/events", host.url);
+    assert.equal((await fetch(eventsUrl, { method: "POST" })).status, 405);
+    assert.equal((await fetch(eventsUrl)).status, 403);
+    assert.equal(
+      (
+        await fetch(eventsUrl, {
+          headers: {
+            authorization: "Bearer sse-tok",
+            origin: "https://evil.example",
+          },
+        })
+      ).status,
+      403,
+    );
+    const ac = new AbortController();
+    const res = await fetch(eventsUrl, {
+      headers: {
+        authorization: "Bearer sse-tok",
+        origin: eventsUrl.origin,
+      },
+      signal: ac.signal,
+    });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /text\/event-stream/);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const readUntil = async (re) => {
+      while (!re.test(buf)) {
+        const { value, done } = await reader.read();
+        if (done) throw Error("SSE ended early: " + buf);
+        buf += dec.decode(value, { stream: true });
+      }
+    };
+    await readUntil(/"kind":"page"/);
+    host.bumpRev("css");
+    await readUntil(/"kind":"css"/);
+    const revBeforeWs = Number(
+      buf
+        .match(/"rev":(\d+)/g)
+        .at(-1)
+        .split(":")[1],
+    );
+    // Simulate HMR WebSocket upgrade; subsequent bumpRev should be suppressed.
+    const wsPort = Number(new URL(host.url).port);
+    await new Promise((ok, fail) => {
+      const s = net.connect(wsPort, "127.0.0.1", () => {
+        s.write(
+          `GET /hmr HTTP/1.1\r\nHost: 127.0.0.1:${wsPort}\r\nOrigin: http://127.0.0.1:${wsPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`,
+        );
+      });
+      s.on("data", (d) => {
+        if (d.toString().includes("101")) {
+          s.destroy();
+          ok();
+        }
+      });
+      s.on("error", fail);
+    });
+    host.bumpRev("page");
+    await new Promise((ok) => setTimeout(ok, 150));
+    const lastRev = Number(
+      buf
+        .match(/"rev":(\d+)/g)
+        .at(-1)
+        .split(":")[1],
+    );
+    assert.equal(lastRev, revBeforeWs);
+    ac.abort();
+  } finally {
+    await host.close();
+    upstream.closeAllConnections?.();
+    upstream.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MCP managed mode runs dev command inside draft, returns diff in review_design and protects originals until apply", async () => {
+  const project = fs.mkdtempSync(join(os.tmpdir(), "midas-managed-"));
+  fs.writeFileSync(
+    join(project, "server.mjs"),
+    `import http from "node:http";
+import fs from "node:fs";
+const s = http.createServer((req, res) => {
+  res.writeHead(200, { "content-type": "text/html" });
+  res.end("<body>" + fs.readFileSync("index.html", "utf8") + "</body>");
+});
+s.listen(Number(process.env.PORT), "127.0.0.1", () => {
+  console.log("Listening at http://127.0.0.1:" + s.address().port);
+});\n`,
+  );
+  fs.writeFileSync(join(project, "index.html"), "<h1>Original</h1>\n");
+  const client = new Client({ name: "midas-managed-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  try {
+    const opened = JSON.parse(
+      (
+        await client.callTool({
+          name: "open_design",
+          arguments: {
+            project,
+            command: `"${process.execPath}" server.mjs`,
+            browser: false,
+          },
+        })
+      ).content[0].text,
+    );
+    assert(opened.draft);
+    fs.writeFileSync(
+      join(opened.draft, "index.html"),
+      "<h1>Draft Managed</h1>\n",
+    );
+    assert.equal(
+      fs.readFileSync(join(project, "index.html"), "utf8"),
+      "<h1>Original</h1>\n",
+    );
+    assert.match(
+      await (await fetch(opened.url.split("#")[0])).text(),
+      /Draft Managed/,
+    );
+    const rev = JSON.parse(
+      (await client.callTool({ name: "review_design" })).content[0].text,
+    );
+    assert.deepEqual(rev.files, ["index.html"]);
+    assert.match(rev.diff, /-<h1>Original<\/h1>/);
+    assert.match(rev.diff, /\+<h1>Draft Managed<\/h1>/);
+    await client.callTool({
+      name: "apply_design",
+      arguments: { revision: rev.revision },
+    });
+    assert.equal(
+      fs.readFileSync(join(project, "index.html"), "utf8"),
+      "<h1>Draft Managed</h1>\n",
+    );
+    await client.callTool({ name: "close_design" });
+  } finally {
+    await client.close();
     fs.rmSync(project, { recursive: true, force: true });
   }
 });

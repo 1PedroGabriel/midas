@@ -88,6 +88,7 @@ function runtime(src) {
     ...[
       "server",
       "host",
+      "runner",
       "instrument",
       "queue",
       "draft",

@@ -4,9 +4,10 @@ Midas is a stdio MCP server plus a browser overlay. The agent's own conversation
 
 ```
 agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin on 127.0.0.1)
-                         │                 ├─ reverse proxy        (any running local dev server)
-                         │                 └─ static file server   (plain folder with index.html/.htm, with a draft)
-                         └── Queue ◀──POST /__midas── overlay (src/overlay.js)
+                         │                 ├─ managed dev server   (any dev/start/command in a draft + proxy)
+                         │                 ├─ static file server   (plain folder with index.html/.htm, with a draft)
+                         │                 └─ reverse proxy        (external running dev server, draftless)
+                         └── Queue ◀──POST /__midas / GET /__midas/events── overlay (src/overlay.js)
 ```
 
 ## Modules
@@ -16,10 +17,11 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | `cli.js` | Package entry. `serve` imports `src/server.js` in place when the dependencies resolve (npx, global install, checkout). A bare copy, such as a plugin clone, and the installer commands use a runtime: `~/.midas/runtime/<hash>`, a copy of the runtime files with production dependencies installed from the lockfile, scripts disabled. |
 | `src/setup.js` | Installer: merges the MCP entry and the skill into each agent's user (or `--project`) configuration, `doctor`, `update`, `uninstall`, and runtime cleanup. Refuses symlinks and foreign entries, writes atomically. |
 | `src/server.js` | MCP server: instructions, tools, one session, one host and one queue. |
-| `src/host.js` | Static server and reverse proxy. Validates `Host` and `Origin` on HTTP and WebSocket upgrades, serves `/__midas/overlay.js` (GET/HEAD), injects it into full HTML documents, forwards WebSocket upgrades (HMR), allows `/.well-known/` while hiding dotfiles, and debounces `X-Midas-Rev` bumps on file changes in static mode. |
+| `src/host.js` | Static server and reverse proxy. Validates `Host` and `Origin` on HTTP, SSE, and WebSocket upgrades, serves `/__midas/overlay.js` (GET/HEAD) and `/__midas/events` (authenticated SSE emitting `css`/`page` rev bumps), injects the overlay into full HTML documents, forwards WebSocket upgrades (HMR), suppresses fallback rev reloads when HMR is active, allows `/.well-known/` while hiding dotfiles, and debounces file-watch `rev` bumps. |
+| `src/runner.js` | Stack-agnostic dev server launcher: detects package manager from lockfile (or runs an explicit `command`), spawns inside the draft directory on a loopback port with safe Windows handling, parses local URLs from ANSI-stripped output, aborts cleanly, and kills the full process tree on close. |
 | `src/instrument.js` | Adds `data-midas-source="file:line:col"` to static HTML/HTM elements in the preview only, skipping comments and raw-text elements (`<title>`, `<xmp>`, `<noscript>`, `<script>`, `<style>`, `<textarea>`). |
-| `src/queue.js` | Validates browser messages with Zod (including per-record key limits on `styles` and `variables`) and holds up to 100 jobs. |
-| `src/draft.js` | Working copy under `.midas-drafts/` with a PID-aware lockfile, persisted baselines, atomic writes, and reviewed, conflict-checked batch apply. |
+| `src/queue.js` | Validates browser messages with Zod (including per-record key limits on `styles` and `variables`), tracks live agent listening state (`waiting`/`busy`/`idle`), and holds up to 100 jobs. |
+| `src/draft.js` | Working copy under `.midas-drafts/` (ignoring build/cache dirs including `.astro` and `.angular`) with a PID-aware lockfile, persisted baselines, atomic writes, bounded unified `diff()`, and reviewed, conflict-checked batch apply. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
 
 ## Installer and runtimes
@@ -34,23 +36,24 @@ The server sends `instructions` that describe the loop, so agents without the sk
 
 | Tool | Purpose |
 | --- | --- |
-| `open_design` | Returns `{ status, url, draft, resumed?, next }`. `draft` is the folder to edit, absent in proxy mode; `resumed` lists files changed by an earlier session; `next` tells the agent what to do. |
+| `open_design` | Accepts `{ project, url?, command?, browser? }` and returns `{ status, url, draft, resumed?, next }`. `draft` is the folder to edit (absent in external proxy mode); `resumed` lists files changed by an earlier session; `next` tells the agent what to do. |
 | `wait_for_request` | Long-polls up to 25 seconds; returns a claimed request, `idle` or `closed`. |
 | `send_feedback`, `finish_request` | Progress note and final status shown in the panel. |
 | `get_selection`, `get_pending_requests` | Current selection and request list, to resume after an interruption. |
-| `review_design`, `apply_design` | List draft changes with a revision, then write them in one batch. |
+| `review_design`, `apply_design` | List draft changes with a revision and bounded unified `diff`, then write them in one batch. |
 | `close_design` | Stop the preview; an unapplied draft stays on disk and resumes. |
 
 Errors are returned as tool errors whose text names the next action, for example "Close current project first ... Call close_design, then open_design again."
 
 ## Modes
 
-`open_design` chooses between two stack-agnostic modes:
+`open_design` chooses between three stack-agnostic modes:
 
-1. **proxy** when a `url` is passed. Only loopback `http` URLs that answer are accepted. Works with any local dev server (React, Vue, Svelte, Next.js, Astro, Vite, Rails, Django, Laravel, etc.). Edits go to the project directly because the dev server serves the originals; there is no draft (use git to review or revert).
-2. **static** when the folder has `index.html` or `index.htm` and its `package.json` has no `dev` or `start` script.
+1. **proxy** when an external `url` is passed (cannot be combined with `command`). Only loopback `http` URLs that answer are accepted. Edits go to the project directly because the running dev server serves the originals; there is no draft (use git to review or revert).
+2. **managed** when `command` is passed or `package.json` has a `dev` or `start` script. Midas creates a draft in `.midas-drafts/`, launches the dev command inside it via `src/runner.js`, and proxies it with native HMR preserved (falling back to SSE/hot-CSS reloads when no HMR WebSocket is active).
+3. **static** when the folder has `index.html` or `index.htm` and no `dev` or `start` script.
 
-Otherwise the error asks the agent to start the project's dev server and retry with its URL.
+Otherwise the error asks the agent to pass `command` or start the project's dev server and retry with its URL.
 
 ## Element identity
 

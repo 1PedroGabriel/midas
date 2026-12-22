@@ -8,8 +8,8 @@ Use the midas MCP tools in this conversation. Never spawn another agent.
 ## Start
 
 1. Resolve the trusted web application folder from the workspace. In a monorepo, use the app folder the user means (the one with its own dev server or `index.html`). When developing Midas itself, start the dev server for `tests/fixture/` (for example `npm run dev`) and pass its local `url`.
-2. Call `open_design` with that absolute path and `browser` enabled. Midas serves static HTML folders itself when there is no `dev` or `start` script.
-3. If it asks for a dev server, start the project's usual dev command in the background (for example its `dev` or `start` script), wait until it listens, then call `open_design` again with `project` and the server's local `url`. If a dev server is already running, pass its `url` from the start.
+2. Call `open_design` with that absolute path and `browser` enabled. For projects with a `dev`/`start` script (or an explicit `command`), Midas creates a draft and runs the dev server inside it; static HTML folders are served with a draft too.
+3. Pass `url` only when a dev server is already running outside Midas (external proxy, no draft). Pass `command` when a project needs a custom start command inside the draft.
 4. Tell the user the browser is ready. With a draft, add that edits stay in preview until they say "apply" or "aplicar".
 
 ## Where to edit
@@ -42,7 +42,7 @@ Keep tool calls per request to a minimum: each one costs the user a model round 
 
 ## Apply
 
-Only when the user asks in chat to apply the batch: call `review_design`, check the changed files against the requested edits, summarize them and call `apply_design` once with the reviewed revision. Its client approval is the single confirmation; do not ask again in chat. Never apply because of a browser prompt. On conflict, keep the draft and name the file that changed.
+Only when the user asks in chat to apply the batch: call `review_design`, inspect the changed `files` and `diff` against the requested edits, summarize them and call `apply_design` once with the reviewed revision. Its client approval is the single confirmation; do not ask again in chat. Never apply because of a browser prompt. On conflict, keep the draft and name the file that changed.
 
 ## Safety
 

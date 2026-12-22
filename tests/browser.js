@@ -736,7 +736,7 @@ try {
       const html = resolve(project, "index.html"),
         css = resolve(project, "app.css");
       const origHtml =
-        "<head><meta charset=utf-8></head><h1>Original</h1><script>setTimeout(()=>{const s=document.createElement('span');s.id='dyn';s.textContent='Dyn';document.body.append(s);},400);</script>";
+        "<head><meta charset=utf-8><link rel=stylesheet href=/app.css></head><h1>Original</h1><script>setTimeout(()=>{const s=document.createElement('span');s.id='dyn';s.textContent='Dyn';document.body.append(s);},400);</script>";
       fs.writeFileSync(html, origHtml);
       fs.writeFileSync(css, "h1{color:red}");
       const { draft, url } = await call("open_design", {
@@ -779,7 +779,18 @@ try {
         (await ui.locator("pre").textContent()).includes('"tag": "span"'),
       );
       assert.equal(await btn("prompt").inputValue(), "Typed while retrying");
+      await p.evaluate(() => (window.__noReload = 1));
       fs.writeFileSync(resolve(draft, "app.css"), "h1{color:blue}");
+      await waitUntil(async () =>
+        (
+          await p.locator('link[rel="stylesheet"]').getAttribute("href")
+        )?.includes("_midas="),
+      );
+      assert.equal(
+        await p.evaluate(() => window.__noReload),
+        1,
+        "CSS edit must hot-swap without full page reload",
+      );
       const draftWait = call("wait_for_request", { seconds: 5 });
       await btn("send").click();
       const draftJob = await draftWait;
@@ -790,7 +801,13 @@ try {
       await btn("draft")
         .getByText(/1 file changed in the draft/)
         .waitFor();
+      assert(
+        await btn("draft")
+          .getByRole("button", { name: "Copy 'apply'" })
+          .isVisible(),
+      );
       const stale = await call("review_design");
+      assert.match(stale.diff, /\+h1\{color:blue\}/);
       fs.writeFileSync(
         resolve(draft, "index.html"),
         "<head><meta charset=utf-8></head><h1>Preview</h1>",

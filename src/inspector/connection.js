@@ -11,8 +11,13 @@ export function connect($, token, onClosed) {
     actionError = "",
     connError = "",
     idleSince = 0,
-    rev;
-  const rendered = new Map(),
+    lastRev = null,
+    reloading = false,
+    sseAbort = null,
+    sseTimer = 0,
+    sseRetry = 500;
+  const timers = [],
+    rendered = new Map(),
     threadKey = "midas:thread";
   // shortcut: jobs carry no timestamp, so the time is when this tab first saw the request; add one to the queue if tabs must agree.
   let thread = { at: {}, hidden: [] },
@@ -89,10 +94,12 @@ export function connect($, token, onClosed) {
       } catch {}
       throw Error(msg || t("rejected", res.status));
     }
-    // Static mode has no HMR: the host bumps X-Midas-Rev when files change.
+    // Static and no-HMR managed modes bump X-Midas-Rev as fallback to SSE.
     const next = res.headers.get("x-midas-rev");
-    if (next !== null && rev !== undefined && next !== rev) location.reload();
-    rev = next;
+    if (next !== null) {
+      const nextNum = Number(next);
+      if (Number.isFinite(nextNum)) handleRev(nextNum, "page");
+    }
     const { jobs, draft, agent } = await res.json();
     const agentState =
       agent === "waiting" || agent === "busy" || agent === "idle"
@@ -185,48 +192,61 @@ export function connect($, token, onClosed) {
     );
     if (pinned) list.scrollTop = list.scrollHeight;
   }
-  // Agent replies happen in a draft: say so, with the words that apply it.
+  function makeCopyButton(labelKey, textKey) {
+    const btn = document.createElement("button");
+    let copiedTimer = 0;
+    btn.type = "button";
+    btn.textContent = t(labelKey);
+    btn.onclick = async () => {
+      const text = t(textKey);
+      let ok = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch {
+        try {
+          const tmp = document.createElement("textarea");
+          tmp.value = text;
+          tmp.setAttribute("readonly", "");
+          tmp.style.position = "fixed";
+          tmp.style.opacity = "0";
+          document.body.append(tmp);
+          tmp.select();
+          ok = document.execCommand("copy");
+          tmp.remove();
+          btn.focus();
+        } catch {}
+      }
+      if (!ok) return;
+      clearTimeout(copiedTimer);
+      btn.textContent = t("copied");
+      copiedTimer = setTimeout(() => {
+        btn.textContent = t(labelKey);
+      }, 2000);
+    };
+    timers.push(() => clearTimeout(copiedTimer));
+    return btn;
+  }
+  // Agent replies happen in a draft: say so, with a 1-click button to copy "apply".
+  const draftEl = $("draft");
+  const draftText = document.createElement("span");
+  draftEl.replaceChildren(
+    draftText,
+    makeCopyButton("copyApply", "applyPrompt"),
+  );
   function drafted(count) {
-    const line = $("draft");
-    line.hidden = !count;
-    if (count)
-      line.textContent = t(count === 1 ? "draftOne" : "draftMany", count);
+    draftEl.hidden = !count;
+    draftText.textContent = count
+      ? t(count === 1 ? "draftOne" : "draftMany", count)
+      : "";
   }
   // One calm, actionable hint for the whole queue when nobody claims a request.
   const idleEl = $("idle");
   const idleText = document.createElement("span");
-  const copyResume = document.createElement("button");
-  let copiedTimer = 0;
-  copyResume.type = "button";
-  copyResume.textContent = t("copyResume");
-  copyResume.onclick = async () => {
-    const text = t("resumePrompt");
-    let ok = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch {
-      try {
-        const tmp = document.createElement("textarea");
-        tmp.value = text;
-        tmp.setAttribute("readonly", "");
-        tmp.style.position = "fixed";
-        tmp.style.opacity = "0";
-        document.body.append(tmp);
-        tmp.select();
-        ok = document.execCommand("copy");
-        tmp.remove();
-        copyResume.focus();
-      } catch {}
-    }
-    if (!ok) return;
-    clearTimeout(copiedTimer);
-    copyResume.textContent = t("copied");
-    copiedTimer = setTimeout(() => {
-      copyResume.textContent = t("copyResume");
-    }, 2000);
-  };
-  idleEl.replaceChildren(idleText, copyResume);
+  idleEl.replaceChildren(
+    idleText,
+    makeCopyButton("copyResume", "resumePrompt"),
+  );
   function idle(jobs, agent) {
     const hasQueued = jobs.some((j) => j.status === "queued");
     if (agent !== "idle" || !hasQueued) idleSince = 0;
@@ -235,9 +255,81 @@ export function connect($, token, onClosed) {
     idleEl.hidden = !stale;
     idleText.textContent = stale ? t("agentIdle") : "";
   }
+  function hotSwapCss(nextRev) {
+    let swapped = 0;
+    for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) {
+      const href = link.getAttribute("href");
+      if (!href) continue;
+      try {
+        const url = new URL(href, location.href);
+        if (url.origin !== location.origin) continue;
+        url.searchParams.set("_midas", String(nextRev));
+        link.href = url.toString();
+        swapped++;
+      } catch {}
+    }
+    return swapped > 0;
+  }
+  function handleRev(nextRev, kind) {
+    if (lastRev === null) {
+      lastRev = nextRev;
+      return;
+    }
+    if (nextRev <= lastRev || reloading) return;
+    lastRev = nextRev;
+    if (kind === "css" && hotSwapCss(nextRev)) return;
+    reloading = true;
+    location.reload();
+  }
+  async function watchEvents() {
+    if (closed || reloading) return;
+    sseAbort?.abort();
+    const ac = new AbortController();
+    sseAbort = ac;
+    try {
+      const res = await fetch("/__midas/events", {
+        headers: { Authorization: "Bearer " + token },
+        signal: ac.signal,
+      });
+      if (res.status === 403) {
+        end();
+        return;
+      }
+      if (res.status === 404 || res.status === 405) return;
+      if (!res.ok || !res.body) throw Error("SSE unavailable");
+      sseRetry = 500;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (!closed && !ac.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const frames = buf.split(/\r?\n\r?\n/);
+        buf = frames.pop() || "";
+        for (const frame of frames) {
+          for (const line of frame.split(/\r?\n/)) {
+            if (!line.startsWith("data:")) continue;
+            try {
+              const evt = JSON.parse(line.slice(5).trim());
+              if (typeof evt?.rev === "number" && Number.isFinite(evt.rev))
+                handleRev(evt.rev, evt.kind === "css" ? "css" : "page");
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+    if (!closed && !reloading && !ac.signal.aborted) {
+      sseTimer = setTimeout(watchEvents, sseRetry);
+      sseRetry = Math.min(sseRetry * 2, 10000);
+    }
+  }
   function end() {
     if (closed) return;
     closed = true;
+    sseAbort?.abort();
+    clearTimeout(sseTimer);
+    for (const stop of timers) stop();
     actionError = connError = "";
     status("ended");
     $("notice").removeAttribute("data-warn");
@@ -269,11 +361,15 @@ export function connect($, token, onClosed) {
       busy = false;
     }
   }
-  // Poll fast while a request is in flight, slowly when idle.
-  function start() {
+  // Poll fast while a request is in flight, slowly when idle; stream rev updates via SSE.
+  function loop() {
     poll().finally(() => {
-      if (!closed) setTimeout(start, live ? 400 : 2000);
+      if (!closed) setTimeout(loop, live ? 400 : 2000);
     });
+  }
+  function start() {
+    watchEvents();
+    loop();
   }
   return { rpc, error, start };
 }

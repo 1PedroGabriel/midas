@@ -23,7 +23,14 @@ const ignoredAnywhere = new Set([
   "venv",
   "__pycache__",
 ]);
-const ignoredRootDirs = new Set(["dist", "coverage", "build", "out"]);
+const ignoredRootDirs = new Set([
+  "dist",
+  "coverage",
+  "build",
+  "out",
+  ".astro",
+  ".angular",
+]);
 const secretFile = (name) =>
   name.startsWith(".env") ||
   name === ".npmrc" ||
@@ -451,5 +458,93 @@ export function createDraft(project) {
     } catch {}
     return {};
   }
-  return { root, resumed, review, apply, close };
+  function diffFile(key, before, after) {
+    const nullDev = process.platform === "win32" ? "NUL" : "/dev/null";
+    const origPath = before === undefined ? nullDev : join(project, key);
+    const draftPath = after === undefined ? nullDev : join(root, key);
+    const label = key.replaceAll("\\", "/");
+    try {
+      const out = execFileSync(
+        "git",
+        ["diff", "--no-index", "--no-color", "-U3", "--", origPath, draftPath],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          maxBuffer: 4 * 1024 * 1024,
+        },
+      );
+      return out;
+    } catch (e) {
+      if (e.status === 1 && typeof e.stdout === "string") {
+        const lines = e.stdout.split(/\r?\n/);
+        return lines
+          .map((line) => {
+            if (line.startsWith("diff --git "))
+              return "diff --git a/" + label + " b/" + label;
+            if (line.startsWith("--- ") && before !== undefined)
+              return "--- a/" + label;
+            if (line.startsWith("+++ ") && after !== undefined)
+              return "+++ b/" + label;
+            return line;
+          })
+          .join("\n");
+      }
+      // Pure-JS fallback when git is unavailable.
+      const readLines = (file) => {
+        const buf = fs.readFileSync(file);
+        if (buf.includes(0)) return null;
+        return buf.toString("utf8").split(/\r?\n/);
+      };
+      const oldLines = before === undefined ? [] : readLines(origPath);
+      const newLines = after === undefined ? [] : readLines(draftPath);
+      if (oldLines === null || newLines === null)
+        return "Binary file changed: " + label + "\n";
+      const header =
+        "diff --git a/" +
+        label +
+        " b/" +
+        label +
+        "\n--- " +
+        (before === undefined ? "/dev/null" : "a/" + label) +
+        "\n+++ " +
+        (after === undefined ? "/dev/null" : "b/" + label) +
+        "\n@@ -1," +
+        oldLines.length +
+        " +1," +
+        newLines.length +
+        " @@\n";
+      return (
+        header +
+        oldLines.map((l) => "-" + l).join("\n") +
+        (oldLines.length && newLines.length ? "\n" : "") +
+        newLines.map((l) => "+" + l).join("\n") +
+        "\n"
+      );
+    }
+  }
+  function diff(maxBytes = 49152) {
+    const plan = review();
+    if (!plan.changes.length) return "";
+    let out = "";
+    for (const [key, before, after] of plan.changes) {
+      const chunk = diffFile(key, before, after);
+      if (Buffer.byteLength(out + chunk, "utf8") <= maxBytes) {
+        out += chunk;
+        continue;
+      }
+      const room = maxBytes - Buffer.byteLength(out, "utf8");
+      if (room > 0) {
+        let slice = Buffer.from(chunk, "utf8")
+          .subarray(0, room)
+          .toString("utf8");
+        const nl = slice.lastIndexOf("\n");
+        if (nl > 0) slice = slice.slice(0, nl + 1);
+        out += slice;
+      }
+      out += "\n... (diff truncated at " + maxBytes + " bytes)\n";
+      break;
+    }
+    return out;
+  }
+  return { root, resumed, review, diff, apply, close };
 }

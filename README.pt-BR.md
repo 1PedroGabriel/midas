@@ -98,22 +98,22 @@ O repositório também traz um manifesto de plugin do Cursor (`.cursor-plugin/`)
 | Codex | Escolha `$midas` nas skills, ou peça no chat |
 | Cursor | Escolha `midas` no menu de barra, ou peça no chat |
 
-### Fluxo A — Pasta de HTML puro (modo estático, com rascunho)
+### Fluxo A — Rascunho gerenciado (padrão para HTML puro e projetos com script `dev`/`start`)
 
-Para pastas com `index.html` ou `index.htm` e sem script `dev` ou `start` no `package.json`:
+Para pastas com `index.html`/`index.htm` **e** qualquer projeto web cujo `package.json` tenha script `dev` ou `start` (ou quando você passa um `command` explícito):
 
 1. Abra a pasta do projeto no agente e peça: **"Abra o Midas e aguarde edições visuais."**
-2. O Midas serve a pasta em `127.0.0.1` e abre o navegador com o painel injetado.
-3. Envie pedidos pelo navegador (passos abaixo). O agente edita uma cópia em `.midas-drafts/`, nunca os originais.
-4. Quando gostar da prévia, o painel mostra `"N arquivos alterados no rascunho · peça ao agente para aplicar"`. Diga **"aplicar"** no chat.
-5. O agente revisa os arquivos alterados e grava tudo em lote; o cliente do agente pede a sua aprovação para `apply_design`. Rascunhos não aplicados são retomados na próxima sessão.
+2. O Midas cria um rascunho isolado em `.midas-drafts/`, inicia seu servidor de dev dentro dele (ou serve o HTML estático), faz proxy em `127.0.0.1` com atualização ao vivo (HMR nativo ou SSE/troca quente de CSS) e abre o navegador.
+3. Envie pedidos pelo navegador (passos abaixo). O agente edita só `.midas-drafts/`, nunca os originais.
+4. Quando gostar da prévia, o painel mostra `"N arquivos alterados no rascunho · peça ao agente para aplicar"` com o botão **Copiar 'aplicar'**. Clique e cole **aplicar** no chat (ou digite).
+5. O agente revisa os arquivos alterados e o diff unificado e grava tudo em lote; o cliente do agente pede sua aprovação para `apply_design`. Rascunhos não aplicados são retomados na próxima sessão.
 
-### Fluxo B — Qualquer framework ou servidor de dev (modo proxy, sem rascunho)
+### Fluxo B — Servidor de dev externo (modo proxy, sem rascunho)
 
-Para React, Next.js, Vue, Svelte, Astro, Angular, Vite, Rails, Django, Laravel ou qualquer outro app web local:
+Se o seu servidor de dev já estiver rodando (ou usar uma configuração própria fora do Midas):
 
-1. Inicie o seu servidor de dev de sempre (por exemplo `npm run dev`), ou peça ao agente para iniciá-lo.
-2. No agente, peça informando a URL raiz local do servidor — por exemplo: **"Abra o Midas para http://127.0.0.1:3000 e aguarde edições visuais."** (Ou peça **"Inicie o servidor de dev e abra o Midas."**)
+1. Inicie o seu servidor de dev de sempre (por exemplo `npm run dev`).
+2. No agente, informe a URL raiz local — por exemplo: **"Abra o Midas para http://127.0.0.1:3000 e aguarde edições visuais."**
 3. O Midas faz proxy desse servidor em `127.0.0.1` mantendo o hot reload (HMR) e abre o navegador com o painel injetado.
 4. As edições vão direto para os arquivos do projeto (sem rascunho); revise ou reverta com `git`.
 
@@ -139,10 +139,11 @@ Para React, Next.js, Vue, Svelte, Astro, Angular, Vite, Rails, Django, Laravel o
 
 O Midas é um servidor MCP local mais uma camada no navegador. Ele mostra o app num endereço `127.0.0.1` com o painel injetado:
 
-- **Pastas de HTML estático:** o próprio Midas serve a pasta. O agente edita uma cópia de rascunho, que você aplica quando quiser.
-- **Qualquer servidor de dev (via proxy):** inicie o seu servidor de dev de sempre (React, Vue, Svelte, Next.js, Astro, Vite, Rails, Django, Laravel, etc.), o Midas fica na frente dele, o hot reload continua funcionando e as edições vão direto para o projeto.
+- **Rascunhos gerenciados (qualquer servidor de dev):** informe a pasta do projeto (ou um `command` explícito). O Midas roda seu script `dev`/`start` dentro de `.midas-drafts/`, faz proxy em `127.0.0.1` mantendo o HMR e mostra um diff unificado antes de tocar nos arquivos originais.
+- **Pastas de HTML estático (rascunho):** pastas com `index.html`/`index.htm` e sem script `dev`/`start` são servidas diretamente com uma cópia de rascunho.
+- **Servidor já em execução (proxy externo, sem rascunho):** passe a `url` local (React, Vue, Svelte, Next.js, Astro, Rails, Django, Laravel, etc.). As edições vão direto para o projeto, revisadas com `git`.
 
-Cada seleção leva o que o agente precisa para achar o código: `arquivo:linha:coluna` para elementos HTML estáticos, coordenadas de origem e nomes de componentes de builds de dev de React, Vue e Svelte, além do caminho no DOM, classes e estilos calculados. O agente faz long polling dos pedidos, então não há outro processo de modelo. Detalhes no [ARCHITECTURE.md](ARCHITECTURE.md).
+As mudanças atualizam ao vivo sem apertar F5: o HMR nativo continua ativo quando disponível; caso contrário, o Midas envia atualizações via SSE (trocando `<link>` de CSS no lugar). Cada seleção leva `arquivo:linha:coluna` para HTML estático, coordenadas e nomes de componentes de builds de dev de React, Vue e Svelte, além do caminho no DOM, classes e estilos calculados. Detalhes no [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Atalhos
 

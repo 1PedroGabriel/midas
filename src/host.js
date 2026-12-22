@@ -3,10 +3,41 @@ import net from "node:net";
 import zlib from "node:zlib";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
+import { timingSafeEqual } from "node:crypto";
 import { resolve, sep, extname, relative } from "node:path";
 import { instrumentHtml } from "./instrument.js";
 
 const overlayPath = "/__midas/overlay.js";
+const eventsPath = "/__midas/events";
+const ignoredWatchDirs = new Set([
+  ".git",
+  ".midas-drafts",
+  "node_modules",
+  ".vite",
+  ".next",
+  ".nuxt",
+  ".output",
+  ".svelte-kit",
+  ".turbo",
+  ".parcel-cache",
+  ".cache",
+  ".astro",
+  ".angular",
+]);
+const ignoredWatchRootDirs = new Set(["dist", "coverage", "build", "out"]);
+const shouldIgnoreWatch = (filename) => {
+  if (!filename) return false;
+  const parts = String(filename).split(/[\\/]/).filter(Boolean);
+  if (!parts.length) return true;
+  if (ignoredWatchRootDirs.has(parts[0])) return true;
+  return parts.some((p) => ignoredWatchDirs.has(p));
+};
+function sameToken(header, token) {
+  if (typeof header !== "string") return false;
+  const a = Buffer.from(header);
+  const b = Buffer.from("Bearer " + token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 const tag = '<script type="module" src="' + overlayPath + '"></script>';
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -90,12 +121,74 @@ export async function createHost({ queue, token, upstream, root }) {
     revTimer,
     watcher,
     expectedHost,
-    expectedOrigin;
-  if (!upstream && root)
+    expectedOrigin,
+    hmrSockets = 0,
+    sawUpgrade = false,
+    lastEmitKind = null,
+    lastEmitAt = 0;
+  const pendingWatch = new Set();
+  const sseClients = new Set();
+  const suppressReload = () =>
+    Boolean(upstream && (hmrSockets > 0 || sawUpgrade));
+  const emitRev = (kind) => {
+    if (suppressReload()) return;
+    rev++;
+    lastEmitKind = kind;
+    lastEmitAt = Date.now();
+    const payload = "data: " + JSON.stringify({ rev, kind }) + "\n\n";
+    for (const client of sseClients) {
+      try {
+        client.write(payload);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+  const flushWatch = () => {
+    clearTimeout(revTimer);
+    revTimer = null;
+    if (!pendingWatch.size) return false;
+    let cssOnly = true;
+    for (const name of pendingWatch) {
+      if (!name || extname(name).toLowerCase() !== ".css") {
+        cssOnly = false;
+        break;
+      }
+    }
+    pendingWatch.clear();
+    emitRev(cssOnly ? "css" : "page");
+    return true;
+  };
+  const bumpRev = (kind) => {
+    if (suppressReload()) return;
+    if (!kind) {
+      if (flushWatch()) return;
+      if (lastEmitKind === "css" && Date.now() - lastEmitAt < 2000) return;
+      emitRev("page");
+      return;
+    }
+    clearTimeout(revTimer);
+    revTimer = null;
+    pendingWatch.clear();
+    emitRev(kind);
+  };
+  const heartbeat = setInterval(() => {
+    for (const client of sseClients) {
+      try {
+        client.write(": ping\n\n");
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }, 15000);
+  heartbeat.unref?.();
+  if (root)
     watcher = fs
-      .watch(root, { recursive: true }, () => {
+      .watch(root, { recursive: true }, (_, filename) => {
+        if (shouldIgnoreWatch(filename)) return;
+        pendingWatch.add(filename ? String(filename) : "");
         clearTimeout(revTimer);
-        revTimer = setTimeout(() => rev++, 100);
+        revTimer = setTimeout(flushWatch, 100);
         revTimer.unref?.();
       })
       .on("error", () => {});
@@ -120,7 +213,31 @@ export async function createHost({ queue, token, upstream, root }) {
           })
           .end(req.method === "HEAD" ? undefined : overlay);
       }
-      if (!upstream) res.setHeader("X-Midas-Rev", String(rev));
+      if (req.url === eventsPath) {
+        if (req.method !== "GET")
+          return res.writeHead(405, { Allow: "GET" }).end();
+        if (
+          !allowedOrigin(req, false) ||
+          !sameToken(req.headers.authorization, token)
+        )
+          return res.writeHead(403).end("Forbidden");
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-store",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        });
+        res.flushHeaders?.();
+        res.write(": connected\n\n");
+        if (root && !suppressReload())
+          res.write("data: " + JSON.stringify({ rev, kind: "page" }) + "\n\n");
+        sseClients.add(res);
+        const drop = () => sseClients.delete(res);
+        req.once("close", drop);
+        res.once("close", drop);
+        return;
+      }
+      if (root && !suppressReload()) res.setHeader("X-Midas-Rev", String(rev));
       bridge(req, res, () => (upstream ? forward(req, res) : serve(req, res)));
     } catch {
       if (!res.headersSent) res.writeHead(500);
@@ -284,6 +401,8 @@ export async function createHost({ queue, token, upstream, root }) {
       return;
     }
     sockets.add(socket);
+    hmrSockets++;
+    sawUpgrade = true;
     const up = net.connect(
       upstream.port || 80,
       upstream.hostname.replace(/^\[|\]$/g, ""),
@@ -311,6 +430,7 @@ export async function createHost({ queue, token, upstream, root }) {
     socket.on("end", () => up.destroy());
     socket.on("close", () => {
       sockets.delete(socket);
+      hmrSockets = Math.max(0, hmrSockets - 1);
       up.destroy();
     });
   });
@@ -326,9 +446,17 @@ export async function createHost({ queue, token, upstream, root }) {
   });
   return {
     url: expectedOrigin + "/",
+    bumpRev,
     close: () =>
       new Promise((ok) => {
+        clearInterval(heartbeat);
         clearTimeout(revTimer);
+        for (const client of sseClients) {
+          try {
+            client.end();
+          } catch {}
+        }
+        sseClients.clear();
         watcher?.close();
         for (const s of sockets) s.destroy();
         server.closeAllConnections();

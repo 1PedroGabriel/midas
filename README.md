@@ -98,22 +98,22 @@ The repository also carries a Cursor plugin manifest (`.cursor-plugin/`). To ins
 | Codex | Choose `$midas` from skills, or ask in chat |
 | Cursor | Pick `midas` in the slash menu, or ask in chat |
 
-### Workflow A — Plain HTML folder (static mode, with drafts)
+### Workflow A — Managed drafts (default for HTML folders and projects with a `dev`/`start` script)
 
-For folders containing `index.html` or `index.htm` and no `dev` or `start` script in `package.json`:
+For plain folders with `index.html`/`index.htm` **and** any web project whose `package.json` has a `dev` or `start` script (or when you pass an explicit `command`):
 
 1. Open the project folder in your agent and ask: **"Open Midas and wait for visual edits."**
-2. Midas serves the folder on `127.0.0.1` and opens it in your browser with the panel injected.
-3. Send requests from the browser (steps below). The agent edits a working copy in `.midas-drafts/`, never the originals.
-4. When you are happy with the preview, the panel shows `"N files changed in the draft · ask your agent to apply them"`. Say **"apply"** in chat.
-5. The agent reviews the changed files and writes them in one batch; your agent client asks you to approve `apply_design`. Unapplied drafts resume in the next session.
+2. Midas creates an isolated draft in `.midas-drafts/`, starts your dev server inside it (or serves static HTML), proxies it on `127.0.0.1` with live updates (native HMR or SSE/hot CSS reload), and opens your browser.
+3. Send requests from the browser (steps below). The agent edits only `.midas-drafts/`, never your originals.
+4. When you are happy with the preview, the panel shows `"N files changed in the draft · ask your agent to apply them"` with a **Copy 'apply'** button. Click it and paste **apply** in chat (or just type it).
+5. The agent reviews the changed files and unified diff, and writes them in one batch; your agent client asks you to approve `apply_design`. Unapplied drafts resume in the next session.
 
-### Workflow B — Any framework or dev server (proxy mode, no draft)
+### Workflow B — External dev server (proxy mode, no draft)
 
-For React, Next.js, Vue, Svelte, Astro, Angular, Vite, Rails, Django, Laravel, or any other local web app:
+If your dev server is already running (or uses a custom setup outside Midas):
 
-1. Start your dev server as usual (for example `npm run dev`), or ask your agent to start it for you.
-2. In your agent, ask with the server's root local URL — for example: **"Open Midas for http://127.0.0.1:3000 and wait for visual edits."** (Or ask **"Start the dev server and open Midas."**)
+1. Start your dev server as usual (for example `npm run dev`).
+2. In your agent, pass its root local URL — for example: **"Open Midas for http://127.0.0.1:3000 and wait for visual edits."**
 3. Midas proxies that server on `127.0.0.1` with hot reload (HMR) intact and opens the browser with the panel injected.
 4. Edits go directly to your project files (no draft copy); review or revert them with `git`.
 
@@ -139,10 +139,11 @@ For React, Next.js, Vue, Svelte, Astro, Angular, Vite, Rails, Django, Laravel, o
 
 Midas is a local MCP server plus a browser overlay. It shows your app on a `127.0.0.1` address with the panel injected:
 
-- **Static HTML folders:** Midas serves the folder itself. The agent edits a draft copy; you apply it when ready.
-- **Any dev server (proxied):** start your usual dev server (React, Vue, Svelte, Next.js, Astro, Vite, Rails, Django, Laravel, etc.), Midas sits in front of it, hot reload keeps working, and edits go to your project directly.
+- **Managed drafts (any dev server):** pass your project folder (or an explicit `command`). Midas runs your `dev`/`start` script inside `.midas-drafts/`, proxies it on `127.0.0.1` with HMR kept, and shows a unified diff before anything touches your real files.
+- **Static HTML folders (drafts):** plain folders with `index.html`/`index.htm` and no `dev`/`start` script are served directly with a draft copy.
+- **External running server (proxy, no draft):** pass an already-running local `url` (React, Vue, Svelte, Next.js, Astro, Rails, Django, Laravel, etc.). Edits go directly to your project files, reviewed with `git`.
 
-Each selection carries what the agent needs to find the code: `file:line:column` for static HTML elements, source locations and component names from React, Vue and Svelte dev builds, plus DOM path, classes and computed styles. The agent long-polls for requests, so there is no extra model process. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
+Changes update live without pressing F5: native HMR stays intact when active, and otherwise Midas streams updates over SSE (hot-swapping CSS `<link>` tags in place). Each selection carries what the agent needs to find the code: `file:line:column` for static HTML elements, source locations and component names from React, Vue and Svelte dev builds, plus DOM path, classes and computed styles. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Shortcuts
 
