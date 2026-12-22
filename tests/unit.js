@@ -1186,7 +1186,9 @@ test("a CSS edit never asks for a full reload: nested folder, temp file, late fi
       for await (const c of res.body) buf += dec.decode(c, { stream: true });
     })().catch(() => {});
     const kinds = () => [...buf.matchAll(/"kind":"(\w+)"/g)].map((m) => m[1]);
-    await pause(200);
+    // An earlier page change already reloaded the browser, so it must not count again at finish.
+    fs.writeFileSync(join(root, "index.html"), "<h1>w</h1>");
+    await pause(500);
     buf = "";
     fs.writeFileSync(join(root, "css", "a.css"), "a{color:red}");
     await pause(500);

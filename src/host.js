@@ -172,9 +172,9 @@ export async function createHost({ queue, token, upstream, root }) {
         seen = sinceFinish;
       sinceFinish = null;
       if (flushed) return;
-      // Files served from disk are already swapped in; a dev server may still have been rebuilding.
-      if (seen === "css" && (!upstream || Date.now() - lastEmitAt < 2000))
-        return;
+      // Files served from disk already reached the browser; a dev server may still have been rebuilding.
+      if (seen && !upstream) return;
+      if (seen === "css" && Date.now() - lastEmitAt < 2000) return;
       emitRev("page");
       return;
     }
