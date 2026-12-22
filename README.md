@@ -6,9 +6,9 @@ Point at any element of your running app and your coding agent makes the change.
 
 Visual design mode for any local web app. Select elements in the browser, preview CSS, and send a scoped request to the coding agent conversation that opened the page. Works with Claude Code, Codex, Cursor and Antigravity. No model API key, hosted service or app changes.
 
-- **Vite projects** and **folders with `index.html`** open directly, with exact file, line and column for JSX/TSX and HTML.
-- **Any other stack** (Next, Astro, Webpack, Rails, Django…): the agent starts your dev server and Midas runs a local proxy in front of it, with HMR. React, Vue and Svelte dev builds report file and component.
-- With nothing selected, a request targets the whole page.
+- **Any web stack:** React, Vue, Svelte, Angular, Next, Nuxt, Astro, Remix, plain HTML, Rails, Django, Laravel… If your app has a dev server, Midas runs in front of it with hot reload intact; plain HTML folders need nothing at all.
+- **Points at the code:** each selection carries the source file and component when the app exposes them (JSX/TSX and HTML get exact line and column), plus the DOM path, classes and computed styles, so the agent edits the right place.
+- **Whole page or one element:** with nothing selected, a request targets the whole page.
 
 Requires Node 22.13+, npm, an MCP-capable agent and a trusted local project.
 
@@ -41,7 +41,7 @@ Use one installation method per agent. Ask “Use Midas on this project and keep
 
 Shift-click adds or removes elements. Alt+N navigates, Alt+I inspects, Alt+R crops, Esc clears, Ctrl/Cmd+Z undoes and Ctrl/Cmd+Enter submits. Drag the panel header to move it; double-click resets it. A unique `data-record-id` lets the inspector follow repeated items when their position changes.
 
-**Drafts.** In Vite and static mode, edits accumulate in a working copy under `.midas-drafts/`. Say **apply** in chat to review and write one batch. Conflicting originals and deletions block application. Closing keeps unapplied drafts. In proxy mode the dev server serves your files, so edits go to the project directly.
+**Drafts.** When Midas serves the app itself, edits accumulate in a working copy under `.midas-drafts/`. Say **apply** in chat to review and write one batch. Conflicting originals and deletions block application, and unapplied drafts resume in the next session. When your own dev server serves the app, edits go to the project directly.
 
 **Waiting.** Each MCP wait lasts up to 25 seconds and the skill repeats it until you stop. If the agent stops calling, ask it to resume in the same conversation. Cancellation is cooperative and does not revert files.
 

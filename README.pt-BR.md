@@ -6,9 +6,9 @@ Aponte para qualquer elemento do seu app rodando e o seu agente de código faz a
 
 Modo de design visual para qualquer app web local. Selecione elementos no navegador, experimente CSS e envie o pedido para a conversa do agente que abriu a página. Funciona com Claude Code, Codex, Cursor e Antigravity. Não precisa de chave de API, serviço hospedado nem mudança no app.
 
-- **Projetos Vite** e **pastas com `index.html`** abrem direto, com arquivo, linha e coluna exatos em JSX/TSX e HTML.
-- **Qualquer outra stack** (Next, Astro, Webpack, Rails, Django…): o agente sobe o servidor de dev e o Midas funciona como proxy local, com HMR. React, Vue e Svelte em modo dev informam arquivo e componente.
-- Sem seleção, o pedido vale para a página inteira.
+- **Qualquer stack web:** React, Vue, Svelte, Angular, Next, Nuxt, Astro, Remix, HTML puro, Rails, Django, Laravel… Se o app tem servidor de dev, o Midas roda na frente dele mantendo o hot reload; pastas de HTML puro não precisam de nada.
+- **Aponta para o código:** cada seleção leva o arquivo e o componente quando o app os expõe (JSX/TSX e HTML com linha e coluna exatas), além do caminho no DOM, classes e estilos, para o agente editar o lugar certo.
+- **Página inteira ou um elemento:** sem seleção, o pedido vale para a página inteira.
 
 Requer Node 22.13+, npm, um agente com MCP e um projeto local confiável.
 
@@ -34,7 +34,7 @@ Peça **“Abra o Midas neste projeto e continue aguardando pedidos”**. O nave
 
 Shift adiciona ou remove itens. Alt+N navega, Alt+I inspeciona, Alt+R recorta, Esc limpa, Ctrl/Cmd+Z desfaz e Ctrl/Cmd+Enter envia. Arraste o cabeçalho para mover o painel; clique duplo restaura a posição. Um `data-record-id` único permite seguir itens repetidos quando a posição muda.
 
-**Rascunho.** Nos modos Vite e estático, as mudanças ficam numa cópia em `.midas-drafts/`. Diga **“aplicar”** no chat para revisar e gravar o lote. Originais alterados por fora e exclusões bloqueiam a aplicação. Ao fechar, o rascunho pendente é mantido. No modo proxy o servidor de dev serve os seus arquivos, então as edições vão direto para o projeto.
+**Rascunho.** Quando o próprio Midas serve o app, as mudanças ficam numa cópia em `.midas-drafts/`. Diga **“aplicar”** no chat para revisar e gravar o lote. Originais alterados por fora e exclusões bloqueiam a aplicação, e o rascunho pendente é retomado na próxima sessão. Quando o seu servidor de dev serve o app, as edições vão direto para o projeto.
 
 **Espera.** Cada espera do MCP dura até 25 segundos e o agente repete até você parar. Se ele parar, peça para retomar na mesma conversa. Cancelar não desfaz arquivos.
 

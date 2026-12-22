@@ -4,7 +4,7 @@ Midas is a stdio MCP server plus a browser overlay. The agent's own conversation
 
 ```
 agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin on 127.0.0.1)
-                         │                 ├─ Vite dev server      (project declares Vite)
+                         │                 ├─ managed dev server   (detected toolchain, e.g. Vite)
                          │                 ├─ static file server   (plain folder with index.html)
                          │                 └─ reverse proxy        (any running dev server)
                          └── Queue ◀──POST /__midas── overlay (src/overlay.js)
@@ -18,7 +18,7 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | `src/setup.js` | Merges MCP entries and the skill into each agent's user (or `--project`) configuration. Refuses symlinks and foreign entries, writes atomically. |
 | `src/server.js` | MCP tools. Picks the mode, owns one session, one host and one queue. |
 | `src/host.js` | Static server and reverse proxy. Injects `/__midas/overlay.js` into HTML, forwards WebSocket upgrades (HMR), and bumps `X-Midas-Rev` on file changes in static mode. |
-| `src/vite.js` | Vite plugin and the Vite-mode dev server. |
+| `src/vite.js` | Managed mode for Vite apps: the plugin and dev server. Other stacks use the proxy, so no framework is required. |
 | `src/instrument.js` | Adds `data-midas-source="file:line:col"` (and `data-midas-component` for JSX) to native JSX/TSX and static HTML elements. |
 | `src/queue.js` | Validates browser messages with Zod and holds up to 100 jobs. |
 | `src/draft.js` | Working copy under `.midas-drafts/` with reviewed, conflict-checked batch apply. |
@@ -29,7 +29,7 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 `open_design` chooses in this order:
 
 1. **proxy** when a `url` is passed. Only loopback `http` URLs are accepted. Edits go to the project directly because the dev server serves the originals; there is no draft.
-2. **vite** when the project declares Vite (dependency or `vite.config.*`) and it resolves from the project. A copy hoisted by a monorepo root alone does not count.
+2. **managed** (implemented for Vite today) when the project declares Vite (dependency or `vite.config.*`) and it resolves from the project. A copy hoisted by a monorepo root alone does not count.
 3. **static** when the folder has `index.html` and its `package.json` has no `dev` or `start` script.
 
 Otherwise the agent starts the project's dev server and retries with its URL.
