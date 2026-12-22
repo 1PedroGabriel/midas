@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 const dir = fs.mkdtempSync(join(tmpdir(), "midas-vite-"));
 const home = fs.mkdtempSync(join(tmpdir(), "midas-user-"));
 const env = {
@@ -120,14 +122,26 @@ try {
     mcpServers: { other: { command: "example" } },
   });
   assert.deepEqual(snapshot(), before);
+  // Files and skill folders created only for Midas leave no empty containers.
+  for (const f of [
+    ".cursor/mcp.json",
+    ".gemini/config/mcp_config.json",
+    ".claude/skills/midas",
+    ".agents/skills/midas",
+  ])
+    assert(!fs.existsSync(join(home, f)), f);
   console.log("PASS user profiles, no application file changes");
   // An Open Designer (pre-0.4) install is migrated: its managed entries and unmodified skills go.
   const oldRuntime = join(home, ".open-designer/runtime/0123456789abcdef0123");
   const oldServer = join(oldRuntime, "src/server.js");
   const oldSkill = "---\nname: open-designer\n---\nOld skill\n";
-  fs.mkdirSync(join(oldRuntime, "skills/open-designer"), { recursive: true });
-  fs.writeFileSync(join(oldRuntime, "skills/open-designer/SKILL.md"), oldSkill);
   const legacyJson = () => {
+    // Recreated each time: install deletes runtimes no config references.
+    fs.mkdirSync(join(oldRuntime, "skills/open-designer"), { recursive: true });
+    fs.writeFileSync(
+      join(oldRuntime, "skills/open-designer/SKILL.md"),
+      oldSkill,
+    );
     const claude = JSON.parse(fs.readFileSync(join(home, ".claude.json")));
     claude.mcpServers["open-designer"] = { command: "node", args: [oldServer] };
     fs.writeFileSync(join(home, ".claude.json"), JSON.stringify(claude));
@@ -186,7 +200,174 @@ try {
     /mcp_servers/,
   );
   console.log("PASS migration from open-designer");
-  const invoke = (cmd) => run(process.execPath, [cli, cmd, "--project"]);
+  const capture = (args, extra = {}) =>
+    spawnSync(process.execPath, [cli, ...args], {
+      cwd: dir,
+      env: { ...env, ...extra },
+      encoding: "utf8",
+      windowsHide: true,
+    });
+  const at = (f) => join(home, f);
+  const json = (f) => JSON.parse(fs.readFileSync(at(f)));
+  const putJson = (f, value) => {
+    fs.mkdirSync(dirname(at(f)), { recursive: true });
+    fs.writeFileSync(at(f), JSON.stringify(value));
+  };
+  // serve imports the server in place when dependencies resolve: no runtime copy.
+  const bare = fs.mkdtempSync(join(tmpdir(), "midas-serve-"));
+  try {
+    const mcp = new Client({ name: "midas-serve", version: "1" });
+    await mcp.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [cli, "serve"],
+        env: { ...env, HOME: bare, USERPROFILE: bare },
+      }),
+    );
+    assert.equal((await mcp.listTools()).tools.length, 9);
+    await mcp.close();
+    assert.deepEqual(fs.readdirSync(bare), []);
+  } finally {
+    fs.rmSync(bare, { recursive: true, force: true });
+  }
+  console.log("PASS serve in place without runtime copy");
+  // Runtimes no config names are deleted; referenced, temporary and linked ones stay.
+  const runtimes = at(".midas/runtime");
+  const fake = (base, id) => {
+    fs.mkdirSync(join(base, id), { recursive: true });
+    fs.writeFileSync(join(base, id, "x"), "");
+    return join(base, id);
+  };
+  const unused = fake(runtimes, "a".repeat(20));
+  const kept = fake(runtimes, "b".repeat(20));
+  const partial = fake(runtimes, "install-123");
+  const oldUnused = fake(at(".open-designer/runtime"), "c".repeat(20));
+  const outside = fake(home, "outside");
+  fs.symlinkSync(outside, join(runtimes, "d".repeat(20)), "junction");
+  putJson(".claude.json", {
+    ...json(".claude.json"),
+    projects: {
+      "/app": {
+        mcpServers: {
+          midas: { command: "node", args: [join(kept, "src/server.js")] },
+        },
+      },
+    },
+  });
+  user("install", "cursor");
+  const current = dirname(
+    dirname(json(".cursor/mcp.json").mcpServers.midas.args[0]),
+  );
+  assert(fs.existsSync(current));
+  assert(!fs.existsSync(unused) && !fs.existsSync(oldUnused));
+  assert(fs.existsSync(kept) && fs.existsSync(partial));
+  assert(fs.existsSync(join(runtimes, "d".repeat(20), "x")));
+  assert(fs.existsSync(join(outside, "x")));
+  const { projects, ...claudeJson } = json(".claude.json");
+  putJson(".claude.json", claudeJson);
+  console.log("PASS unused runtime cleanup");
+  // npx, npm exec and node cli.js entries written by other tools count as Midas.
+  putJson(".cursor/mcp.json", {
+    mcpServers: {
+      midas: { command: "npx", args: ["-y", "midas-ui@latest", "serve"] },
+    },
+  });
+  putJson(".claude.json", {
+    ...json(".claude.json"),
+    mcpServers: {
+      ...json(".claude.json").mcpServers,
+      midas: {
+        type: "stdio",
+        command: "npx",
+        args: ["-y", "midas-ui", "serve"],
+        env: {},
+      },
+    },
+  });
+  putJson(".gemini/config/mcp_config.json", {
+    mcpServers: { midas: { command: "node", args: [cli, "serve"] } },
+  });
+  fs.appendFileSync(
+    at(".codex/config.toml"),
+    '[mcp_servers.midas]\ncommand = "npm"\nargs = ["exec", "--yes", "midas-ui", "serve"]\n',
+  );
+  const all = ["claude", "codex", "cursor", "agy"];
+  let r = capture(["doctor", ...all]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout.match(/^ok +\w+: npx entry/gm).length, 3);
+  assert.match(r.stdout, /^ok +agy: .* runs .*cli\.js$/m);
+  assert.match(r.stdout, /^WARN claude: no current skill/m);
+  user("install", ...all);
+  assert.equal(json(".claude.json").mcpServers.midas.command, "node");
+  assert.equal(
+    json(".cursor/mcp.json").mcpServers.midas.args[0],
+    join(current, "src", "server.js"),
+  );
+  assert.match(
+    fs.readFileSync(at(".codex/config.toml"), "utf8"),
+    /# Midas managed\n\[mcp_servers.midas\]\ncommand = "node"/,
+  );
+  r = capture(["doctor", ...all]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout.match(/^ok +\w+: managed entry/gm).length, 4);
+  // A Claude plugin plus a user entry means two servers.
+  putJson(".claude/plugins/installed_plugins.json", {
+    version: 2,
+    plugins: { "midas@midas": [{ scope: "user" }] },
+  });
+  r = capture(["doctor", "claude"]);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^WARN claude: the midas@midas plugin and /m);
+  fs.rmSync(at(".claude/plugins"), { recursive: true });
+  console.log("PASS npx, npm exec and node entries, doctor forms");
+  // Expected errors: one line naming the file and the fix, exit 1, no stack.
+  const cursorConfig = fs.readFileSync(at(".cursor/mcp.json"));
+  putJson(".cursor/mcp.json", {
+    mcpServers: { midas: { command: "python", args: ["other.py"] } },
+  });
+  for (const args of [["install", "cursor"], ["bogus"], ["doctor", "--x"]]) {
+    r = capture(args);
+    assert.equal(r.status, 1);
+    assert.equal(r.stderr.trim().split("\n").length, 1, r.stderr);
+    assert.doesNotMatch(r.stderr, /\n\s+at /);
+  }
+  r = capture(["install", "cursor"]);
+  assert(r.stderr.includes(at(".cursor/mcp.json")));
+  assert(r.stderr.includes("then run: npx -y midas-ui install cursor"));
+  r = capture(["install", "cursor"], { DEBUG: "midas" });
+  assert.match(r.stderr, /\n\s+at /);
+  fs.writeFileSync(at(".cursor/mcp.json"), cursorConfig);
+  r = capture(["--help"]);
+  for (const word of [...all, "doctor", "--project", "claude mcp add midas"])
+    assert(r.stdout.includes(word), word);
+  console.log("PASS friendly errors and help");
+  // After uninstall doctor names agent, file and command; no empty containers remain.
+  user("uninstall", ...all);
+  r = capture(["doctor", "claude"]);
+  assert.equal(r.status, 1);
+  assert(
+    r.stdout.includes(
+      `FAIL claude: no midas entry in ${at(".claude.json")}. Fix: npx -y midas-ui install claude`,
+    ),
+    r.stdout,
+  );
+  for (const f of [
+    ".cursor/mcp.json",
+    ".gemini/config/mcp_config.json",
+    ".claude/skills/midas",
+    ".cursor/skills/midas",
+    ".agents/skills/midas",
+    ".gemini/config/skills/midas",
+  ])
+    assert(!fs.existsSync(at(f)), f);
+  assert.deepEqual(json(".claude.json"), {
+    other: true,
+    mcpServers: { other: { command: "example" } },
+  });
+  console.log("PASS doctor after uninstall, no empty containers");
+  // Isolated profile: the runtime and its cleanup must never reach the real home.
+  const invoke = (cmd) =>
+    run(process.execPath, [cli, cmd, "--project"], dir, env);
   invoke("install");
   const first = read(".mcp.json");
   invoke("update");

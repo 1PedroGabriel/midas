@@ -76,6 +76,22 @@ try {
   await mcp.close();
   assert(fs.existsSync(join(home, ".agents/skills/midas/SKILL.md")));
   console.log("PASS one-command install from URL in empty workspace");
+  // npx serve runs from the npx cache: no runtime copy in a fresh profile.
+  const fresh = join(dir, "fresh");
+  fs.mkdirSync(fresh);
+  const served = new Client({ name: "midas-npx", version: "1" });
+  await served.connect(
+    new StdioClientTransport({
+      command: "npx",
+      args: ["-y", "--allow-remote=root", url, "serve"],
+      cwd,
+      env: { ...env, HOME: fresh, USERPROFILE: fresh },
+    }),
+  );
+  assert.equal((await served.listTools()).tools.length, 9);
+  await served.close();
+  assert.deepEqual(fs.readdirSync(fresh), []);
+  console.log("PASS npx serve without runtime copy");
 } finally {
   server.close();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });

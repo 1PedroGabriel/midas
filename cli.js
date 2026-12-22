@@ -6,46 +6,90 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 const [command = "install", ...options] = process.argv.slice(2);
-if (command === "--help" || command === "-h") {
-  console.log(
-    "midas-ui [install|update|doctor|uninstall] [codex claude cursor agy] [--project]\nDefault: install for detected agents in the current user profile.",
-  );
-  process.exit(0);
-}
-if (!["install", "update", "uninstall", "doctor", "serve"].includes(command))
-  throw Error("Use install, update, uninstall, doctor or serve");
-if (
-  options.some(
+const help = `Usage: npx -y midas-ui [command] [agents...] [--project]
+
+Commands:
+  install    Configure Midas for agents (default)
+  update     Refresh the runtime, MCP entry and skill
+  doctor     Check the configuration without changing it
+  uninstall  Remove the MCP entry and skill
+  serve      Run the MCP server on stdio (what agents launch)
+
+Agents: claude, codex, cursor, agy. Default: every detected agent.
+
+Flags:
+  --project  Use workspace configuration in the current directory
+  -h, --help Show this help
+
+Without the installer, point your agent at npx (no skill is installed):
+  claude mcp add midas -- npx -y midas-ui serve
+  codex mcp add midas -- npx -y midas-ui serve
+  { "mcpServers": { "midas": { "command": "npx", "args": ["-y", "midas-ui", "serve"] } } }
+
+Set DEBUG=midas to print stack traces.`;
+try {
+  if (command === "--help" || command === "-h") {
+    console.log(help);
+    process.exit(0);
+  }
+  if (!["install", "update", "uninstall", "doctor", "serve"].includes(command))
+    throw Error(`Unknown command "${command}". Run: npx -y midas-ui --help`);
+  const bad = options.find(
     (o) => !["--project", "codex", "claude", "cursor", "agy"].includes(o),
-  )
-)
-  throw Error("Unknown option. Run midas-ui --help.");
-const src = import.meta.dirname;
-// npm strips package-lock.json from tarballs. Release builds store it under a different name.
-const lock = fs.existsSync(join(src, "runtime-lock.json"))
-  ? "runtime-lock.json"
-  : "package-lock.json";
-const files = [
-  "package.json",
-  lock,
-  // Runtime modules only: the inspector ships prebuilt in src/overlay.js.
-  ...[
-    "server",
-    "host",
-    "vite",
-    "instrument",
-    "queue",
-    "draft",
-    "setup",
-    "overlay",
-  ].map((m) => "src/" + m + ".js"),
-  "skills/midas/SKILL.md",
-];
-const hash = createHash("sha256");
-for (const file of files) hash.update(fs.readFileSync(join(src, file)));
-const base = join(homedir(), ".midas", "runtime");
-const dest = join(base, hash.digest("hex").slice(0, 20));
-if (!fs.existsSync(join(dest, "ready"))) {
+  );
+  if (bad) throw Error(`Unknown option "${bad}". Run: npx -y midas-ui --help`);
+  const src = import.meta.dirname;
+  const pkg = JSON.parse(fs.readFileSync(join(src, "package.json"), "utf8"));
+  const resolves = Object.keys(pkg.dependencies).every((dep) => {
+    try {
+      return import.meta.resolve(dep);
+    } catch {}
+  });
+  // npx, global installs, checkouts with node_modules and managed runtimes already
+  // have the dependencies. Only a bare copy (a git plugin clone) needs the runtime.
+  if (command === "serve" && resolves) await import("./src/server.js");
+  else
+    await import(
+      pathToFileURL(
+        join(
+          runtime(src),
+          "src",
+          command === "serve" ? "server.js" : "setup.js",
+        ),
+      )
+    );
+} catch (e) {
+  if (/\bmidas\b/.test(process.env.DEBUG || "")) console.error(e);
+  else console.error("midas-ui: " + e.message);
+  process.exit(1);
+}
+// Agent configs need a path that survives npx cache pruning: a versioned copy.
+function runtime(src) {
+  // npm strips package-lock.json from tarballs. Release builds store it under a different name.
+  const lock = fs.existsSync(join(src, "runtime-lock.json"))
+    ? "runtime-lock.json"
+    : "package-lock.json";
+  const files = [
+    "package.json",
+    lock,
+    // Runtime modules only: the inspector ships prebuilt in src/overlay.js.
+    ...[
+      "server",
+      "host",
+      "vite",
+      "instrument",
+      "queue",
+      "draft",
+      "setup",
+      "overlay",
+    ].map((m) => "src/" + m + ".js"),
+    "skills/midas/SKILL.md",
+  ];
+  const hash = createHash("sha256");
+  for (const file of files) hash.update(fs.readFileSync(join(src, file)));
+  const base = join(homedir(), ".midas", "runtime");
+  const dest = join(base, hash.digest("hex").slice(0, 20));
+  if (fs.existsSync(join(dest, "ready"))) return dest;
   fs.mkdirSync(base, { recursive: true });
   const tmp = fs.mkdtempSync(join(base, "install-"));
   try {
@@ -69,7 +113,10 @@ if (!fs.existsSync(join(dest, "ready"))) {
         windowsHide: true,
       },
     );
-    if (result.status !== 0) throw Error("Dependency installation failed");
+    if (result.status !== 0)
+      throw Error(
+        `npm ci failed while preparing ${dest}. Check access to the npm registry, then run: npx -y midas-ui ${command}`,
+      );
     fs.writeFileSync(join(tmp, "ready"), "");
     try {
       fs.renameSync(tmp, dest);
@@ -79,9 +126,5 @@ if (!fs.existsSync(join(dest, "ready"))) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  return dest;
 }
-await import(
-  pathToFileURL(
-    join(dest, command === "serve" ? "src/server.js" : "src/setup.js"),
-  )
-);

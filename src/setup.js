@@ -19,24 +19,28 @@ const name = "midas",
   runtime = join(import.meta.dirname, "server.js");
 const server = { command: "node", args: [runtime] };
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
-const codexHome =
-  !project && process.env.CODEX_HOME && isAbsolute(process.env.CODEX_HOME)
-    ? process.env.CODEX_HOME
-    : join(root, ".codex");
-const targets = {
-  codex: [join(codexHome, "config.toml"), join(root, ".agents")],
-  claude: [
-    join(root, project ? ".mcp.json" : ".claude.json"),
-    join(root, ".claude"),
-  ],
-  cursor: [join(root, ".cursor", "mcp.json"), join(root, ".cursor")],
-  agy: project
-    ? [join(root, ".agents", "mcp_config.json"), join(root, ".agents")]
-    : [
-        join(root, ".gemini", "config", "mcp_config.json"),
-        join(root, ".gemini", "config"),
-      ],
+const targetsFor = (project) => {
+  const root = project ? process.cwd() : homedir();
+  const codexHome =
+    !project && process.env.CODEX_HOME && isAbsolute(process.env.CODEX_HOME)
+      ? process.env.CODEX_HOME
+      : join(root, ".codex");
+  return {
+    codex: [join(codexHome, "config.toml"), join(root, ".agents")],
+    claude: [
+      join(root, project ? ".mcp.json" : ".claude.json"),
+      join(root, ".claude"),
+    ],
+    cursor: [join(root, ".cursor", "mcp.json"), join(root, ".cursor")],
+    agy: project
+      ? [join(root, ".agents", "mcp_config.json"), join(root, ".agents")]
+      : [
+          join(root, ".gemini", "config", "mcp_config.json"),
+          join(root, ".gemini", "config"),
+        ],
+  };
 };
+const targets = targetsFor(project);
 const detected = Object.keys(targets).filter(
   (a) =>
     fs.existsSync(targets[a][0]) ||
@@ -59,8 +63,9 @@ const agents = requested.length
     : detected;
 if (!agents.length)
   throw Error(
-    "No client detected. Specify a client, for example: midas-ui install codex",
+    "No client detected. Specify a client, for example: npx -y midas-ui install codex",
   );
+const rerun = `npx -y midas-ui ${cmd} ${agents.join(" ")}${project ? " --project" : ""}`;
 const configs = agents.map((a) => targets[a][0]);
 const skillDirs = [...new Set(agents.map((a) => targets[a][1]))];
 const packageRoot = dirname(import.meta.dirname);
@@ -81,6 +86,89 @@ const brands = [
 ];
 const runtimeDir = (key) =>
   key === legacy ? "/.open-designer/runtime/" : "/.midas/runtime/";
+const slash = (path) => path.replaceAll("\\", "/");
+const midasPackage = (dir) => {
+  try {
+    return JSON.parse(read(join(dir, "package.json"))).name === "midas-ui";
+  } catch {}
+};
+// Entries that run Midas: this installer's runtime ("managed"), npx or npm exec
+// midas-ui serve ("npx": claude mcp add, Cursor deeplinks, generic JSON) and
+// node <midas-ui>/cli.js serve ("node"). Anything else belongs to the user.
+function form(entry, key) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+  const {
+    type = "stdio",
+    command,
+    args = [],
+    env = {},
+    tools,
+    ...extra
+  } = entry;
+  const words = [command, ...(Array.isArray(args) ? args : [null])];
+  if (
+    type !== "stdio" ||
+    Object.keys(extra).length ||
+    !env ||
+    typeof env !== "object" ||
+    Object.keys(env).length ||
+    !words.every((w) => typeof w === "string")
+  )
+    return;
+  const bin = (w = "") =>
+    w
+      .split(/[\\/]/)
+      .pop()
+      .toLowerCase()
+      .replace(/\.(cmd|exe)$/, "");
+  if (bin(words[0]) === "cmd" && /^\/c$/i.test(words[1] || ""))
+    words.splice(0, 2);
+  const [exe, ...rest] = [bin(words[0]), ...words.slice(1)];
+  if (
+    exe === "node" &&
+    rest.length === 1 &&
+    slash(rest[0]).includes(runtimeDir(key))
+  )
+    return "managed";
+  if (key !== name) return;
+  if (
+    exe === "node" &&
+    rest[1] === "serve" &&
+    rest.length === 2 &&
+    basename(rest[0]) === "cli.js" &&
+    (/\/node_modules\/midas-ui\/cli\.js$/.test(slash(rest[0])) ||
+      midasPackage(dirname(rest[0])))
+  )
+    return "node";
+  const npm = exe === "npm" && ["exec", "x"].includes(rest[0]);
+  if (exe !== "npx" && !npm) return;
+  const spec = rest
+    .slice(npm ? 1 : 0)
+    .filter((w) => !/^(-y|--yes|-q|--quiet|--)$/.test(w));
+  if (
+    spec.length === 2 &&
+    /^midas-ui(@[\w.^~<>=*-]+)?$/.test(spec[0]) &&
+    spec[1] === "serve"
+  )
+    return "npx";
+}
+const foreign = (file, key) =>
+  Error(
+    `${file} has a "${key}" MCP entry that does not run Midas. Rename or remove it, then run: ${rerun}`,
+  );
+// Removes a hand-written [mcp_servers.<key>] table and its subtables.
+function strip(text, key) {
+  const header = new RegExp(
+    String.raw`^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*"?${key}"?[ \t]*(\.[^\]\r\n]*)?\][^\r\n]*(\r?\n|$)`,
+    "m",
+  );
+  for (let m; (m = header.exec(text));) {
+    const after = text.slice(m.index + m[0].length);
+    const end = after.search(/^[ \t]*\[/m);
+    text = text.slice(0, m.index) + (end < 0 ? "" : after.slice(end));
+  }
+  return text;
+}
 const plans = [];
 for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
   for (const path of [
@@ -92,7 +180,9 @@ for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
     ]),
   ]) {
     if (fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
-      throw Error("Refusing to follow symlink " + path);
+      throw Error(
+        `Refusing to follow symlink ${path}. Replace it with a real folder, then run: ${rerun}`,
+      );
   }
 }
 const marker = "# Midas managed";
@@ -123,33 +213,50 @@ const block =
   approvals +
   "# End Midas\n";
 const priorRuntimes = new Map();
+const entries = new Map();
 for (const file of configs) {
   const old = read(file);
   if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink())
-    throw Error("Symlink: " + file);
+    throw Error(
+      `Refusing to follow symlink ${file}. Replace it with a real file, then run: ${rerun}`,
+    );
   let next = old;
   if (file.endsWith("toml")) {
+    try {
+      toml(old);
+    } catch (e) {
+      throw Error(
+        `Cannot parse ${file} (${e.message.split("\n")[0]}). Fix the file, then run: ${rerun}`,
+      );
+    }
     for (const { key, label } of brands) {
       const found = toml(next).mcp_servers?.[key];
-      if (found) priorRuntimes.set(key + " " + file, found.args?.[0]);
       const re = new RegExp(
         String.raw`# ${label} managed\r?\n\[mcp_servers\.${key}\]\r?\ncommand = "node"\r?\nargs = \[.*\]\r?\n(?:tools\.\w+\.approval_mode = "(?:approve|prompt)"\r?\n)*# End ${label}\r?\n`,
       );
-      if (
+      const marked =
         found &&
-        (!re.test(next) ||
-          !equal(
-            { ...found },
-            {
-              command: "node",
-              args: [found.args?.[0]],
-              ...(found.tools && { tools: toml(approvals).tools }),
-            },
-          ))
-      )
-        throw Error("Existing entry in " + file);
+        re.test(next) &&
+        equal(
+          { ...found },
+          {
+            command: "node",
+            args: [found.args?.[0]],
+            ...(found.tools && { tools: toml(approvals).tools }),
+          },
+        );
+      const kind = marked ? "managed" : form(found, key);
+      if (found !== undefined && !kind) throw foreign(file, key);
+      if (found !== undefined) entries.set(key + " " + file, [kind, found]);
+      if (kind === "managed")
+        priorRuntimes.set(key + " " + file, found.args?.[0]);
       const drop = remove || key === legacy;
-      next = found
+      if (found && !marked) {
+        next = strip(next, key);
+        if (toml(next).mcp_servers?.[key] !== undefined)
+          throw foreign(file, key);
+      }
+      next = marked
         ? next.replace(re, () => (drop ? "" : block))
         : drop
           ? next
@@ -169,20 +276,16 @@ for (const file of configs) {
           typeof data.mcpServers !== "object" ||
           Array.isArray(data.mcpServers)))
     )
-      throw Error("Invalid " + file);
+      throw Error(
+        `Cannot parse ${file} as an MCP configuration. Fix the file, then run: ${rerun}`,
+      );
     for (const { key } of brands) {
       const found = data.mcpServers?.[key];
-      if (found) priorRuntimes.set(key + " " + file, found.args?.[0]);
-      if (found === null || found === false || found === "")
-        throw Error("Existing entry in " + file);
-      if (
-        found &&
-        (!equal({ ...found }, { command: "node", args: [found.args?.[0]] }) ||
-          !String(found.args[0])
-            .replaceAll("\\", "/")
-            .includes(runtimeDir(key)))
-      )
-        throw Error("Existing entry in " + file);
+      const kind = form(found, key);
+      if (found !== undefined && !kind) throw foreign(file, key);
+      if (found !== undefined) entries.set(key + " " + file, [kind, found]);
+      if (kind === "managed")
+        priorRuntimes.set(key + " " + file, found.args?.[0]);
       const drop = remove || key === legacy;
       if ((drop && !found) || (!drop && equal(found, server))) continue;
       next = applyEdits(
@@ -194,6 +297,17 @@ for (const file of configs) {
     }
     if (!remove && !equal(parse(next).mcpServers[name], server))
       throw Error("Validation failed " + file);
+    // Uninstall leaves no empty container: a file holding only "mcpServers": {} goes.
+    if (
+      remove &&
+      old !== next &&
+      !Object.keys(parse(next).mcpServers).length &&
+      applyEdits(next, modify(next, ["mcpServers"], undefined, {})).replace(
+        /\s/g,
+        "",
+      ) === "{}"
+    )
+      next = null;
   }
   if (old !== next) plans.push([file, next, old]);
 }
@@ -218,36 +332,150 @@ for (const dir of skillDirs) {
         console.warn("Leaving legacy skill " + file);
         continue;
       }
-      if (!managed) throw Error("Preserving customized skill " + file);
+      if (!managed)
+        throw Error(
+          `${file} differs from the Midas skill. Delete it to accept the current version, then run: ${rerun}`,
+        );
     }
     if (drop ? old : old !== skill)
       plans.push([file, drop ? null : skill, old]);
   }
 }
-if (cmd === "doctor" && plans.length)
-  throw Error("Missing or outdated configuration");
-for (const [file, content, previous] of plans) {
-  if (read(file) !== previous)
-    throw Error("Configuration changed while installing: " + file);
-  if (content === null) fs.unlinkSync(file);
-  else {
-    fs.mkdirSync(dirname(file), { recursive: true });
-    const tmp = file + ".midas-" + process.pid + ".tmp";
-    fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
-    try {
-      if (read(file) !== previous)
-        throw Error("Configuration changed while installing: " + file);
-      fs.renameSync(tmp, file);
-    } finally {
-      fs.rmSync(tmp, { force: true });
+if (cmd === "doctor") {
+  let problems = 0;
+  const say = (level, agent, text) => {
+    if (level === "FAIL") problems++;
+    console.log(`${level.padEnd(4)} ${agent}: ${text}`);
+  };
+  const stale = (file) => plans.some(([path]) => path === file);
+  const plugin = !project && agents.includes("claude") && claudePlugin();
+  for (const a of agents) {
+    const [file, dir] = targets[a];
+    const fix = (c) =>
+      `Fix: npx -y midas-ui ${c} ${a}${project ? " --project" : ""}`;
+    const [kind, found] = entries.get(name + " " + file) || [];
+    const skillFile = join(dir, "skills", name, "SKILL.md");
+    if (a === "claude" && plugin) {
+      if (!kind) {
+        say("ok", a, `provided by the ${plugin} plugin`);
+        continue;
+      }
+      say(
+        "WARN",
+        a,
+        `the ${plugin} plugin and ${file} both start Midas. Keep one: npx -y midas-ui uninstall claude, or /plugin uninstall ${plugin}`,
+      );
+    }
+    if (entries.has(legacy + " " + file))
+      say("FAIL", a, `old open-designer entry in ${file}. ${fix("update")}`);
+    if (!kind) say("FAIL", a, `no midas entry in ${file}. ${fix("install")}`);
+    else if (kind === "npx")
+      say("ok", a, `npx entry in ${file} (fetches midas-ui at each start)`);
+    else if (kind === "node") {
+      const cli = found.args.find((w) => basename(w) === "cli.js");
+      if (fs.existsSync(cli)) say("ok", a, `${file} runs ${cli}`);
+      else say("FAIL", a, `${file} runs missing ${cli}. ${fix("install")}`);
+    } else if (!fs.existsSync(found.args[0]))
+      say("FAIL", a, `${file} runs missing ${found.args[0]}. ${fix("update")}`);
+    else if (stale(file))
+      say("FAIL", a, `outdated midas entry in ${file}. ${fix("update")}`);
+    else say("ok", a, `managed entry in ${file}`);
+    if (!stale(skillFile)) continue;
+    if (kind === "npx" || kind === "node")
+      say(
+        "WARN",
+        a,
+        `no current skill at ${skillFile}, so /midas is unavailable. Optional ${fix("install")}`,
+      );
+    else
+      say(
+        "FAIL",
+        a,
+        `skill missing or outdated at ${skillFile}. ${fix(kind ? "update" : "install")}`,
+      );
+  }
+  console.log(
+    `Midas · doctor ${problems ? `found ${problems} problem${problems > 1 ? "s" : ""}` : "OK"} · ${project ? "project" : "user"} · ${agents.join(", ")}`,
+  );
+  if (problems) process.exitCode = 1;
+} else {
+  for (const [file, content, previous] of plans) {
+    if (read(file) !== previous)
+      throw Error(
+        `${file} changed while Midas was writing it. Run again: ${rerun}`,
+      );
+    if (content === null) fs.unlinkSync(file);
+    else {
+      fs.mkdirSync(dirname(file), { recursive: true });
+      const tmp = file + ".midas-" + process.pid + ".tmp";
+      fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
+      try {
+        if (read(file) !== previous)
+          throw Error(
+            `${file} changed while Midas was writing it. Run again: ${rerun}`,
+          );
+        fs.renameSync(tmp, file);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
     }
   }
-}
-console.log(
-  `Midas · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes`,
-);
-if (cmd === "install" || cmd === "update") {
+  // Empty skill folders go; rmdir refuses non-empty ones. Symlinks were refused above.
+  if (remove)
+    for (const dir of skillDirs)
+      for (const { key } of brands)
+        try {
+          fs.rmdirSync(join(dir, "skills", key));
+        } catch {}
+  const removed = cleanRuntimes();
   console.log(
-    'Restart your agent, open a web project and ask: "Open Midas and wait for visual edits."',
+    `Midas · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes${removed ? ` · removed ${removed} unused runtime${removed > 1 ? "s" : ""}` : ""}`,
+  );
+  if (cmd === "install" || cmd === "update") {
+    console.log(
+      'Restart your agent, open a web project and ask: "Open Midas and wait for visual edits."',
+    );
+  }
+}
+// Deletes versioned runtimes that no user or current-project config names, except
+// the one running. Only plain directories directly inside the two runtime bases.
+function cleanRuntimes() {
+  const refs = [false, true]
+    .flatMap((p) => Object.values(targetsFor(p)).map(([file]) => read(file)))
+    .join("\n");
+  let removed = 0;
+  for (const base of [
+    join(homedir(), ".midas", "runtime"),
+    join(homedir(), ".open-designer", "runtime"),
+  ]) {
+    if (!fs.lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+      if (
+        !entry.isDirectory() ||
+        !/^[0-9a-f]{20}$/.test(entry.name) ||
+        entry.name === basename(packageRoot) ||
+        refs.includes(entry.name)
+      )
+        continue;
+      try {
+        fs.rmSync(join(base, entry.name), { recursive: true });
+        removed++;
+      } catch (e) {
+        console.warn(`Could not remove unused runtime: ${e.message}`);
+      }
+    }
+  }
+  return removed;
+}
+// Claude Code records plugins on disk; Codex, Cursor and AGY are not checked.
+function claudePlugin() {
+  const plugins = parse(
+    read(join(homedir(), ".claude", "plugins", "installed_plugins.json")),
+  )?.plugins;
+  const enabled =
+    parse(read(join(homedir(), ".claude", "settings.json")))?.enabledPlugins ||
+    {};
+  return Object.keys(plugins || {}).find(
+    (id) => id.startsWith(name + "@") && enabled[id] !== false,
   );
 }
