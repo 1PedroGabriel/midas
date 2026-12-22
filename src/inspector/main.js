@@ -13,9 +13,9 @@ import { buildFields, toHex } from "./fields.js";
 import { connect } from "./connection.js";
 import { isIcon, paintTargets } from "./icons.js";
 import { t, localize } from "./i18n.js";
-if (!document.querySelector("tweakpoint-panel")) mount();
+if (!document.querySelector("midas-panel")) mount();
 function mount() {
-  const host = document.createElement("tweakpoint-panel");
+  const host = document.createElement("midas-panel");
   document.body.append(host);
   const ui = host.attachShadow({ mode: "open" });
   ui.innerHTML = "<style>" + styles + "</style>" + localize(markup);
@@ -295,6 +295,6 @@ function mount() {
   }
   // A new session link pasted into this tab replaces the old token.
   window.addEventListener("hashchange", () => {
-    if (/^#tp=[a-f0-9]{64}$/.test(location.hash)) location.reload();
+    if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) location.reload();
   });
 }

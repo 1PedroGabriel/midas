@@ -15,15 +15,15 @@ export function attachExport($, payload) {
         { type: "application/json" },
       ),
     );
-    a.download = "tweakpoint.json";
+    a.download = "midas.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 }
 export function attachDraft($, selection, select) {
-  const key = "tp:session";
-  if (/^#tp=[a-f0-9]{64}$/.test(location.hash)) {
-    sessionStorage.setItem(key, location.hash.slice(4));
+  const key = "midas:session";
+  if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) {
+    sessionStorage.setItem(key, location.hash.slice("#midas=".length));
     history.replaceState(
       history.state,
       "",
@@ -31,7 +31,7 @@ export function attachDraft($, selection, select) {
     );
   }
   const token = sessionStorage.getItem(key);
-  const draftKey = "tp:draft:" + location.pathname;
+  const draftKey = "midas:draft:" + location.pathname;
 
   function saveDraft() {
     if (!token) return;

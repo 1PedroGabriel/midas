@@ -15,7 +15,7 @@ const project = process.argv.includes("--project");
 const root = project ? process.cwd() : homedir(),
   cmd = process.argv[2] || "install",
   remove = cmd === "uninstall";
-const name = "tweakpoint",
+const name = "midas",
   runtime = join(import.meta.dirname, "server.js");
 const server = { command: "node", args: [runtime] };
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
@@ -59,7 +59,7 @@ const agents = requested.length
     : detected;
 if (!agents.length)
   throw Error(
-    "No client detected. Specify a client, for example: tweakpoint install codex",
+    "No client detected. Specify a client, for example: midas-ui install codex",
   );
 const configs = agents.map((a) => targets[a][0]);
 const skillDirs = [...new Set(agents.map((a) => targets[a][1]))];
@@ -77,10 +77,10 @@ const brands = [
     label: "Open Designer",
     runtimes: join(homedir(), ".open-designer", "runtime"),
   },
-  { key: name, label: "Tweakpoint", runtimes: dirname(packageRoot) },
+  { key: name, label: "Midas", runtimes: dirname(packageRoot) },
 ];
 const runtimeDir = (key) =>
-  key === legacy ? "/.open-designer/runtime/" : "/.tweakpoint/runtime/";
+  key === legacy ? "/.open-designer/runtime/" : "/.midas/runtime/";
 const plans = [];
 for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
   for (const path of [
@@ -95,7 +95,7 @@ for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
       throw Error("Refusing to follow symlink " + path);
   }
 }
-const marker = "# Tweakpoint managed";
+const marker = "# Midas managed";
 const approvals = [
   "get_selection",
   "get_pending_requests",
@@ -117,11 +117,11 @@ const approvals = [
   .join("");
 const block =
   marker +
-  '\n[mcp_servers.tweakpoint]\ncommand = "node"\nargs = [' +
+  '\n[mcp_servers.midas]\ncommand = "node"\nargs = [' +
   JSON.stringify(runtime) +
   "]\n" +
   approvals +
-  "# End Tweakpoint\n";
+  "# End Midas\n";
 const priorRuntimes = new Map();
 for (const file of configs) {
   const old = read(file);
@@ -232,7 +232,7 @@ for (const [file, content, previous] of plans) {
   if (content === null) fs.unlinkSync(file);
   else {
     fs.mkdirSync(dirname(file), { recursive: true });
-    const tmp = file + ".tweakpoint-" + process.pid + ".tmp";
+    const tmp = file + ".midas-" + process.pid + ".tmp";
     fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
     try {
       if (read(file) !== previous)
@@ -244,10 +244,10 @@ for (const [file, content, previous] of plans) {
   }
 }
 console.log(
-  `Tweakpoint · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes`,
+  `Midas · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes`,
 );
 if (cmd === "install" || cmd === "update") {
   console.log(
-    'Restart your agent, open a web project and ask: "Open Tweakpoint and wait for visual edits."',
+    'Restart your agent, open a web project and ask: "Open Midas and wait for visual edits."',
   );
 }

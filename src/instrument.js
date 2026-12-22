@@ -2,7 +2,7 @@ import ts from "typescript";
 
 // Every tagged element points at its source as file:line:column (1-based).
 const attr = (file, line, column) =>
-  ' data-tp-source="' +
+  ' data-midas-source="' +
   encodeURIComponent(file) +
   ":" +
   line +
@@ -35,7 +35,7 @@ export function instrument(code, file) {
       edits.push([
         n.tagName.end,
         attr(file, line + 1, character + 1) +
-          (component ? ' data-tp-component="' + component + '"' : ""),
+          (component ? ' data-midas-component="' + component + '"' : ""),
       ]);
     }
     ts.forEachChild(n, (c) => visit(c, component));

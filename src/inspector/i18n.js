@@ -43,11 +43,11 @@ const en = {
   reconnecting: "Reconnecting…",
   unreachable: "Design mode is not reachable.",
   ended: "Closed",
-  endedHint: "Design mode ended. Ask your agent to open Tweakpoint again.",
+  endedHint: "Design mode ended. Ask your agent to open Midas again.",
   draftOne: "1 file changed in the draft · ask your agent to apply it",
   draftMany: "{0} files changed in the draft · ask your agent to apply them",
   agentIdle:
-    "The agent is not listening. Ask it in the conversation to resume Tweakpoint.",
+    "The agent is not listening. Ask it in the conversation to resume Midas.",
   queued: "Queued",
   active: "In progress",
   done: "Done",
@@ -131,11 +131,11 @@ const pt = {
   unreachable: "O modo de design não está acessível.",
   ended: "Encerrado",
   endedHint:
-    "O modo de design terminou. Peça ao agente para abrir o Tweakpoint de novo.",
+    "O modo de design terminou. Peça ao agente para abrir o Midas de novo.",
   draftOne: "1 arquivo alterado no rascunho · peça ao agente para aplicar",
   draftMany: "{0} arquivos alterados no rascunho · peça ao agente para aplicar",
   agentIdle:
-    "O agente não está escutando. Peça na conversa para retomar o Tweakpoint.",
+    "O agente não está escutando. Peça na conversa para retomar o Midas.",
   queued: "Na fila",
   active: "Em andamento",
   done: "Concluído",

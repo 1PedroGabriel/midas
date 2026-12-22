@@ -7,8 +7,8 @@ release/
 *.log
 .env*
 !.env.example
-tweakpoint.json
-.tp-test/
+midas.json
+.midas-test/
 playwright-report/
 test-results/
 .DS_Store

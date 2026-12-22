@@ -8,16 +8,16 @@ import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const dir = fs.mkdtempSync(join(tmpdir(), "tp-download-"));
+const dir = fs.mkdtempSync(join(tmpdir(), "midas-download-"));
 const source = process.argv.includes("--source");
-const filename = source ? "HEAD.tar.gz" : "tweakpoint.tgz";
+const filename = source ? "HEAD.tar.gz" : "midas-ui.tgz";
 if (source) {
-  const root = join(dir, "tweakpoint-HEAD");
+  const root = join(dir, "midas-HEAD");
   fs.mkdirSync(root);
   const pkg = JSON.parse(fs.readFileSync("package.json"));
   for (const file of ["package.json", "package-lock.json", ...pkg.files])
     fs.cpSync(file, join(root, file), { recursive: true });
-  execFileSync("tar", ["-czf", filename, "tweakpoint-HEAD"], { cwd: dir });
+  execFileSync("tar", ["-czf", filename, "midas-HEAD"], { cwd: dir });
 }
 const archive = fs.readFileSync(join(source ? dir : "release", filename));
 const home = join(dir, "home"),
@@ -61,10 +61,10 @@ try {
   await invoke("doctor", "codex");
   assert.deepEqual(fs.readdirSync(cwd), []);
   const cfg = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
-  assert.match(cfg, /mcp_servers.tweakpoint/);
+  assert.match(cfg, /mcp_servers.midas/);
   const [runtime] = JSON.parse(cfg.match(/^args = (.*)$/m)[1]);
   assert(fs.existsSync(runtime));
-  const mcp = new Client({ name: "tp-download", version: "1" });
+  const mcp = new Client({ name: "midas-download", version: "1" });
   await mcp.connect(
     new StdioClientTransport({
       command: process.execPath,
@@ -74,7 +74,7 @@ try {
   );
   assert.equal((await mcp.listTools()).tools.length, 9);
   await mcp.close();
-  assert(fs.existsSync(join(home, ".agents/skills/tweakpoint/SKILL.md")));
+  assert(fs.existsSync(join(home, ".agents/skills/midas/SKILL.md")));
   console.log("PASS one-command install from URL in empty workspace");
 } finally {
   server.close();

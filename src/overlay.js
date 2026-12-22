@@ -46,10 +46,10 @@
     reconnecting: "Reconnecting…",
     unreachable: "Design mode is not reachable.",
     ended: "Closed",
-    endedHint: "Design mode ended. Ask your agent to open Tweakpoint again.",
+    endedHint: "Design mode ended. Ask your agent to open Midas again.",
     draftOne: "1 file changed in the draft · ask your agent to apply it",
     draftMany: "{0} files changed in the draft · ask your agent to apply them",
-    agentIdle: "The agent is not listening. Ask it in the conversation to resume Tweakpoint.",
+    agentIdle: "The agent is not listening. Ask it in the conversation to resume Midas.",
     queued: "Queued",
     active: "In progress",
     done: "Done",
@@ -132,10 +132,10 @@
     reconnecting: "Reconectando…",
     unreachable: "O modo de design não está acessível.",
     ended: "Encerrado",
-    endedHint: "O modo de design terminou. Peça ao agente para abrir o Tweakpoint de novo.",
+    endedHint: "O modo de design terminou. Peça ao agente para abrir o Midas de novo.",
     draftOne: "1 arquivo alterado no rascunho · peça ao agente para aplicar",
     draftMany: "{0} arquivos alterados no rascunho · peça ao agente para aplicar",
-    agentIdle: "O agente não está escutando. Peça na conversa para retomar o Tweakpoint.",
+    agentIdle: "O agente não está escutando. Peça na conversa para retomar o Midas.",
     queued: "Na fila",
     active: "Em andamento",
     done: "Concluído",
@@ -181,7 +181,7 @@
   var clip = (s) => s.length > 240 ? "…" + s.slice(-239) : s;
   var fiber = (el) => el[Object.keys(el).find((k) => k.startsWith("__reactFiber$"))];
   function source(el) {
-    const raw = el.dataset?.tpSource;
+    const raw = el.dataset?.midasSource;
     if (raw)
       try {
         return decodeURIComponent(raw);
@@ -208,7 +208,7 @@
   }
   function component(el) {
     const type = fiber(el)?._debugOwner?.type || el.__vueParentComponent?.type || {};
-    const name = el.dataset?.tpComponent || type.displayName || type.name || type.__name;
+    const name = el.dataset?.midasComponent || type.displayName || type.name || type.__name;
     return typeof name === "string" ? name.slice(0, 240) : null;
   }
   function record(el) {
@@ -288,15 +288,15 @@
           { type: "application/json" }
         )
       );
-      a.download = "tweakpoint.json";
+      a.download = "midas.json";
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
     };
   }
   function attachDraft($, selection, select) {
-    const key = "tp:session";
-    if (/^#tp=[a-f0-9]{64}$/.test(location.hash)) {
-      sessionStorage.setItem(key, location.hash.slice(4));
+    const key = "midas:session";
+    if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) {
+      sessionStorage.setItem(key, location.hash.slice("#midas=".length));
       history.replaceState(
         history.state,
         "",
@@ -304,7 +304,7 @@
       );
     }
     const token = sessionStorage.getItem(key);
-    const draftKey = "tp:draft:" + location.pathname;
+    const draftKey = "midas:draft:" + location.pathname;
     function saveDraft() {
       if (!token) return;
       const targets = selection().map(({ path, source: source2, tag, record: record2 }) => ({
@@ -357,7 +357,7 @@
   var panel_default = ':host {\n  all: initial;\n  --bg: #fff;\n  --fg: #202331;\n  --muted: #62677b;\n  --soft: #f3f4f8;\n  --line: #e6e8f0;\n  --accent: #6447e8;\n  --accent-fg: #fff;\n  --field-line: #b4b8c6;\n  --accent-soft: #f1eeff;\n  --ok: #137551;\n  --bad: #c12e41;\n  --shadow: 0 18px 60px #14163729, 0 3px 12px #10112312;\n  color-scheme: light;\n}\n@media (prefers-color-scheme: dark) {\n  :host {\n    --bg: #1b1c27;\n    --fg: #ecedf4;\n    --muted: #a3a7ba;\n    --soft: #262838;\n    --line: #33364a;\n    --accent: #8d76ff;\n    --accent-soft: #2c2847;\n    --accent-fg: #14102b;\n    --field-line: #5a5e76;\n    --ok: #4fd1a1;\n    --bad: #ff7a8c;\n    --shadow: 0 18px 60px #0008, 0 3px 12px #0006;\n    color-scheme: dark;\n  }\n}\n* {\n  box-sizing: border-box;\n}\n[hidden] {\n  display: none !important;\n}\n\n/* Overlay layers */\nsection,\n.mark,\n#cropBox {\n  position: fixed;\n  z-index: 2147483647;\n}\n.mark,\n#cropBox {\n  pointer-events: none;\n  outline: 2px solid #7355ff;\n  background: #7258ff14;\n}\n#cropBox {\n  outline-style: dashed;\n}\n.mark i {\n  position: absolute;\n  top: 0;\n  transform: translateY(-100%);\n  left: 0;\n  font: 600 11px system-ui;\n  color: #fff;\n  background: #7258fa;\n  padding: 2px 5px;\n  border-radius: 4px;\n}\n\n/* Panel shell */\nsection {\n  right: min(18px, 3vw);\n  bottom: 16px;\n  width: min(var(--panel-width, 396px), 94vw);\n  max-height: min(640px, calc(100dvh - 32px));\n  display: flex;\n  flex-direction: column;\n  font:\n    14px/1.4 Inter,\n    "Segoe UI",\n    system-ui,\n    sans-serif;\n  color: var(--fg);\n  background: var(--bg);\n  border: 1px solid var(--line);\n  border-radius: 18px;\n  box-shadow: var(--shadow);\n  overflow: hidden;\n}\nsection[data-browse] #body {\n  display: none;\n}\nsvg {\n  width: 17px;\n  height: 17px;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 1.8;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n  flex: none;\n}\nheader,\nnav,\nfooter,\n.row,\nbutton,\nb {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n\n/* Controls */\nbutton,\ninput,\ntextarea,\nselect {\n  font: inherit;\n  color: inherit;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  padding: 8px 9px;\n  min-width: 0;\n}\nbutton,\nsummary,\nselect {\n  cursor: pointer;\n}\nbutton {\n  justify-content: center;\n  font-weight: 550;\n  white-space: nowrap;\n  transition:\n    background 0.15s,\n    color 0.15s;\n}\nbutton:hover:enabled {\n  background: var(--soft);\n}\nbutton:disabled {\n  opacity: 0.45;\n  cursor: default;\n}\n:focus-visible {\n  outline: 2px solid var(--accent);\n  outline-offset: 1px;\n}\ninput,\nselect,\n.row button {\n  background: var(--soft);\n  border: 1px solid var(--field-line);\n}\ninput::placeholder,\ntextarea::placeholder {\n  color: var(--muted);\n}\ninput[aria-invalid="true"] {\n  border-color: var(--bad);\n}\n\n/* Header */\nheader {\n  padding: 12px 14px 10px;\n  cursor: grab;\n  touch-action: none;\n  user-select: none;\n}\nheader[data-moving] {\n  background: var(--accent-soft);\n  cursor: grabbing;\n}\n#grip {\n  width: 16px;\n  height: 24px;\n  flex: none;\n  background: radial-gradient(circle, var(--muted) 1.6px, transparent 2px)\n    center/8px 8px;\n  cursor: grab;\n}\nb {\n  margin-right: auto;\n  font-size: 16px;\n  font-weight: 650;\n  letter-spacing: -0.4px;\n  gap: 9px;\n}\nb svg {\n  width: 28px;\n  height: 28px;\n  padding: 6px;\n  color: #fff;\n  fill: #fff;\n  background: linear-gradient(140deg, #947bff, #5c43e6);\n  border-radius: 8px;\n}\n#status {\n  font-size: 12px;\n  color: var(--muted);\n  background: var(--soft);\n  padding: 3px 8px;\n  border-radius: 20px;\n}\n#status:empty {\n  display: none;\n}\nheader button {\n  color: var(--muted);\n  padding: 6px;\n}\n#fold[aria-expanded="true"] .plus {\n  display: none;\n}\n\n/* Mode switch */\nnav {\n  margin: 0 14px 12px;\n  background: var(--soft);\n  padding: 4px;\n  border-radius: 12px;\n  gap: 2px;\n}\nnav button {\n  flex: 1;\n  padding: 8px 4px;\n  color: var(--muted);\n}\nnav button.on {\n  background: var(--bg);\n  box-shadow: 0 1px 4px #181a3720;\n  color: var(--accent);\n}\n\n/* Body */\n#body {\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n}\n#scroll {\n  flex: 0 1 auto;\n  overflow: auto;\n  scrollbar-width: thin;\n  min-height: 0;\n  max-height: 34dvh;\n  padding: 0 16px;\n}\n#info {\n  display: flex;\n  gap: 9px;\n  align-items: baseline;\n  margin: 0 0 12px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n}\n#info strong {\n  font-size: 15px;\n  color: var(--fg);\n  white-space: nowrap;\n}\n#info small {\n  font:\n    12px ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  margin-left: auto;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.row {\n  gap: 6px;\n  margin-bottom: 10px;\n  color: var(--muted);\n}\n.row button {\n  padding: 8px 9px;\n}\nselect {\n  flex: 1;\n}\n#compare {\n  margin-left: auto;\n}\n#compare[aria-pressed="true"] {\n  background: var(--accent-soft);\n  color: var(--accent);\n}\n\n/* Style fields */\ndetails {\n  border-top: 1px solid var(--line);\n}\nsummary {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  font-weight: 600;\n  padding: 9px 1px;\n  list-style: none;\n}\nsummary::-webkit-details-marker {\n  display: none;\n}\nsummary::after {\n  content: "";\n  width: 6px;\n  height: 6px;\n  border: solid var(--muted);\n  border-width: 0 1.5px 1.5px 0;\n  transform: rotate(45deg);\n  margin-right: 5px;\n}\ndetails[open] > summary::after {\n  transform: rotate(225deg);\n}\nlabel {\n  display: grid;\n  grid-template-columns: 38% 1fr;\n  align-items: center;\n  margin-bottom: 7px;\n  color: var(--muted);\n}\n.pair {\n  display: flex;\n  gap: 6px;\n  min-width: 0;\n}\n.pair input:last-child {\n  flex: 1;\n}\ninput[type="color"] {\n  outline: 1px solid var(--field-line);\n  outline-offset: -1px;\n  width: 38px;\n  height: 36px;\n  flex: none;\n  padding: 3px;\n  cursor: pointer;\n}\ninput::-webkit-color-swatch-wrapper {\n  padding: 0;\n}\ninput::-webkit-color-swatch {\n  border: 0;\n  border-radius: 5px;\n}\ninput[type="color"][data-transparent]::-webkit-color-swatch {\n  background: repeating-conic-gradient(#c9ccd6 0 25%, #fff 0 50%) 0 0/10px 10px !important;\n}\n#context {\n  border-top: 0;\n  color: var(--muted);\n}\n#context summary {\n  font-weight: 450;\n  font-size: 13px;\n}\n#save {\n  padding: 7px;\n}\npre {\n  font:\n    11px/1.45 ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n/* Conversation */\n#jobs {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  max-height: 180px;\n  overflow: auto;\n  scrollbar-width: thin;\n  padding: 10px 14px 2px;\n  border-top: 1px solid var(--line);\n  flex: 0 1 auto;\n  min-height: 72px;\n}\n#jobs:empty {\n  display: none;\n}\n#jobs article {\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n  font-size: 13px;\n}\n#jobs article > p {\n  align-self: flex-end;\n  max-width: 88%;\n  margin: 0;\n  padding: 7px 11px;\n  color: var(--accent-fg);\n  background: var(--accent);\n  border-radius: 12px 12px 3px 12px;\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n#jobs article > div {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: baseline;\n  gap: 2px 8px;\n  max-width: 92%;\n  padding: 7px 11px;\n  background: var(--soft);\n  border-radius: 12px 12px 12px 3px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n#jobs strong {\n  font-size: 12px;\n  color: var(--fg);\n}\n#jobs span:empty {\n  display: none;\n}\n#jobs button {\n  min-height: 24px;\n  margin-left: auto;\n  padding: 1px 6px;\n  font-size: 12px;\n  color: var(--accent);\n}\n#jobs [data-state="queued"] strong,\n#jobs [data-state="active"] strong {\n  color: var(--accent);\n}\n#jobs [data-state="done"] strong {\n  color: var(--ok);\n}\n#jobs [data-state="failed"] strong {\n  color: var(--bad);\n}\n#notice {\n  margin: 8px 16px 0;\n  font-size: 13px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n}\n#notice:empty {\n  display: none;\n}\n#notice[data-warn] {\n  color: var(--bad);\n}\n#draft {\n  margin: 8px 14px 0;\n  padding: 7px 10px;\n  font-size: 12px;\n  color: var(--accent);\n  background: var(--accent-soft);\n  border-radius: 8px;\n}\n#info {\n  position: sticky;\n  top: 0;\n  z-index: 1;\n  padding-top: 2px;\n  background: var(--bg);\n}\n\n/* Composer */\n#composer {\n  flex: none;\n  margin: 10px 14px 13px;\n  padding: 9px;\n  border: 1px solid var(--line);\n  background: var(--soft);\n  border-radius: 14px;\n}\n#composer:focus-within {\n  border-color: var(--accent);\n  box-shadow: 0 0 0 3px #7355ff1a;\n}\n#changes {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 5px;\n  margin-bottom: 6px;\n}\n#changes:empty {\n  display: none;\n}\n.chip {\n  min-height: 24px;\n  max-width: 100%;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  padding: 3px 8px;\n  font:\n    12px ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  color: var(--accent);\n  background: var(--accent-soft);\n  border-radius: 6px;\n}\n.chip::after {\n  content: "×";\n  margin-left: 6px;\n  font-family: system-ui;\n}\ntextarea {\n  width: 100%;\n  display: block;\n  resize: none;\n  font-size: 15px;\n  padding: 4px 6px;\n  field-sizing: content;\n  min-height: 48px;\n  max-height: 160px;\n  outline: none !important;\n}\nfooter {\n  margin-top: 5px;\n  color: var(--muted);\n}\nfooter small {\n  padding-left: 6px;\n  font-size: 12px;\n}\n#send {\n  margin-left: auto;\n  background: var(--accent);\n  color: var(--accent-fg);\n  padding: 9px 13px;\n  border-radius: 9px;\n}\n#send:hover:enabled {\n  background: var(--accent);\n  filter: brightness(0.92);\n}\n\n@media (max-width: 495px) {\n  section {\n    max-height: 60dvh;\n  }\n  header {\n    padding: 12px;\n  }\n  nav {\n    margin: 0 10px 12px;\n  }\n  nav button {\n    font-size: 13px;\n  }\n  #scroll {\n    padding: 0 12px;\n  }\n  .row {\n    flex-wrap: wrap;\n  }\n  #composer {\n    margin: 8px 10px 10px;\n  }\n  footer small,\n  #expand {\n    display: none;\n  }\n  #info {\n    flex-wrap: wrap;\n  }\n}\n@media (max-width: 365px) {\n  nav svg {\n    display: none;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  * {\n    transition: none !important;\n  }\n}\n#scroll:has(#edit:not([hidden])) {\n  min-height: 112px;\n}\n';
 
   // src/inspector/panel.html
-  var panel_default2 = '<div id="marks"></div>\n<div id="cropBox" hidden></div>\n<section aria-label="Tweakpoint">\n  <header title="{{move}}">\n    <span\n      id="grip"\n      tabindex="0"\n      role="button"\n      aria-label="{{grip}}"\n      title="{{gripHint}}"\n    ></span\n    ><b\n      ><svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M3 3l18 10-8 1-4 7Z" /></svg\n      >Tweakpoint</b\n    ><small id="status" role="status"></small\n    ><button id="expand" title="{{widen}}" aria-label="{{widen}}">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6" />\n      </svg></button\n    ><button\n      id="fold"\n      aria-label="{{fold}}"\n      title="{{fold}}"\n      aria-expanded="true"\n    >\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M5 12h14" />\n        <path class="plus" d="M12 5v14" />\n      </svg>\n    </button>\n  </header>\n  <nav>\n    <button id="browse" title="Alt + N" aria-pressed="false">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path\n          d="M8 10V5a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a8 8 0 0 1-14 5l-4-7a2 2 0 0 1 3-2l3 3Z"\n        /></svg\n      >{{browse}}</button\n    ><button id="pick" class="on" title="Alt + I" aria-pressed="true">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M4 3l16 10-7 1-4 7Z" /></svg\n      >{{inspect}}</button\n    ><button id="crop" title="Alt + R" aria-pressed="false">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M3 7h14v14M7 3v14h14" /></svg\n      >{{crop}}\n    </button>\n  </nav>\n  <div id="body">\n    <div id="scroll">\n      <p id="info">{{idle}}</p>\n      <div id="edit" hidden>\n        <div class="row">\n          <button id="parent" title="{{parentTitle}}">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M6 8l6-5 6 5M12 3v12q0 4 4 4h4" /></svg\n            >{{parent}}</button\n          ><select aria-label="{{scope}}" id="scope">\n            <option value="instance">{{instance}}</option>\n            <option value="shared">{{shared}}</option>\n          </select>\n          <button id="undo" aria-label="{{undo}}" title="{{undo}} · Ctrl + Z">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M9 5 3 11l6 6M3 11h11q7 0 7 8" />\n            </svg></button\n          ><button\n            id="redo"\n            aria-label="{{redo}}"\n            title="{{redo}} · Ctrl + Shift + Z"\n          >\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M15 5l6 6-6 6M21 11H10q-7 0-7 8" />\n            </svg></button\n          ><button\n            id="compare"\n            aria-pressed="false"\n            title="{{before}}"\n            aria-label="{{before}}"\n          >\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />\n              <circle cx="12" cy="12" r="3" />\n            </svg>\n          </button>\n        </div>\n        <div id="fields"></div>\n        <details id="context">\n          <summary>{{details}}</summary>\n          <button id="save">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg\n            >{{export}}\n          </button>\n          <pre></pre>\n        </details>\n      </div>\n    </div>\n    <div id="jobs"></div>\n    <p id="notice" role="status"></p>\n    <p id="draft" role="status" hidden></p>\n    <div id="composer">\n      <div id="changes"></div>\n      <textarea\n        id="prompt"\n        rows="2"\n        maxlength="4000"\n        aria-label="{{request}}"\n        placeholder="{{placeholderPage}}"\n      ></textarea>\n      <footer>\n        <small>{{hint}}</small\n        ><button id="send" title="Ctrl + Enter">\n          {{send}}\n          <svg aria-hidden="true" viewBox="0 0 24 24">\n            <path d="M12 20V4m-7 7 7-7 7 7" />\n          </svg>\n        </button>\n      </footer>\n    </div>\n  </div>\n</section>\n';
+  var panel_default2 = '<div id="marks"></div>\n<div id="cropBox" hidden></div>\n<section aria-label="Midas">\n  <header title="{{move}}">\n    <span\n      id="grip"\n      tabindex="0"\n      role="button"\n      aria-label="{{grip}}"\n      title="{{gripHint}}"\n    ></span\n    ><b\n      ><svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M3 3l18 10-8 1-4 7Z" /></svg\n      >Midas</b\n    ><small id="status" role="status"></small\n    ><button id="expand" title="{{widen}}" aria-label="{{widen}}">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6" />\n      </svg></button\n    ><button\n      id="fold"\n      aria-label="{{fold}}"\n      title="{{fold}}"\n      aria-expanded="true"\n    >\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M5 12h14" />\n        <path class="plus" d="M12 5v14" />\n      </svg>\n    </button>\n  </header>\n  <nav>\n    <button id="browse" title="Alt + N" aria-pressed="false">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path\n          d="M8 10V5a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a8 8 0 0 1-14 5l-4-7a2 2 0 0 1 3-2l3 3Z"\n        /></svg\n      >{{browse}}</button\n    ><button id="pick" class="on" title="Alt + I" aria-pressed="true">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M4 3l16 10-7 1-4 7Z" /></svg\n      >{{inspect}}</button\n    ><button id="crop" title="Alt + R" aria-pressed="false">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M3 7h14v14M7 3v14h14" /></svg\n      >{{crop}}\n    </button>\n  </nav>\n  <div id="body">\n    <div id="scroll">\n      <p id="info">{{idle}}</p>\n      <div id="edit" hidden>\n        <div class="row">\n          <button id="parent" title="{{parentTitle}}">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M6 8l6-5 6 5M12 3v12q0 4 4 4h4" /></svg\n            >{{parent}}</button\n          ><select aria-label="{{scope}}" id="scope">\n            <option value="instance">{{instance}}</option>\n            <option value="shared">{{shared}}</option>\n          </select>\n          <button id="undo" aria-label="{{undo}}" title="{{undo}} · Ctrl + Z">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M9 5 3 11l6 6M3 11h11q7 0 7 8" />\n            </svg></button\n          ><button\n            id="redo"\n            aria-label="{{redo}}"\n            title="{{redo}} · Ctrl + Shift + Z"\n          >\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M15 5l6 6-6 6M21 11H10q-7 0-7 8" />\n            </svg></button\n          ><button\n            id="compare"\n            aria-pressed="false"\n            title="{{before}}"\n            aria-label="{{before}}"\n          >\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />\n              <circle cx="12" cy="12" r="3" />\n            </svg>\n          </button>\n        </div>\n        <div id="fields"></div>\n        <details id="context">\n          <summary>{{details}}</summary>\n          <button id="save">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg\n            >{{export}}\n          </button>\n          <pre></pre>\n        </details>\n      </div>\n    </div>\n    <div id="jobs"></div>\n    <p id="notice" role="status"></p>\n    <p id="draft" role="status" hidden></p>\n    <div id="composer">\n      <div id="changes"></div>\n      <textarea\n        id="prompt"\n        rows="2"\n        maxlength="4000"\n        aria-label="{{request}}"\n        placeholder="{{placeholderPage}}"\n      ></textarea>\n      <footer>\n        <small>{{hint}}</small\n        ><button id="send" title="Ctrl + Enter">\n          {{send}}\n          <svg aria-hidden="true" viewBox="0 0 24 24">\n            <path d="M12 20V4m-7 7 7-7 7 7" />\n          </svg>\n        </button>\n      </footer>\n    </div>\n  </div>\n</section>\n';
 
   // src/inspector/panel.js
   function attachPanel(ui, $, panel) {
@@ -369,7 +369,7 @@
       $("fold").setAttribute("aria-label", $("fold").title);
       clamp();
     };
-    const positionKey = "tp:panel-position";
+    const positionKey = "midas:panel-position";
     let position;
     try {
       const saved = JSON.parse(localStorage.getItem(positionKey));
@@ -398,10 +398,10 @@
       $("expand").setAttribute("aria-label", $("expand").title);
       clamp();
     }
-    expand(sessionStorage.getItem("tp:roomy") === "true");
+    expand(sessionStorage.getItem("midas:roomy") === "true");
     $("expand").onclick = () => {
       const wide = $("expand").getAttribute("aria-pressed") !== "true";
-      sessionStorage.setItem("tp:roomy", String(wide));
+      sessionStorage.setItem("midas:roomy", String(wide));
       expand(wide);
     };
     new ResizeObserver(() => clamp()).observe(panel);
@@ -742,7 +742,7 @@
     async function rpc(message) {
       let res;
       try {
-        res = await fetch("/__tweakpoint", {
+        res = await fetch("/__midas", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -756,7 +756,7 @@
       }
       if (res.status === 403) end();
       if (!res.ok) throw Error(t("rejected", res.status));
-      const next = res.headers.get("x-tp-rev");
+      const next = res.headers.get("x-midas-rev");
       if (next !== null && rev !== void 0 && next !== rev) location.reload();
       rev = next;
       const { jobs, draft } = await res.json();
@@ -851,9 +851,9 @@
   }
 
   // src/inspector/main.js
-  if (!document.querySelector("tweakpoint-panel")) mount();
+  if (!document.querySelector("midas-panel")) mount();
   function mount() {
-    const host = document.createElement("tweakpoint-panel");
+    const host = document.createElement("midas-panel");
     document.body.append(host);
     const ui = host.attachShadow({ mode: "open" });
     ui.innerHTML = "<style>" + panel_default + "</style>" + localize(panel_default2);
@@ -1102,7 +1102,7 @@
       $("browse").click();
     }
     window.addEventListener("hashchange", () => {
-      if (/^#tp=[a-f0-9]{64}$/.test(location.hash)) location.reload();
+      if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) location.reload();
     });
   }
 })();

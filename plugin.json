@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "tweakpoint",
+  "name": "midas",
   "version": "0.4.0",
   "description": "Visual design mode for any local web app, with edits sent to the active conversation."
 }

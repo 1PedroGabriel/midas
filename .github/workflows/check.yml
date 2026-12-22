@@ -1,4 +1,4 @@
-name: Verify Tweakpoint
+name: Verify Midas
 on:
   push:
     branches: ["**"]

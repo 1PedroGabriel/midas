@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "tweakpoint": {
+    "midas": {
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/cli.js",

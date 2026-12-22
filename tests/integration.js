@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-const dir = fs.mkdtempSync(join(tmpdir(), "tp-vite-"));
-const home = fs.mkdtempSync(join(tmpdir(), "tp-user-"));
+const dir = fs.mkdtempSync(join(tmpdir(), "midas-vite-"));
+const home = fs.mkdtempSync(join(tmpdir(), "midas-user-"));
 const env = {
   ...process.env,
   HOME: home,
@@ -42,7 +42,7 @@ try {
   assert(!fs.existsSync(join(home, ".claude.json")));
   assert.match(
     fs.readFileSync(join(home, ".codex/config.toml"), "utf8"),
-    /mcp_servers.tweakpoint/,
+    /mcp_servers.midas/,
   );
   fs.writeFileSync(
     join(home, ".claude.json"),
@@ -63,12 +63,12 @@ try {
   ];
   for (const config of configs) {
     const server = JSON.parse(fs.readFileSync(join(home, config))).mcpServers[
-      "tweakpoint"
+      "midas"
     ];
     assert(fs.existsSync(server.args[0]));
   }
   for (const base of [".agents", ".claude", ".cursor", ".gemini/config"])
-    assert(fs.existsSync(join(home, base, "skills/tweakpoint/SKILL.md")));
+    assert(fs.existsSync(join(home, base, "skills/midas/SKILL.md")));
   assert.deepEqual(fs.readdirSync(dir), []);
   write(
     "package.json",
@@ -107,11 +107,11 @@ try {
       .map((f) => [f, fs.statSync(file(f)).isFile() ? read(f) : null]);
   const before = snapshot();
   const globalServer = JSON.parse(fs.readFileSync(join(home, ".claude.json")))
-    .mcpServers["tweakpoint"].args[0];
+    .mcpServers["midas"].args[0];
   run(process.execPath, ["tests/browser.js"], process.cwd(), {
     ...process.env,
-    TP_PROJECT: dir,
-    TP_SERVER: globalServer,
+    MIDAS_PROJECT: dir,
+    MIDAS_SERVER: globalServer,
   });
   user("uninstall");
   user("uninstall");
@@ -163,13 +163,13 @@ try {
   user("doctor", "claude", "codex", "cursor");
   const migrated = JSON.parse(fs.readFileSync(join(home, ".claude.json")));
   assert(!migrated.mcpServers["open-designer"]);
-  assert(migrated.mcpServers.tweakpoint);
+  assert(migrated.mcpServers.midas);
   const codexConfig = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
   assert.doesNotMatch(codexConfig, /open-designer|Open Designer/);
-  assert.match(codexConfig, /# Tweakpoint managed\n\[mcp_servers.tweakpoint\]/);
+  assert.match(codexConfig, /# Midas managed\n\[mcp_servers.midas\]/);
   for (const base of [".claude", ".agents"]) {
     assert(!fs.existsSync(join(home, base, "skills/open-designer/SKILL.md")));
-    assert(fs.existsSync(join(home, base, "skills/tweakpoint/SKILL.md")));
+    assert(fs.existsSync(join(home, base, "skills/midas/SKILL.md")));
   }
   assert(fs.existsSync(join(home, ".cursor/skills/open-designer/SKILL.md")));
   fs.rmSync(join(home, ".cursor/skills/open-designer"), { recursive: true });
@@ -194,21 +194,21 @@ try {
   assert.equal(first, read(".mcp.json"));
   assert.match(first, /preserve this/);
   const runtime = JSON.parse(read(".agents/mcp_config.json")).mcpServers[
-    "tweakpoint"
+    "midas"
   ].args[0];
   assert(fs.existsSync(runtime));
   run(process.execPath, ["tests/browser.js"], process.cwd(), {
     ...process.env,
-    TP_PROJECT: dir,
-    TP_SERVER: runtime,
+    MIDAS_PROJECT: dir,
+    MIDAS_SERVER: runtime,
   });
   run(process.execPath, [file("node_modules/vite/bin/vite.js"), "build"]);
   for (const f of fs.readdirSync(file("dist/assets")))
-    assert.doesNotMatch(read("dist/assets/" + f), /data-tp-source|tweakpoint/);
+    assert.doesNotMatch(read("dist/assets/" + f), /data-midas-source|midas/);
   invoke("uninstall");
   invoke("uninstall");
   assert.match(read(".mcp.json"), /existing/);
-  assert.doesNotMatch(read(".mcp.json"), /tweakpoint/);
+  assert.doesNotMatch(read(".mcp.json"), /midas/);
   assert.equal(read(".codex/config.toml"), "# keep\n[features]\nfoo = false\n");
   console.log("PASS second project, install, update, doctor, uninstall");
 } finally {

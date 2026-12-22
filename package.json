@@ -1,14 +1,14 @@
 {
-  "name": "tweakpoint",
-  "description": "Visual design mode for any local web app: select elements, preview CSS and send scoped edits to your coding agent (Claude Code, Codex, Cursor, Antigravity).",
+  "name": "midas-ui",
+  "description": "Point at any element of your running app and your coding agent makes the change. Visual design mode for Claude Code, Codex, Cursor and Antigravity.",
   "version": "0.4.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/1PedroGabriel/tweakpoint.git"
+    "url": "git+https://github.com/1PedroGabriel/midas.git"
   },
-  "homepage": "https://github.com/1PedroGabriel/tweakpoint#readme",
-  "bugs": "https://github.com/1PedroGabriel/tweakpoint/issues",
+  "homepage": "https://github.com/1PedroGabriel/midas#readme",
+  "bugs": "https://github.com/1PedroGabriel/midas/issues",
   "keywords": [
     "design",
     "visual-editing",
@@ -41,7 +41,7 @@
     "bundle": "node scripts/pack.js",
     "test:integration": "node tests/integration.js",
     "test:download": "node tests/download.js --source && node tests/download.js",
-    "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/tweakpoint.tgz')\"",
+    "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/midas-ui.tgz')\"",
     "test:unit": "node --test tests/unit.js",
     "version": "node scripts/sync-version.js && git add plugin.json .claude-plugin .cursor-plugin"
   },
@@ -62,7 +62,7 @@
     "vite": "7.3.6"
   },
   "bin": {
-    "tweakpoint": "cli.js"
+    "midas-ui": "cli.js"
   },
   "engines": {
     "node": ">=22.13"

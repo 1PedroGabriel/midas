@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 const [command = "install", ...options] = process.argv.slice(2);
 if (command === "--help" || command === "-h") {
   console.log(
-    "tweakpoint [install|update|doctor|uninstall] [codex claude cursor agy] [--project]\nDefault: install for detected agents in the current user profile.",
+    "midas-ui [install|update|doctor|uninstall] [codex claude cursor agy] [--project]\nDefault: install for detected agents in the current user profile.",
   );
   process.exit(0);
 }
@@ -19,7 +19,7 @@ if (
     (o) => !["--project", "codex", "claude", "cursor", "agy"].includes(o),
   )
 )
-  throw Error("Unknown option. Run tweakpoint --help.");
+  throw Error("Unknown option. Run midas-ui --help.");
 const src = import.meta.dirname;
 // npm strips package-lock.json from tarballs. Release builds store it under a different name.
 const lock = fs.existsSync(join(src, "runtime-lock.json"))
@@ -39,11 +39,11 @@ const files = [
     "setup",
     "overlay",
   ].map((m) => "src/" + m + ".js"),
-  "skills/tweakpoint/SKILL.md",
+  "skills/midas/SKILL.md",
 ];
 const hash = createHash("sha256");
 for (const file of files) hash.update(fs.readFileSync(join(src, file)));
-const base = join(homedir(), ".tweakpoint", "runtime");
+const base = join(homedir(), ".midas", "runtime");
 const dest = join(base, hash.digest("hex").slice(0, 20));
 if (!fs.existsSync(join(dest, "ready"))) {
   fs.mkdirSync(base, { recursive: true });

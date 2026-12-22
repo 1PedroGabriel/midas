@@ -7,7 +7,7 @@
 | `cli.js` | Package and plugin entry: prepares the runtime, then serves or installs |
 | `src/` | Runtime modules, see [ARCHITECTURE.md](ARCHITECTURE.md) |
 | `src/inspector/` | Browser overlay source; `npm run inspector` bundles it into `src/overlay.js` |
-| `skills/tweakpoint/` | Agent skill installed next to the MCP entry |
+| `skills/midas/` | Agent skill installed next to the MCP entry |
 | `tests/unit.js` | Fast checks without a browser (`node:test`) |
 | `tests/browser.js` | End-to-end MCP and overlay suite against `tests/fixture/` |
 | `tests/integration.js`, `tests/download.js` | Installer and URL install in isolated profiles |
@@ -28,5 +28,5 @@ Keep browser input untrusted. Never start another model process or embed credent
 ## Releasing
 
 1. `npm version <patch|minor|major>` bumps `package.json`, syncs the plugin manifests and tags `vX.Y.Z`.
-2. `git push --follow-tags`. The release workflow runs the full check matrix, publishes `release/tweakpoint.tgz` to npm and attaches the ZIP and tarball to a GitHub release. It needs the `NPM_TOKEN` secret.
+2. `git push --follow-tags`. The release workflow runs the full check matrix, publishes `release/midas-ui.tgz` to npm and attaches the ZIP and tarball to a GitHub release. It needs the `NPM_TOKEN` secret.
 3. Publish only the bundled tarball: it carries the lockfile as `runtime-lock.json`, which the installer needs. A plain `npm publish` from the root is blocked.

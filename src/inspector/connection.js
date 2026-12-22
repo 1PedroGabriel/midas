@@ -14,7 +14,7 @@ export function connect($, token, onClosed) {
   async function rpc(message) {
     let res;
     try {
-      res = await fetch("/__tweakpoint", {
+      res = await fetch("/__midas", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -29,8 +29,8 @@ export function connect($, token, onClosed) {
     // 403 means this tab's token belongs to a session that no longer exists.
     if (res.status === 403) end();
     if (!res.ok) throw Error(t("rejected", res.status));
-    // Static mode has no HMR: the host bumps X-TP-Rev when files change.
-    const next = res.headers.get("x-tp-rev");
+    // Static mode has no HMR: the host bumps X-Midas-Rev when files change.
+    const next = res.headers.get("x-midas-rev");
     if (next !== null && rev !== undefined && next !== rev) location.reload();
     rev = next;
     const { jobs, draft } = await res.json();

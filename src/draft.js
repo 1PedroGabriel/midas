@@ -9,7 +9,7 @@ const ignored = new Set([
   ".agents",
   ".claude",
   ".cursor",
-  ".tweakpoint-drafts",
+  ".midas-drafts",
   ".open-designer-drafts", // left behind by pre-0.4 (Open Designer) sessions
   "node_modules",
   "dist",
@@ -101,7 +101,7 @@ function scan(root, copyTo, skipLinks = false) {
 }
 
 export function createDraft(project) {
-  const base = join(project, ".tweakpoint-drafts");
+  const base = join(project, ".midas-drafts");
   fs.mkdirSync(base, { recursive: true });
   if (fs.lstatSync(base).isSymbolicLink())
     throw Error("Invalid draft directory");

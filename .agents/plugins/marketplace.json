@@ -1,11 +1,11 @@
 {
-  "name": "tweakpoint",
+  "name": "midas",
   "interface": {
-    "displayName": "Tweakpoint"
+    "displayName": "Midas"
   },
   "plugins": [
     {
-      "name": "tweakpoint",
+      "name": "midas",
       "source": {
         "source": "local",
         "path": "./"

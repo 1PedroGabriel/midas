@@ -1,13 +1,13 @@
 ---
-name: tweakpoint
+name: midas
 description: Open visual design mode in the current trusted web project (Vite, static HTML or any local dev server) and handle browser edits in this conversation.
 ---
 
-Use the tweakpoint MCP tools in this conversation. Never spawn another agent.
+Use the midas MCP tools in this conversation. Never spawn another agent.
 
 ## Start
 
-1. Resolve the trusted application folder from the workspace. In a monorepo, use the folder with the Vite entry point, `index.html` or dev server. When developing Tweakpoint itself, use `tests/fixture/`.
+1. Resolve the trusted application folder from the workspace. In a monorepo, use the folder with the Vite entry point, `index.html` or dev server. When developing Midas itself, use `tests/fixture/`.
 2. Call `open_design` with that absolute path and `browser` enabled.
 3. If it reports no Vite app or plain `index.html`, start the project's usual dev server in the background, then call `open_design` again with `project` and the server's local `url`.
 4. Tell the user the browser is ready. With a draft, add that edits stay in preview until they say "apply" or "aplicar".

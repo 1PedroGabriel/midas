@@ -104,7 +104,7 @@ export class Queue {
   }
   middleware(token) {
     return async (req, res, next) => {
-      if (req.url !== "/__tweakpoint") return next();
+      if (req.url !== "/__midas") return next();
       const origin = "http://127.0.0.1:" + req.socket.localPort;
       if (
         req.method !== "POST" ||

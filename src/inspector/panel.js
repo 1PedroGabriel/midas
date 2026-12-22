@@ -8,7 +8,7 @@ export function attachPanel(ui, $, panel) {
     $("fold").setAttribute("aria-label", $("fold").title);
     clamp();
   };
-  const positionKey = "tp:panel-position";
+  const positionKey = "midas:panel-position";
   let position;
   try {
     const saved = JSON.parse(localStorage.getItem(positionKey));
@@ -43,10 +43,10 @@ export function attachPanel(ui, $, panel) {
     $("expand").setAttribute("aria-label", $("expand").title);
     clamp();
   }
-  expand(sessionStorage.getItem("tp:roomy") === "true");
+  expand(sessionStorage.getItem("midas:roomy") === "true");
   $("expand").onclick = () => {
     const wide = $("expand").getAttribute("aria-pressed") !== "true";
-    sessionStorage.setItem("tp:roomy", String(wide));
+    sessionStorage.setItem("midas:roomy", String(wide));
     expand(wide);
   };
   new ResizeObserver(() => clamp()).observe(panel);
