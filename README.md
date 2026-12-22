@@ -124,7 +124,7 @@ If your dev server is already running (or uses a custom setup outside Midas):
 3. Select a target: click an element, `Shift+click` to add or remove, `Alt+click` for the exact child (such as an SVG path), `Alt+S` for the focused element, or `Alt+↑`/`Alt+↓` for parent and first child. Leave nothing selected to target the whole page.
 4. *(Optional)* Preview CSS live in the panel, set **Scope** (`This item only` or `All matching`), compare **Show before** / **Show after**, or **Undo** / **Redo**.
 5. Describe what should change (or leave the box blank to apply only your previewed CSS) and click **Send to agent** (`Ctrl/Cmd+Enter`).
-6. Follow progress in the panel (**Queued** → **In progress** → **Done** / **Failed**). You can **Cancel** an open request (does not revert files already written) or **Clear finished** ones.
+6. Follow progress in the panel (**Queued** → **In progress** → **Done** / **Failed**). Previewed CSS stays on the page until the request finishes. You can **Cancel** an open request (with a draft, files already written go back to how they were, see [Drafts and safety](#drafts-and-safety)) or **Clear finished** ones.
 7. When you are done, tell the agent **"Close Midas."**
 
 ## Troubleshooting
@@ -166,6 +166,7 @@ On macOS, Alt is the Option key. Give repeated items a unique `data-record-id` s
 ## Drafts and safety
 
 - **Drafts.** When Midas serves a static HTML folder, the agent edits a working copy in `.midas-drafts/` (ignored by git). The panel shows "N files changed in the draft · ask your agent to apply". Say **apply** in chat: the agent reviews the changed files and writes them in one batch, which your agent client asks you to approve. A file changed outside the draft blocks the apply instead of being overwritten. Unapplied drafts resume in the next session.
+- **Cancelling.** Cancelling a request the agent already started restores the draft to how it was when the agent picked it up, including edits you made by hand meanwhile. The undone versions are copied to `.midas-drafts/cancelled/` first; a later cancel overwrites the copy of the same file. The agent has to revert its own edits when there is no draft, when two requests were in progress at once, or when the original file changed meanwhile.
 - **Proxied apps** have no draft: your dev server serves the originals, so edits go straight to your project, as with any agent edit. Use git to review them.
 - **Local only.** The preview listens on `127.0.0.1`, validates `Host` and `Origin` headers on proxied HTTP and WebSocket upgrades, and accepts queue requests only from its own page with a per-session token. The browser can queue requests and read their status; it cannot run commands. Page content is passed to the agent as untrusted data. See [SECURITY.md](SECURITY.md).
 - **No telemetry.** Midas sends nothing anywhere.

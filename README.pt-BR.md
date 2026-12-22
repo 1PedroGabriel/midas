@@ -124,7 +124,7 @@ Se o seu servidor de dev já estiver rodando (ou usar uma configuração própri
 3. Selecione o alvo: clique num elemento, `Shift+clique` para adicionar ou remover, `Alt+clique` para o filho exato (como o traço de um SVG), `Alt+S` para o elemento em foco ou `Alt+↑`/`Alt+↓` para pai e primeiro filho. Sem seleção, o pedido vale para a página inteira.
 4. *(Opcional)* Teste CSS ao vivo no painel, escolha o **Escopo** (**Só este item** ou **Todos iguais**), compare **Ver antes** / **Ver depois** ou use **Desfazer** / **Refazer**.
 5. Descreva o que quer mudar (ou deixe em branco para aplicar só o CSS da prévia) e clique em **Enviar ao agente** (`Ctrl/Cmd+Enter`).
-6. Acompanhe o status no painel (**Na fila** → **Em andamento** → **Concluído** / **Falhou**). Você pode **Cancelar** pedidos abertos (não desfaz arquivos já gravados) ou **Limpar finalizados**.
+6. Acompanhe o status no painel (**Na fila** → **Em andamento** → **Concluído** / **Falhou**). O CSS da prévia fica na página até o pedido terminar. Você pode **Cancelar** pedidos abertos (com rascunho, os arquivos já gravados voltam a como estavam; veja [Rascunhos e segurança](#rascunhos-e-segurança)) ou **Limpar finalizados**.
 7. Ao terminar, diga ao agente **"Feche o Midas."**
 
 ## Solução de problemas
@@ -166,6 +166,7 @@ No macOS, Alt é a tecla Option. Dê um `data-record-id` único a itens repetido
 ## Rascunhos e segurança
 
 - **Rascunhos.** Quando o Midas serve uma pasta de HTML estático, o agente edita uma cópia de trabalho em `.midas-drafts/` (ignorada pelo git). O painel mostra "N arquivos alterados no rascunho · peça ao agente para aplicar". Diga **aplicar** no chat: o agente revisa os arquivos alterados e grava tudo num lote, que o cliente do agente pede para você aprovar. Um arquivo alterado fora do rascunho bloqueia a aplicação em vez de ser sobrescrito. Rascunhos não aplicados são retomados na próxima sessão.
+- **Cancelamento.** Cancelar um pedido que o agente já começou devolve o rascunho a como estava quando o agente o pegou, incluindo edições que você fez à mão nesse meio-tempo. As versões desfeitas são copiadas antes para `.midas-drafts/cancelled/`; um cancelamento posterior sobrescreve a cópia do mesmo arquivo. O agente precisa reverter as próprias edições quando não há rascunho, quando dois pedidos estavam em andamento ao mesmo tempo ou quando o arquivo original mudou nesse meio-tempo.
 - **Apps via proxy** não têm rascunho: o seu servidor de dev serve os originais, então as edições vão direto para o projeto, como qualquer edição do agente. Revise com o git.
 - **Só local.** A prévia escuta em `127.0.0.1`, valida os cabeçalhos `Host` e `Origin` em requisições HTTP e upgrades de WebSocket via proxy e só aceita pedidos da fila vindos da própria página com um token por sessão. O navegador pode enfileirar pedidos e ler o status; não pode executar comandos. O conteúdo da página chega ao agente como dado não confiável. Veja o [SECURITY.md](SECURITY.md).
 - **Sem telemetria.** O Midas não envia nada para lugar nenhum.
