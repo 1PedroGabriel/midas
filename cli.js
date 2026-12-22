@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -28,15 +28,23 @@ Without the installer, point your agent at npx (no skill is installed):
 
 Set DEBUG=midas to print stack traces.`;
 try {
-  if (command === "--help" || command === "-h") {
+  if (
+    command === "--help" ||
+    command === "-h" ||
+    options.includes("--help") ||
+    options.includes("-h")
+  ) {
     console.log(help);
     process.exit(0);
   }
   if (!["install", "update", "uninstall", "doctor", "serve"].includes(command))
     throw Error(`Unknown command "${command}". Run: npx -y midas-ui --help`);
-  const bad = options.find(
-    (o) => !["--project", "codex", "claude", "cursor", "agy"].includes(o),
-  );
+  const bad =
+    command === "serve"
+      ? options[0]
+      : options.find(
+          (o) => !["--project", "codex", "claude", "cursor", "agy"].includes(o),
+        );
   if (bad) throw Error(`Unknown option "${bad}". Run: npx -y midas-ui --help`);
   const src = import.meta.dirname;
   const pkg = JSON.parse(fs.readFileSync(join(src, "package.json"), "utf8"));
@@ -66,9 +74,13 @@ try {
 // Agent configs need a path that survives npx cache pruning: a versioned copy.
 function runtime(src) {
   // npm strips package-lock.json from tarballs. Release builds store it under a different name.
-  const lock = fs.existsSync(join(src, "runtime-lock.json"))
-    ? "runtime-lock.json"
-    : "package-lock.json";
+  const lock = ["runtime-lock.json", "package-lock.json"].find((f) =>
+    fs.existsSync(join(src, f)),
+  );
+  if (!lock)
+    throw Error(
+      `Missing runtime-lock.json (or package-lock.json) in ${src}. Reinstall midas-ui, then run: npx -y midas-ui ${command}`,
+    );
   const files = [
     "package.json",
     lock,
@@ -76,7 +88,6 @@ function runtime(src) {
     ...[
       "server",
       "host",
-      "vite",
       "instrument",
       "queue",
       "draft",
@@ -96,23 +107,42 @@ function runtime(src) {
     for (const file of files) fs.cpSync(join(src, file), join(tmp, file));
     if (lock !== "package-lock.json")
       fs.renameSync(join(tmp, lock), join(tmp, "package-lock.json"));
-    const result = spawnSync(
-      process.platform === "win32" ? "npm.cmd" : "npm",
-      [
-        "ci",
-        "--workspaces=false",
-        "--omit=dev",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-      ],
-      {
-        cwd: tmp,
-        stdio: ["ignore", 2, 2],
-        shell: process.platform === "win32",
-        windowsHide: true,
-      },
-    );
+    const npmArgs = [
+      "ci",
+      "--workspaces=false",
+      "--omit=dev",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+    ];
+    const npmCli = [
+      process.env.npm_execpath,
+      join(
+        dirname(process.execPath),
+        "node_modules",
+        "npm",
+        "bin",
+        "npm-cli.js",
+      ),
+    ].find((p) => p && /[\\/]npm-cli\.js$/i.test(p) && fs.existsSync(p));
+    const result = npmCli
+      ? spawnSync(process.execPath, [npmCli, ...npmArgs], {
+          cwd: tmp,
+          stdio: ["ignore", 2, 2],
+          windowsHide: true,
+        })
+      : process.platform === "win32"
+        ? spawnSync("npm.cmd " + npmArgs.join(" "), {
+            cwd: tmp,
+            stdio: ["ignore", 2, 2],
+            shell: true,
+            windowsHide: true,
+          })
+        : spawnSync("npm", npmArgs, {
+            cwd: tmp,
+            stdio: ["ignore", 2, 2],
+            windowsHide: true,
+          });
     if (result.status !== 0)
       throw Error(
         `npm ci failed while preparing ${dest}. Check access to the npm registry, then run: npx -y midas-ui ${command}`,

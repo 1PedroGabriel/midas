@@ -46,7 +46,7 @@ O instalador guarda uma cópia versionada do Midas em `~/.midas/runtime`, para q
 
 ### Alternativas
 
-Cada opção abaixo adiciona só o servidor MCP. O agente consegue operar o Midas pelas instruções do próprio servidor; para ter a skill `/midas`, rode depois `npx -y midas-ui install <agente>`. Use um método por agente: o `doctor` avisa quando um plugin e uma entrada do usuário iniciam o Midas ao mesmo tempo.
+Cada opção abaixo adiciona só o servidor MCP. O agente consegue operar o Midas pelas instruções do próprio servidor; para ter a skill `/midas`, rode depois `npx -y midas-ui install <agente>`. Use um método por agente: o `doctor` avisa quando um plugin do Claude Code e uma entrada do usuário iniciam o Midas ao mesmo tempo.
 
 **Claude Code**
 
@@ -82,7 +82,7 @@ codex mcp add midas -- npx -y midas-ui serve
 | Codex | `codex plugin marketplace add 1PedroGabriel/midas` e depois `codex plugin add midas@midas` |
 | Antigravity | `agy plugin install https://github.com/1PedroGabriel/midas` |
 
-O repositório também traz um manifesto de plugin do Cursor (`.cursor-plugin/`). Sem acesso ao registro npm, instale pelo GitHub: `npx -y --allow-remote=root https://github.com/1PedroGabriel/midas/archive/HEAD.tar.gz`. Você também pode pedir ao agente que siga o [INSTALL.md](INSTALL.md).
+O repositório também traz um manifesto de plugin do Cursor (`.cursor-plugin/`). Para instalar o pacote diretamente do GitHub em vez do npm (ainda é preciso acesso ao registro npm ou um cache local do npm preenchido para as dependências; prefira uma tag de release ou commit revisado em vez de `HEAD`): `npx -y --allow-remote=root https://github.com/1PedroGabriel/midas/archive/HEAD.tar.gz`. Você também pode pedir ao agente que siga o [INSTALL.md](INSTALL.md).
 
 ## Uso
 
@@ -98,10 +98,10 @@ O agente abre o app numa aba do navegador com o painel do Midas e fica aguardand
 
 O Midas é um servidor MCP local mais uma camada no navegador. Ele mostra o app num endereço `127.0.0.1` com o painel injetado:
 
-- **Servido pelo Midas:** pastas de HTML puro e projetos cujo servidor de dev o Midas consegue rodar sozinho. O agente edita uma cópia de rascunho, que você aplica quando quiser.
-- **Via proxy:** todo o resto. O agente inicia o seu servidor de dev de sempre, o Midas fica na frente dele, o hot reload continua funcionando e as edições vão direto para o projeto.
+- **Pastas de HTML estático:** o próprio Midas serve a pasta. O agente edita uma cópia de rascunho, que você aplica quando quiser.
+- **Qualquer servidor de dev (via proxy):** inicie o seu servidor de dev de sempre (React, Vue, Svelte, Next.js, Astro, Vite, Rails, Django, Laravel, etc.), o Midas fica na frente dele, o hot reload continua funcionando e as edições vão direto para o projeto.
 
-Cada seleção leva o que o agente precisa para achar o código: `arquivo:linha:coluna` para elementos JSX, TSX e HTML, nomes de componentes de builds de dev de React, Vue e Svelte, além do caminho no DOM, classes e estilos calculados. O agente faz long polling dos pedidos, então não há outro processo de modelo. Detalhes no [ARCHITECTURE.md](ARCHITECTURE.md).
+Cada seleção leva o que o agente precisa para achar o código: `arquivo:linha:coluna` para elementos HTML estáticos, coordenadas de origem e nomes de componentes de builds de dev de React, Vue e Svelte, além do caminho no DOM, classes e estilos calculados. O agente faz long polling dos pedidos, então não há outro processo de modelo. Detalhes no [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Atalhos
 
@@ -123,9 +123,9 @@ No macOS, Alt é a tecla Option. Dê um `data-record-id` único a itens repetido
 
 ## Rascunhos e segurança
 
-- **Rascunhos.** Quando o Midas serve o app, o agente edita uma cópia de trabalho em `.midas-drafts/` (ignorada pelo git). O painel mostra "N arquivos alterados no rascunho · peça ao agente para aplicar". Diga **aplicar** no chat: o agente revisa os arquivos alterados e grava tudo num lote, que o cliente do agente pede para você aprovar. Um arquivo alterado fora do rascunho bloqueia a aplicação em vez de ser sobrescrito. Rascunhos não aplicados são retomados na próxima sessão.
+- **Rascunhos.** Quando o Midas serve uma pasta de HTML estático, o agente edita uma cópia de trabalho em `.midas-drafts/` (ignorada pelo git). O painel mostra "N arquivos alterados no rascunho · peça ao agente para aplicar". Diga **aplicar** no chat: o agente revisa os arquivos alterados e grava tudo num lote, que o cliente do agente pede para você aprovar. Um arquivo alterado fora do rascunho bloqueia a aplicação em vez de ser sobrescrito. Rascunhos não aplicados são retomados na próxima sessão.
 - **Apps via proxy** não têm rascunho: o seu servidor de dev serve os originais, então as edições vão direto para o projeto, como qualquer edição do agente. Revise com o git.
-- **Só local.** A prévia escuta em `127.0.0.1` e só aceita pedidos da própria página com um token por sessão. O navegador pode enfileirar pedidos e ler o status; não pode executar comandos. O conteúdo da página chega ao agente como dado não confiável. Veja o [SECURITY.md](SECURITY.md).
+- **Só local.** A prévia escuta em `127.0.0.1`, valida os cabeçalhos `Host` e `Origin` em requisições HTTP e upgrades de WebSocket via proxy e só aceita pedidos da fila vindos da própria página com um token por sessão. O navegador pode enfileirar pedidos e ler o status; não pode executar comandos. O conteúdo da página chega ao agente como dado não confiável. Veja o [SECURITY.md](SECURITY.md).
 - **Sem telemetria.** O Midas não envia nada para lugar nenhum.
 
 ## Comparação
@@ -158,7 +158,7 @@ Se você já trabalha dentro de uma das ferramentas embutidas, talvez ela baste.
 
 ## Contribuição
 
-`tests/fixture/` é um app React pequeno para testar o painel: rode `npm ci` e depois `npm run design`. Veja o [CONTRIBUTING.md](CONTRIBUTING.md) para os testes e o processo de release.
+`tests/fixture/` é um app React pequeno para testar o painel: rode `npm ci`, inicie o servidor de dev com `npm run dev` e peça ao agente para abrir o Midas apontando para a URL local dele. Veja o [CONTRIBUTING.md](CONTRIBUTING.md) para os testes e o processo de release.
 
 ## Licença
 

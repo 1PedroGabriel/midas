@@ -5,7 +5,7 @@ function source(el) {
   const raw = el.dataset?.midasSource;
   if (raw)
     try {
-      return decodeURIComponent(raw);
+      return clip(decodeURIComponent(raw));
     } catch {
       return null;
     }
@@ -21,7 +21,15 @@ function source(el) {
   ))
     if (!url.includes("node_modules"))
       try {
-        const path = new URL(url).pathname;
+        let path = new URL(url).pathname;
+        try {
+          path = decodeURIComponent(path);
+        } catch {}
+        if (
+          path.includes("node_modules") ||
+          /^\/(@fs|@react-refresh|@vite|__midas)(\/|$)/.test(path)
+        )
+          continue;
         // Bundled chunks (Next/Turbopack, webpack) name no source file: better no answer than a wrong one.
         if (/^\/(_next|static|assets)\//.test(path)) return null;
         return clip("~" + path.slice(1) + ":" + line + ":" + col);
@@ -30,11 +38,18 @@ function source(el) {
   return file ? clip(file) : null;
 }
 function component(el) {
-  const type =
-    fiber(el)?._debugOwner?.type || el.__vueParentComponent?.type || {};
+  const owner = fiber(el)?._debugOwner;
+  const type = owner?.type || el.__vueParentComponent?.type || {};
+  const inner = type.type || type.render;
   const name =
-    el.dataset?.midasComponent || type.displayName || type.name || type.__name;
-  return typeof name === "string" ? name.slice(0, 240) : null;
+    el.dataset?.midasComponent ||
+    type.displayName ||
+    type.name ||
+    type.__name ||
+    inner?.displayName ||
+    inner?.name ||
+    owner?.name;
+  return typeof name === "string" && name ? name.slice(0, 240) : null;
 }
 function record(el) {
   const id = el.closest("[data-record-id]")?.dataset.recordId;
@@ -64,7 +79,8 @@ function instance(el) {
         (Array.prototype.indexOf.call(n.parentElement.children, n) + 1) +
         ")",
     );
-  return "body > " + parts.join(" > ");
+  const full = "body > " + parts.join(" > ");
+  return parts.length && full.length <= 2000 ? full : "";
 }
 function describeElement(el, inputs) {
   const s = getComputedStyle(el),
@@ -87,7 +103,7 @@ function describeElement(el, inputs) {
     .slice(0, 200)) {
     const v = s.getPropertyValue(k).trim();
     if (
-      /^#[\da-f]{3,8}$|^rgba?\([\d.,% /]+\)$|^-?[\d.]+(px|rem|em|%)$/i.test(
+      /^#[\da-f]{3,8}$|^(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^)]+\)$|^-?[\d.]+(px|rem|em|%)$/i.test(
         v,
       ) &&
       Object.keys(variables).length < 8
@@ -107,7 +123,7 @@ function describeElement(el, inputs) {
     source: source(el),
     record: record(el),
     component: component(el),
-    tag: el.localName,
+    tag: el.localName.slice(0, 240),
     path: instance(el),
     classes: [...el.classList].join(" ").slice(0, 240),
     box: [b.x, b.y, b.width, b.height].map(Math.round),
@@ -117,7 +133,7 @@ function describeElement(el, inputs) {
     scroll,
     related: [el.previousElementSibling, el.nextElementSibling]
       .filter(Boolean)
-      .map((n) => source(n) || n.localName),
+      .map((n) => clip(source(n) || n.localName)),
   };
 }
 

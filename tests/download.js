@@ -3,7 +3,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import fs from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, delimiter, dirname } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -35,8 +35,21 @@ const isolated = (e) => {
     );
   return e;
 };
+const cleanPath = (process.env.PATH || "")
+  .split(delimiter)
+  .filter(
+    (p) =>
+      p &&
+      !["claude", "codex", "cursor", "agy"].some((a) =>
+        ["", ".cmd", ".exe", ".ps1"].some((ext) =>
+          fs.existsSync(join(p, a + ext)),
+        ),
+      ),
+  )
+  .join(delimiter);
 const env = isolated({
   ...process.env,
+  PATH: cleanPath || dirname(process.execPath),
   USERPROFILE: home,
   HOME: home,
   CODEX_HOME: join(home, ".codex"),
@@ -67,7 +80,10 @@ try {
   if (source) {
     await invoke("install", "codex");
     assert(!fs.existsSync(join(home, ".claude.json")));
-  } else await invoke();
+  } else {
+    await invoke();
+    assert(!fs.existsSync(join(home, ".claude.json")));
+  }
   await invoke("doctor", "codex");
   assert.deepEqual(fs.readdirSync(cwd), []);
   const cfg = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
@@ -102,6 +118,27 @@ try {
   await served.close();
   assert.deepEqual(fs.readdirSync(fresh), []);
   console.log("PASS npx serve without runtime copy");
+  // Bare checkout (no node_modules) running `cli.js serve` prepares a runtime and serves MCP.
+  const bareClone = join(dir, "bare-clone");
+  const bareHome = join(dir, "bare-home");
+  fs.mkdirSync(bareClone);
+  fs.mkdirSync(bareHome);
+  const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  for (const file of ["package.json", "package-lock.json", ...pkg.files])
+    fs.cpSync(file, join(bareClone, file), { recursive: true });
+  const bareClient = new Client({ name: "midas-bare", version: "1" });
+  await bareClient.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [join(bareClone, "cli.js"), "serve"],
+      cwd: bareClone,
+      env: isolated({ ...env, HOME: bareHome, USERPROFILE: bareHome }),
+    }),
+  );
+  assert.equal((await bareClient.listTools()).tools.length, 9);
+  await bareClient.close();
+  assert(fs.existsSync(join(bareHome, ".midas", "runtime")));
+  console.log("PASS bare cli.js serve builds runtime");
 } finally {
   server.close();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });

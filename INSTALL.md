@@ -7,7 +7,7 @@ Use this guide when a user asks you to install Midas. Keep their application dir
 
        npx -y midas-ui install CLIENT
 
-   It writes the `midas` MCP entry and the `midas` skill to the user's configuration. Without npm registry access, use the GitHub archive instead. Prefer a reviewed tag or commit over HEAD:
+   It writes the `midas` MCP entry and the `midas` skill to the user's configuration. To fetch the package from GitHub instead of npm, use the archive URL below (npm registry access or a populated npm cache is still required for dependencies; prefer a reviewed tag or commit over `HEAD`):
 
        npx -y --allow-remote=root https://github.com/1PedroGabriel/midas/archive/HEAD.tar.gz install CLIENT
 

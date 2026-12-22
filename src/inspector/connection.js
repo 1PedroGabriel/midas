@@ -8,6 +8,8 @@ export function connect($, token, onClosed) {
     live = false,
     failures = 0,
     closed = false,
+    actionError = "",
+    connError = "",
     rev;
   const queuedAt = new Map(),
     rendered = new Map(),
@@ -59,17 +61,44 @@ export function connect($, token, onClosed) {
         signal: AbortSignal.timeout(4000),
       });
     } catch {
-      throw Error(t("unreachable"));
+      const err = Error(t("unreachable"));
+      err.isConnectivity = true;
+      throw err;
     }
     // 403 means this tab's token belongs to a session that no longer exists.
-    if (res.status === 403) end();
-    if (!res.ok) throw Error(t("rejected", res.status));
+    if (res.status === 403) {
+      end();
+      throw Error(t("endedHint"));
+    }
+    if (!res.ok) {
+      let msg;
+      try {
+        const body = await res.json();
+        if (typeof body?.error === "string" && body.error.trim())
+          msg = body.error.trim().slice(0, 240);
+      } catch {}
+      throw Error(msg || t("rejected", res.status));
+    }
     // Static mode has no HMR: the host bumps X-Midas-Rev when files change.
     const next = res.headers.get("x-midas-rev");
     if (next !== null && rev !== undefined && next !== rev) location.reload();
     rev = next;
     const { jobs, draft } = await res.json();
     failures = 0;
+    if (connError && $("notice").textContent === connError) {
+      $("notice").textContent = "";
+      $("notice").removeAttribute("data-warn");
+      connError = "";
+    }
+    if (
+      (message.action === "submit" || message.action === "cancel") &&
+      actionError &&
+      $("notice").textContent === actionError
+    ) {
+      $("notice").textContent = "";
+      $("notice").removeAttribute("data-warn");
+      actionError = "";
+    }
     live = jobs.some((j) => ["queued", "active"].includes(j.status));
     status("online");
     idle(jobs);
@@ -87,6 +116,13 @@ export function connect($, token, onClosed) {
   // Updates only what changed: screen readers hear new text once and reading position is kept.
   function render(jobs) {
     last = jobs;
+    const ids = new Set(jobs.map((j) => j.id));
+    for (const [id, view] of rendered) {
+      if (!ids.has(id)) {
+        view.item.remove();
+        rendered.delete(id);
+      }
+    }
     let fresh = false;
     for (const j of jobs) {
       if (thread.hidden.includes(j.id)) continue;
@@ -149,19 +185,28 @@ export function connect($, token, onClosed) {
     for (const j of jobs)
       if (j.status === "queued" && !queuedAt.has(j.id)) queuedAt.set(j.id, now);
     const stale = [...queuedAt.values()].some((at) => now - at > IDLE_MS);
-    const notice = $("notice");
-    notice.toggleAttribute("data-warn", stale);
-    if (stale) notice.textContent = t("agentIdle");
-    else if (notice.textContent === t("agentIdle")) notice.textContent = "";
+    const idleEl = $("idle");
+    idleEl.hidden = !stale;
+    idleEl.textContent = stale ? t("agentIdle") : "";
   }
   function end() {
     if (closed) return;
     closed = true;
+    actionError = connError = "";
     status("ended");
+    $("notice").removeAttribute("data-warn");
     $("notice").textContent = t("endedHint");
     onClosed();
   }
   function error(e) {
+    if (e?.isConnectivity) {
+      connError = e.message;
+      actionError = "";
+    } else {
+      actionError = e.message;
+      connError = "";
+    }
+    $("notice").setAttribute("data-warn", "");
     $("notice").textContent = e.message;
   }
   async function poll() {

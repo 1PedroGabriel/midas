@@ -12,4 +12,9 @@ midas.json
 playwright-report/
 test-results/
 .DS_Store
-.claude/worktrees/
+/.mcp.json
+/.codex/
+/.cursor/
+/.claude/
+/.agents/mcp_config.json
+/.agents/skills/

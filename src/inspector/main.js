@@ -13,12 +13,30 @@ import { buildFields, toHex } from "./fields.js";
 import { connect } from "./connection.js";
 import { isIcon, paintTargets } from "./icons.js";
 import { t, localize } from "./i18n.js";
-if (!document.querySelector("midas-panel")) mount();
+if (!document.querySelector("midas-panel")) {
+  if (document.body) mount();
+  else
+    window.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        if (!document.querySelector("midas-panel") && document.body) mount();
+      },
+      { once: true },
+    );
+}
 function mount() {
   const host = document.createElement("midas-panel");
   document.body.append(host);
   const ui = host.attachShadow({ mode: "open" });
-  ui.innerHTML = "<style>" + styles + "</style>" + localize(markup);
+  let hasAdopted = false;
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(styles);
+    ui.adoptedStyleSheets = [sheet];
+    hasAdopted = true;
+  } catch {}
+  ui.innerHTML =
+    (hasAdopted ? "" : "<style>" + styles + "</style>") + localize(markup);
   const $ = (id) => ui.getElementById(id),
     panel = ui.querySelector("section");
   let items = [],
@@ -36,6 +54,7 @@ function mount() {
     clearTimeout(pause);
   }
   function setChange(prop, v) {
+    if (v.length > 240) v = v.slice(0, 240);
     if ((changes[prop] || "") === v) return;
     const next = { ...changes };
     if (v) next[prop] = v;
@@ -107,11 +126,21 @@ function mount() {
     };
   }
   function reset() {
-    for (const [el, key, v, p] of restore) el.style.setProperty(key, v, p);
+    for (let i = restore.length - 1; i >= 0; i--) {
+      const [el, key, v, p] = restore[i];
+      el.style.setProperty(key, v, p);
+    }
     restore = [];
   }
   function preview(refresh = false) {
     reset();
+    let base;
+    if (refresh && items.length) {
+      const s = getComputedStyle(items[0]);
+      base = {};
+      for (const k of Object.keys(inputs))
+        base[k] = s.getPropertyValue(k).trim();
+    }
     const key = (n) => source(n) && n.localName + " " + source(n);
     const sources = new Set(items.map(key).filter(Boolean));
     const targets = new Set(items);
@@ -119,6 +148,14 @@ function mount() {
       for (const tag of new Set(items.map((n) => n.localName)))
         for (const n of document.getElementsByTagName(tag))
           if (sources.has(key(n))) targets.add(n);
+    const noSourceNotice = t("noSourceShared");
+    if ($("scope").value === "shared" && items.length && !sources.size) {
+      $("notice").setAttribute("data-warn", "");
+      $("notice").textContent = noSourceNotice;
+    } else if ($("notice").textContent === noSourceNotice) {
+      $("notice").removeAttribute("data-warn");
+      $("notice").textContent = "";
+    }
     if (!before)
       for (const target of targets)
         for (const [k, v] of Object.entries(changes))
@@ -141,7 +178,7 @@ function mount() {
         const val = getComputedStyle(items[0]).getPropertyValue(k).trim();
         if (refresh) {
           input.value = changes[k] || "";
-          input.placeholder = val;
+          input.placeholder = base[k];
           input.removeAttribute("aria-invalid");
           input.why.textContent = "";
         }
@@ -178,6 +215,7 @@ function mount() {
   function select(list) {
     reset();
     items = [...new Set(list)].slice(0, 40);
+    if (items.length) blockedByMissing = false;
     original = items.map(describe);
     changes = {};
     undo = [];
@@ -214,6 +252,7 @@ function mount() {
       $("info").replaceChildren(title, detail);
     }
     preview(true);
+    picker?.schedule();
   }
   $("scope").onchange = () => preview();
   $("parent").onclick = () =>
@@ -236,7 +275,9 @@ function mount() {
   $("undo").onclick = () => historyStep(undo, redo);
   $("redo").onclick = () => historyStep(redo, undo);
   attachPanel(ui, $, panel);
-  attachPicker({
+  let blockedByMissing = false,
+    closed = false;
+  const picker = attachPicker({
     host,
     panel,
     $,
@@ -244,6 +285,7 @@ function mount() {
     select,
     reconcile,
     cancelSync: () => clearTimeout(timer),
+    isClosed: () => closed,
   });
   attachExport($, payload);
   let sending = false;
@@ -252,7 +294,9 @@ function mount() {
     () => original,
     select,
   );
-  let closed = false;
+  $("prompt").addEventListener("input", () => {
+    blockedByMissing = false;
+  });
   const { rpc, error, start } = connect($, token, () => {
     closed = $("send").disabled = true;
     $("browse").click();
@@ -270,12 +314,19 @@ function mount() {
   let retry;
   $("send").disabled = true;
   $("send").onclick = async () => {
-    if (sending || closed || !token || (items.length && !reconcile())) return;
+    if (sending || closed || !token) return;
+    if ((items.length && !reconcile()) || blockedByMissing) {
+      blockedByMissing = true;
+      $("notice").setAttribute("data-warn", "");
+      $("notice").textContent = t("listChanged");
+      return;
+    }
     // CSS tweaks alone are a valid request.
     const prompt =
       $("prompt").value.trim() ||
       (Object.keys(changes).length ? t("applyChanges") : "");
     if (!prompt) {
+      $("notice").removeAttribute("data-warn");
       $("notice").textContent = t("empty");
       $("prompt").focus();
       return;
@@ -284,6 +335,7 @@ function mount() {
     if (!retry || retry.body !== JSON.stringify(data))
       retry = { body: JSON.stringify(data), id: crypto.randomUUID() };
     sending = $("send").disabled = true;
+    $("notice").removeAttribute("data-warn");
     $("notice").textContent = t("sending");
     try {
       await rpc({ ...data, id: retry.id });

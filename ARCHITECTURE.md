@@ -4,9 +4,8 @@ Midas is a stdio MCP server plus a browser overlay. The agent's own conversation
 
 ```
 agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin on 127.0.0.1)
-                         │                 ├─ managed dev server   (served by Midas, with a draft)
-                         │                 ├─ static file server   (plain folder with index.html, with a draft)
-                         │                 └─ reverse proxy        (the project's running dev server)
+                         │                 ├─ reverse proxy        (any running local dev server)
+                         │                 └─ static file server   (plain folder with index.html/.htm, with a draft)
                          └── Queue ◀──POST /__midas── overlay (src/overlay.js)
 ```
 
@@ -17,11 +16,10 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | `cli.js` | Package entry. `serve` imports `src/server.js` in place when the dependencies resolve (npx, global install, checkout). A bare copy, such as a plugin clone, and the installer commands use a runtime: `~/.midas/runtime/<hash>`, a copy of the runtime files with production dependencies installed from the lockfile, scripts disabled. |
 | `src/setup.js` | Installer: merges the MCP entry and the skill into each agent's user (or `--project`) configuration, `doctor`, `update`, `uninstall`, and runtime cleanup. Refuses symlinks and foreign entries, writes atomically. |
 | `src/server.js` | MCP server: instructions, tools, one session, one host and one queue. |
-| `src/host.js` | Static server and reverse proxy. Injects `/__midas/overlay.js` into HTML, forwards WebSocket upgrades (HMR), and bumps `X-Midas-Rev` on file changes in static mode. |
-| `src/vite.js` | Managed mode, implemented with Vite today: the plugin and dev server running on the draft. |
-| `src/instrument.js` | Adds `data-midas-source="file:line:col"` (and `data-midas-component` for JSX) to native JSX/TSX and static HTML elements in the preview only. |
-| `src/queue.js` | Validates browser messages with Zod and holds up to 100 jobs. |
-| `src/draft.js` | Working copy under `.midas-drafts/` with reviewed, conflict-checked batch apply. |
+| `src/host.js` | Static server and reverse proxy. Validates `Host` and `Origin` on HTTP and WebSocket upgrades, serves `/__midas/overlay.js` (GET/HEAD), injects it into full HTML documents, forwards WebSocket upgrades (HMR), allows `/.well-known/` while hiding dotfiles, and debounces `X-Midas-Rev` bumps on file changes in static mode. |
+| `src/instrument.js` | Adds `data-midas-source="file:line:col"` to static HTML/HTM elements in the preview only, skipping comments and raw-text elements (`<title>`, `<xmp>`, `<noscript>`, `<script>`, `<style>`, `<textarea>`). |
+| `src/queue.js` | Validates browser messages with Zod (including per-record key limits on `styles` and `variables`) and holds up to 100 jobs. |
+| `src/draft.js` | Working copy under `.midas-drafts/` with a PID-aware lockfile, persisted baselines, atomic writes, and reviewed, conflict-checked batch apply. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
 
 ## Installer and runtimes
@@ -47,21 +45,20 @@ Errors are returned as tool errors whose text names the next action, for example
 
 ## Modes
 
-`open_design` chooses in this order:
+`open_design` chooses between two stack-agnostic modes:
 
-1. **proxy** when a `url` is passed. Only loopback `http` URLs that answer are accepted. Edits go to the project directly because the dev server serves the originals; there is no draft.
-2. **managed** when the project declares a toolchain Midas can run itself (today Vite: a dependency or `vite.config.*`) and it resolves from the project. A copy hoisted by a monorepo root alone does not count.
-3. **static** when the folder has `index.html` and its `package.json` has no `dev` or `start` script.
+1. **proxy** when a `url` is passed. Only loopback `http` URLs that answer are accepted. Works with any local dev server (React, Vue, Svelte, Next.js, Astro, Vite, Rails, Django, Laravel, etc.). Edits go to the project directly because the dev server serves the originals; there is no draft (use git to review or revert).
+2. **static** when the folder has `index.html` or `index.htm` and its `package.json` has no `dev` or `start` script.
 
 Otherwise the error asks the agent to start the project's dev server and retry with its URL.
 
 ## Element identity
 
-Build-time attributes are the primary source, the same approach as Onlook (`data-oid`) and TanStack's source inspector (`data-tsd-source`). Without them (proxy mode), the overlay reads dev metadata: Svelte `__svelte_meta`, React 18 `_debugSource`, React 19 `_debugStack` (compiled coordinates, prefixed with `~`), and Vue `__file`. Repeated items are tracked by an app-provided `data-record-id` when present, otherwise by DOM path, which reordering can change.
+In static mode, `instrumentHtml()` adds `data-midas-source="file:line:col"` to HTML elements in the preview only. In proxy mode, the overlay reads dev metadata directly from the running app: Svelte `__svelte_meta`, React 18 `_debugSource`, React 19 `_debugStack` (compiled coordinates, prefixed with `~`), and Vue `__file`. Repeated items are tracked by an app-provided `data-record-id` when present, otherwise by DOM path, which reordering can change.
 
 ## Request flow
 
-The URL fragment carries a 256-bit token. The overlay moves it to tab session storage and strips it from the address bar. `POST /__midas` requires loopback host, exact origin, bearer token, JSON content type, a 128 KiB limit and the Zod schema. The browser can only queue and cancel requests and read their status; it cannot run commands.
+The URL fragment carries a 256-bit token. The overlay moves it to tab session storage and strips it from the address bar. `POST /__midas` requires loopback host, exact origin, bearer token (compared with `timingSafeEqual`), JSON content type, a 128 KiB limit, and the Zod schema (returning JSON `{ error }` bodies on 400/429 rejections). Proxied HTTP requests and WebSocket upgrades validate `Host` (must match `127.0.0.1:<port>`) and `Origin` (foreign origins rejected on state-changing HTTP methods and all WebSocket upgrades). The browser can only queue and cancel requests and read their status; it cannot run commands.
 
 The agent long-polls `wait_for_request` in calls of up to 25 seconds, below common client tool timeouts. It reports with `send_feedback` and `finish_request`. A queued request nobody claims for 15 seconds shows a hint in the panel. This is the portable pattern; MCP elicitation and tasks are not yet supported widely enough to replace it.
 

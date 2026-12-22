@@ -1,5 +1,6 @@
 :host {
   all: initial;
+  direction: ltr;
   --bg: #fff;
   --fg: #202331;
   --muted: #62677b;
@@ -100,8 +101,11 @@ section {
   box-shadow: var(--shadow);
   overflow: hidden;
 }
-section[data-browse] #body {
+section[data-browse] #body > :not(#notice) {
   display: none;
+}
+section[data-browse] #notice {
+  margin: 0 16px 12px;
 }
 svg {
   width: 17px;
@@ -395,6 +399,9 @@ input::-webkit-color-swatch {
 input[type="color"][data-transparent]::-webkit-color-swatch {
   background: repeating-conic-gradient(#c9ccd6 0 25%, #fff 0 50%) 0 0/10px 10px !important;
 }
+input[type="color"][data-transparent]::-moz-color-swatch {
+  background: repeating-conic-gradient(#c9ccd6 0 25%, #fff 0 50%) 0 0/10px 10px !important;
+}
 #context {
   border-top: 0;
   color: var(--muted);
@@ -498,11 +505,15 @@ pre {
 #jobs [data-state="failed"] strong {
   color: var(--bad);
 }
-#notice {
+#notice,
+#idle {
   margin: 8px 16px 0;
   font-size: 13px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+#idle {
+  color: var(--bad);
 }
 #notice:empty {
   display: none;
@@ -577,7 +588,15 @@ textarea {
   field-sizing: content;
   min-height: 48px;
   max-height: 160px;
-  outline: none !important;
+  outline: none;
+}
+textarea:focus-visible {
+  outline: 1px solid transparent;
+}
+@media (forced-colors: active) {
+  textarea:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }
 footer {
   margin-top: 5px;

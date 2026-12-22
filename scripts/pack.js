@@ -20,18 +20,22 @@ const paths = [
   "mcp.json",
   "mcp_config.json",
   ".agents/plugins/marketplace.json",
+  ".claude-plugin/icon.png",
   ".claude-plugin/plugin.json",
   ".claude-plugin/marketplace.json",
   ".cursor-plugin/plugin.json",
+  "server.json",
   "README.md",
   "README.pt-BR.md",
   "ARCHITECTURE.md",
+  "SECURITY.md",
+  "CHANGELOG.md",
   "CONTRIBUTING.md",
   "INSTALL.md",
 ];
 const entries = {};
 for (const file of paths) {
-  assert(!/^(playground|tests)\//.test(file));
+  assert(!/^tests\//.test(file));
   const bytes = fs.readFileSync(file);
   assert.doesNotMatch(
     bytes.toString(),

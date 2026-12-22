@@ -3,7 +3,9 @@
 // Run with `npm run demo` (Edge on Windows, Playwright Chromium elsewhere).
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { resolve } from "node:path";
+import os from "node:os";
+import { join, resolve } from "node:path";
+import { build } from "vite";
 import { chromium } from "playwright";
 import gifenc from "gifenc";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -30,14 +32,25 @@ const browser = await chromium.launch(
 );
 fs.mkdirSync(out, { recursive: true });
 const frames = [];
-let draft, original;
+const staticDir = fs.mkdtempSync(join(os.tmpdir(), "midas-demo-"));
+let draft, cssFile, original;
 try {
+  await build({
+    root: resolve("tests/fixture"),
+    base: "./",
+    build: { outDir: staticDir, emptyOutDir: true },
+    logLevel: "silent",
+  });
   const opened = await call("open_design", {
-    project: resolve("tests/fixture"),
+    project: staticDir,
     browser: false,
   });
   draft = opened.draft;
-  original = fs.readFileSync(resolve(draft, "app.css"), "utf8");
+  const cssName = fs
+    .readdirSync(join(draft, "assets"))
+    .find((f) => f.endsWith(".css"));
+  cssFile = join(draft, "assets", cssName);
+  original = fs.readFileSync(cssFile, "utf8");
   const p = await browser.newPage({
     viewport: { width: W, height: H },
     locale: "en-US",
@@ -134,7 +147,7 @@ try {
     .waitFor();
   await shot(1600);
   fs.writeFileSync(
-    resolve(draft, "app.css"),
+    cssFile,
     original +
       "#cards article:first-child {\n  background: #fff1cc;\n  box-shadow: inset 0 0 0 2px #e0a800;\n}\n",
   );
@@ -161,11 +174,11 @@ try {
     );
 } finally {
   // Leave no draft behind: restore the edited file so close_design discards it.
-  if (draft && original !== undefined)
-    fs.writeFileSync(resolve(draft, "app.css"), original);
+  if (cssFile && original !== undefined) fs.writeFileSync(cssFile, original);
   await call("close_design").catch(() => {});
   await client.close();
   await browser.close();
+  fs.rmSync(staticDir, { recursive: true, force: true });
 }
 
 // Decode the PNG frames with the browser, then encode one palette for all frames.

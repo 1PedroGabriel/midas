@@ -20,7 +20,7 @@
 
 Use Node 22.13+ and `npm ci`. Install Chromium with `npx playwright install chromium` on Linux and macOS, or use Edge on Windows.
 
-- `npm run design` opens the fixture with the inspector.
+- `npm run dev` starts the fixture dev server (then open Midas pointing at its local URL).
 - `npm run test:unit` for quick checks, `npm test` for unit plus browser.
 - `npm run test:integration`, `npm run build`, `npm run bundle`, then `npm run test:download` before a release. The integration test needs npm registry access.
 - `npx prettier --check src tests scripts cli.js` must pass. `src/overlay.js` is generated: edit `src/inspector/` and commit the rebuilt file so GitHub installs stay in sync.

@@ -22,66 +22,100 @@ export function attachExport($, payload) {
 }
 export function attachDraft($, selection, select) {
   const key = "midas:session";
+  let token = null;
   if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) {
-    sessionStorage.setItem(key, location.hash.slice("#midas=".length));
-    history.replaceState(
-      history.state,
-      "",
-      location.pathname + location.search,
-    );
+    token = location.hash.slice("#midas=".length);
+    try {
+      sessionStorage.setItem(key, token);
+    } catch {}
+    try {
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + location.search,
+      );
+    } catch {}
   }
-  const token = sessionStorage.getItem(key);
-  const draftKey = "midas:draft:" + location.pathname;
+  if (!token)
+    try {
+      token = sessionStorage.getItem(key);
+    } catch {}
+  const hash = /^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash;
+  const draftKey = "midas:draft:" + location.pathname + location.search + hash;
+  let pendingTargets = null;
 
   function saveDraft() {
     if (!token) return;
-    const targets = selection().map(({ path, source, tag, record }) => ({
-      record,
-      path,
-      source,
-      tag,
-    }));
-    sessionStorage.setItem(
-      draftKey,
-      JSON.stringify({
-        prompt: $("prompt").value,
-        scope: $("scope").value,
-        targets,
-      }),
-    );
+    const current = selection();
+    if (current.length) pendingTargets = null;
+    const targets = current.length
+      ? current.map(({ path, source, tag, record }) => ({
+          record,
+          path,
+          source,
+          tag,
+        }))
+      : pendingTargets || [];
+    try {
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          prompt: $("prompt").value,
+          scope: $("scope").value,
+          targets,
+        }),
+      );
+    } catch {}
   }
   $("prompt").oninput = saveDraft;
   $("scope").addEventListener("change", saveDraft);
   function restoreDraft(attempt = 0) {
     if (!token || selection().length) return;
-    const raw = sessionStorage.getItem(draftKey);
+    let raw;
+    try {
+      raw = sessionStorage.getItem(draftKey);
+    } catch {}
     if (!raw) return;
     try {
       const { prompt, scope, targets } = JSON.parse(raw);
-      $("prompt").value = prompt;
-      $("scope").value = scope;
-      if (!targets.length) return;
+      if (attempt === 0) {
+        if (typeof prompt === "string") $("prompt").value = prompt;
+        if (scope === "instance" || scope === "shared")
+          $("scope").value = scope;
+      }
+      if (!Array.isArray(targets) || !targets.length) return;
       const nodes = targets.map((t) =>
-        t.record ? resolveRecord(t) : document.querySelector(t.path),
+        t.record
+          ? resolveRecord(t)
+          : typeof t.path === "string" &&
+              t.path.startsWith("body > ") &&
+              t.path !== "body > "
+            ? document.querySelector(t.path)
+            : null,
       );
       if (
         nodes.every(
           (n, i) =>
             n &&
             n.localName === targets[i].tag &&
-            targets[i].source &&
-            source(n) === targets[i].source,
+            source(n) === (targets[i].source ?? null),
         )
       ) {
+        pendingTargets = null;
         select(nodes);
         $("info").title = t("restored");
       } else if (attempt < 20) {
+        pendingTargets = targets;
         setTimeout(() => restoreDraft(attempt + 1), 100);
       } else {
+        pendingTargets = null;
         $("info").textContent = t("pageChanged");
       }
     } catch {
-      sessionStorage.removeItem(draftKey);
+      pendingTargets = null;
+      try {
+        sessionStorage.removeItem(draftKey);
+      } catch {}
     }
   }
 

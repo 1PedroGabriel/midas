@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import { chromium } from "playwright";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { createServer } from "vite";
+async function waitUntil(fn, timeout = 4500) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      last = e;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw last || Error("Timed out waiting for condition");
+}
 const fixture = resolve("tests/fixture");
 const client = new Client({ name: "midas-test", version: "1" });
 const call = async (name, args = {}) => {
@@ -14,6 +30,14 @@ const call = async (name, args = {}) => {
 const browser = await chromium.launch(
   process.platform === "win32" ? { channel: "msedge" } : {},
 );
+const targetProject = process.env.MIDAS_PROJECT || fixture;
+const vite = await createServer({
+  root: targetProject,
+  server: { host: "127.0.0.1", port: 0 },
+  logLevel: "silent",
+});
+await vite.listen();
+const viteUrl = "http://127.0.0.1:" + vite.httpServer.address().port;
 try {
   await client.connect(
     new StdioClientTransport({
@@ -32,8 +56,10 @@ try {
   );
   const { url, draft } = await call("open_design", {
     browser: false,
-    project: process.env.MIDAS_PROJECT || fixture,
+    project: targetProject,
+    url: viteUrl,
   });
+  assert.equal(draft, undefined);
   const p = await browser.newPage({
     viewport: { width: 1440, height: 900 },
     locale: "en-US",
@@ -51,7 +77,10 @@ try {
   await ui.locator("#status[data-online]").waitFor({ state: "attached" });
   if (process.env.MIDAS_PROJECT) {
     await p.locator("h1").click();
-    assert.match(await btn("info").textContent(), /main.tsx/);
+    assert.equal(
+      JSON.parse(await ui.locator("pre").textContent()).items[0].tag,
+      "h1",
+    );
     console.log("PASS external Vite project");
   } else {
     const endpoint = new URL("/__midas", url);
@@ -107,7 +136,7 @@ try {
     const themeIcon = JSON.parse(await ui.locator("pre").textContent())
       .items[0];
     assert.equal(themeIcon.tag, "svg");
-    assert.match(themeIcon.source, /^App.tsx:/);
+    assert.match(themeIcon.source, /^~?App\.tsx:/);
     assert(
       !(await p.locator("body").evaluate((n) => n.classList.contains("dark"))),
     );
@@ -159,13 +188,12 @@ try {
     const cards = p.locator("article"),
       first = cards.first(),
       second = cards.nth(1);
-    assert.equal(
-      await first.getAttribute("data-midas-source"),
-      await second.getAttribute("data-midas-source"),
-    );
     const click = async (el, modifiers = []) =>
       el.click({ position: { x: 10, y: 10 }, modifiers });
     await click(first);
+    const firstSource = JSON.parse(await ui.locator("pre").textContent())
+      .items[0].source;
+    assert.match(firstSource, /^~?App\.tsx:/);
     await btn("background-color").fill("#ff0000");
     const color = () =>
       first.evaluate((n) => getComputedStyle(n).backgroundColor);
@@ -192,14 +220,12 @@ try {
     assert.equal(data.items.length, 2);
     assert.notEqual(data.items[0].path, data.items[1].path);
     await p.locator("#cards").evaluate((n) => (n.scrollLeft = 80));
-    await p.waitForTimeout(120);
     const mark = ui.locator(".mark").first();
-    assert(
-      Math.abs(
-        (await mark.boundingBox()).x -
-          (await p.locator("#cards").boundingBox()).x,
-      ) < 2,
-    );
+    await waitUntil(async () => {
+      const m = await mark.boundingBox();
+      const c = await p.locator("#cards").boundingBox();
+      return m && c && Math.abs(m.x - c.x) < 2;
+    });
     await p.locator("#cards").evaluate((n) => (n.scrollLeft = 0));
     await btn("crop").click();
     const b = await first.boundingBox();
@@ -220,7 +246,13 @@ try {
     assert.equal(await ui.locator(".chip").count(), 1);
     await p.locator("input[placeholder='Search project']").focus();
     await p.keyboard.press("Control+Enter");
-    await p.waitForTimeout(150);
+    await p.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        ),
+    );
+    assert.equal(await btn("prompt").inputValue(), "draft text");
     assert.equal((await call("get_pending_requests")).length, 0);
     const pending = call("wait_for_request", { seconds: 10 });
     await btn("prompt").fill("Aumente o contraste");
@@ -240,15 +272,10 @@ try {
       .getByText(/Recebido/)
       .waitFor();
     assert.equal(await ui.locator(".chip").count(), 0);
-    fs.writeFileSync(resolve(draft, "notes.txt"), "pending");
     await call("finish_request", { id, feedback: "Terminado" });
     await btn("jobs")
       .getByText(/Terminado/)
       .waitFor();
-    await btn("draft")
-      .getByText(/1 file changed in the draft/)
-      .waitFor();
-    fs.rmSync(resolve(draft, "notes.txt"));
     await btn("prompt").fill("Segundo pedido");
     await p.reload();
     await btn("jobs")
@@ -282,10 +309,11 @@ try {
     const cell = p.locator("tbody tr").nth(3).locator("td").first();
     await click(cell);
     await p.locator("#table").evaluate((n) => (n.scrollTop = 60));
-    await p.waitForTimeout(150);
-    assert(
-      Math.abs((await mark.boundingBox()).y - (await cell.boundingBox()).y) < 2,
-    );
+    await waitUntil(async () => {
+      const m = await mark.boundingBox();
+      const c = await cell.boundingBox();
+      return m && c && Math.abs(m.y - c.y) < 2;
+    });
     await p.evaluate(() => {
       const clip = document.createElement("div");
       clip.id = "clip";
@@ -299,16 +327,23 @@ try {
       document.body.append(clip);
     });
     await p.mouse.click(70, 145);
-    await p.waitForTimeout(100);
-    const clipped = await mark.boundingBox();
-    assert.equal(clipped.x, 50);
-    assert.equal(clipped.width, 80);
+    const clipped = await waitUntil(async () => {
+      const b = await mark.boundingBox();
+      return b && b.x === 50 && b.width === 80 ? b : null;
+    });
     await p.evaluate(() => window.scrollTo(0, 0));
-    await p.waitForTimeout(100);
-    assert.deepEqual(await mark.boundingBox(), clipped);
+    await waitUntil(async () => {
+      const b = await mark.boundingBox();
+      return (
+        b &&
+        b.x === clipped.x &&
+        b.y === clipped.y &&
+        b.width === clipped.width &&
+        b.height === clipped.height
+      );
+    });
     await btn("parent").click();
-    await p.waitForTimeout(100);
-    assert.equal((await mark.boundingBox()).width, 100);
+    await waitUntil(async () => (await mark.boundingBox())?.width === 100);
     await p.locator("#clip").evaluate((n) => n.remove());
     await click(p.locator("main > header"));
     assert(
@@ -317,17 +352,17 @@ try {
         .evaluate((n) => n.hasAttribute("data-transparent")),
     );
     await p.evaluate(() => window.scrollTo(0, 450));
-    await p.waitForTimeout(120);
-    assert.equal((await mark.boundingBox()).y, 0);
+    await waitUntil(async () => (await mark.boundingBox())?.y === 0);
     await btn("browse").click();
     await p.locator("#new").click();
-    await p.waitForTimeout(100);
+    await p.locator("dialog[open]").waitFor();
     await btn("pick").click();
     await p.locator("dialog h2").click();
     assert.match(await btn("info").textContent(), /App.tsx/);
     await p.setViewportSize({ width: 390, height: 780 });
-    await p.waitForTimeout(120);
-    assert((await ui.locator("section").boundingBox()).x >= 0);
+    await waitUntil(
+      async () => (await ui.locator("section").boundingBox())?.x >= 0,
+    );
     console.log(
       "PASS browser, crop, multi, overflow, modal, feedback, reconnect, cancel",
     );
@@ -340,7 +375,7 @@ try {
       JSON.parse(await ui.locator("pre").textContent()).items[0];
     const initial = await selection();
     assert.equal(initial.component, "ItemCard");
-    assert.match(initial.source, /^App.tsx:/);
+    assert.match(initial.source, /^~?App\.tsx:/);
     assert.equal(initial.record, "item-420");
     await btn("browse").click();
     await p.getByLabel("Sort", { exact: true }).selectOption("reverse");
@@ -390,23 +425,24 @@ try {
     console.log(
       "PASS React records: TSX source, component, sort, filter, move",
     );
-    // Keyboard only: Alt+S selects the focused element, Alt+arrows walk the tree.
+    // Keyboard only: Alt+S is ignored in editable inputs; on buttons it selects the focused element and Alt+arrows walk the tree.
     await search.focus();
     await p.keyboard.press("Alt+KeyS");
-    assert.equal((await selection()).tag, "input");
+    assert.equal((await selection()).tag, "h3");
+    const newBtn = p.locator("#new");
+    await newBtn.focus();
+    await p.keyboard.press("Alt+KeyS");
+    assert.equal((await selection()).tag, "button");
     assert.equal(
       await ui.evaluate((n) => n.shadowRoot.activeElement.id),
       "background-color",
     );
     await p.keyboard.press("Alt+ArrowUp");
-    assert.equal((await selection()).tag, "div");
+    assert.equal((await selection()).tag, "header");
     await p.keyboard.press("Alt+ArrowDown");
-    assert.equal((await selection()).tag, "select");
+    assert.equal((await selection()).tag, "h1");
     await p.keyboard.press("Alt+KeyS");
-    assert.equal(
-      await p.evaluate(() => document.activeElement.placeholder),
-      "Search project",
-    );
+    assert.equal(await p.evaluate(() => document.activeElement.id), "new");
     // A burst of typing is one undo step.
     await ui.getByText("Spacing", { exact: true }).click();
     await btn("padding").pressSequentially("12px 24px", { delay: 30 });
@@ -414,9 +450,13 @@ try {
     await btn("undo").click();
     assert.equal(await ui.locator(".chip").count(), 0);
     assert(await btn("undo").isDisabled());
-    // Invalid values explain why, linked to the field.
+    // Invalid values clear stale previewed CSS and explain why, linked to the field.
+    await btn("padding").fill("12px");
+    assert.equal(await ui.locator(".chip").textContent(), "padding: 12px");
     await btn("padding").fill("12px banana");
     await ui.getByText("Not valid CSS for padding").waitFor();
+    assert.equal(await btn("padding").getAttribute("aria-invalid"), "true");
+    assert.equal(await ui.locator(".chip").count(), 0);
     assert.equal(
       await btn("padding").getAttribute("aria-describedby"),
       "padding-why",
@@ -428,14 +468,132 @@ try {
     await card.scrollIntoViewIfNeeded();
     const cardBox = await card.boundingBox();
     await p.mouse.move(cardBox.x + 10, cardBox.y + 10);
-    await p.waitForTimeout(100);
-    assert.equal(
-      await ui.locator(".mark i").last().textContent(),
+    const expectedHover =
       "article · " +
-        Math.round(cardBox.width) +
-        "×" +
-        Math.round(cardBox.height),
+      Math.round(cardBox.width) +
+      "×" +
+      Math.round(cardBox.height);
+    await waitUntil(
+      async () =>
+        (await ui.locator(".mark i").last().textContent()) === expectedHover,
     );
+    // Ctrl+Shift+Z triggers Redo when focus is on the page; AltGr does not switch modes.
+    await click(card);
+    await btn("background-color").fill("#123456");
+    await search.focus();
+    await p.keyboard.press("Control+z");
+    assert.equal(await ui.locator(".chip").count(), 0);
+    await p.keyboard.press("Control+Shift+Z");
+    assert.equal(
+      await ui.locator(".chip").textContent(),
+      "background-color: #123456",
+    );
+    await p.keyboard.press("Control+Alt+KeyN");
+    assert.equal(await btn("pick").getAttribute("aria-pressed"), "true");
+    // Modern CSS colors (oklch) normalize swatches; url()/backslashes are blocked.
+    await btn("background-color").fill("oklch(0.7 0.1 200)");
+    assert(
+      !(await ui
+        .locator("#background-color-swatch")
+        .evaluate((n) => n.hasAttribute("data-transparent"))),
+    );
+    assert.match(
+      await ui.locator("#background-color-swatch").inputValue(),
+      /^#[0-9a-f]{6}$/i,
+    );
+    for (const blocked of ["url(https://evil.com)", "red\\blue"]) {
+      await btn("background-color").fill(blocked);
+      await ui.getByText("url() and backslashes are not allowed").waitFor();
+      assert.equal(
+        await btn("background-color").getAttribute("aria-invalid"),
+        "true",
+      );
+    }
+    await btn("background-color").fill("");
+    // >240-char CSS/source values are clipped client-side so RPC never 400s.
+    await ui.getByText("Typography", { exact: true }).click();
+    await btn("font-family").fill("Arial, ".repeat(40) + "sans-serif");
+    assert(
+      JSON.parse(await ui.locator("pre").textContent()).changes["font-family"]
+        .length <= 240,
+    );
+    await p.evaluate(() => {
+      const el = document.createElement("div");
+      el.id = "long-src";
+      el.textContent = "Long source";
+      el.setAttribute("data-midas-source", "dir/".repeat(70) + "App.tsx:1:1");
+      document.body.prepend(el);
+    });
+    await click(p.locator("#long-src"));
+    assert((await selection()).source.length <= 240);
+    await p.locator("#long-src").evaluate((n) => n.remove());
+    // Selecting <svg> + child <path> together leaves no inline styles after reset.
+    await p.evaluate(() => {
+      const box = document.createElement("div");
+      box.id = "svg-pair";
+      box.style.cssText = "position:fixed;top:60px;left:60px;z-index:500";
+      box.innerHTML =
+        '<svg width="40" height="40" viewBox="0 0 20 20"><path d="M0 0H20V20H0Z" fill="#334455"/></svg>';
+      document.body.append(box);
+    });
+    const svgBox = await p.locator("#svg-pair svg").boundingBox();
+    await p.mouse.click(svgBox.x + 20, svgBox.y + 20);
+    await p.keyboard.down("Shift");
+    await p.keyboard.down("Alt");
+    await p.mouse.click(svgBox.x + 20, svgBox.y + 20);
+    await p.keyboard.up("Alt");
+    await p.keyboard.up("Shift");
+    await btn("fill").fill("#118844");
+    await btn("undo").click();
+    assert.equal(
+      await p.locator("#svg-pair svg").evaluate((n) => n.style.fill),
+      "",
+    );
+    assert.equal(
+      await p.locator("#svg-pair path").evaluate((n) => n.style.fill),
+      "",
+    );
+    await p.locator("#svg-pair").evaluate((n) => n.remove());
+    // Reconcile failure on Send surfaces an error instead of submitting page-wide.
+    await p.evaluate(() => {
+      const el = document.createElement("div");
+      el.id = "vanish";
+      el.setAttribute("data-midas-source", "vanish.tsx:1:1");
+      el.textContent = "Vanish";
+      document.body.prepend(el);
+    });
+    await click(p.locator("#vanish"));
+    await btn("prompt").fill("Should not submit page-wide");
+    const beforeCount = (await call("get_pending_requests")).length;
+    await p.locator("#vanish").evaluate((n) => n.remove());
+    await btn("send").click();
+    assert((await btn("notice").textContent()).trim().length > 0);
+    assert.equal((await call("get_pending_requests")).length, beforeCount);
+    await btn("prompt").fill("");
+    // Server JSON { error } is surfaced and not cleared by a successful background poll.
+    let returned429 = false;
+    await p.route("**/__midas", async (route) => {
+      const body = route.request().postDataJSON?.();
+      if (!returned429 && body?.action === "submit") {
+        returned429 = true;
+        return route.fulfill({
+          status: 429,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Queue full" }),
+        });
+      }
+      await route.continue();
+    });
+    await click(card);
+    await btn("prompt").fill("Trigger 429");
+    await btn("send").click();
+    await waitUntil(
+      async () => (await btn("notice").textContent()).trim() === "Queue full",
+    );
+    await p.waitForTimeout(2300);
+    assert.equal((await btn("notice").textContent()).trim(), "Queue full");
+    await p.unroute("**/__midas");
+    await btn("prompt").fill("");
     // Finished requests carry a time and can be cleared for this tab.
     assert.equal(await btn("status").getAttribute("title"), "Connected");
     assert.match(
@@ -458,32 +616,76 @@ try {
   await ui.locator("#status").getByText("Closed").waitFor({ timeout: 10000 });
   assert(await ui.locator("#send").isDisabled());
   if (!process.env.MIDAS_PROJECT) {
-    const project = fs.mkdtempSync(resolve("tests/fixture/.batch-test-"));
+    assert(await btn("notice").isVisible());
+    assert.match(await btn("notice").textContent(), /Design mode ended/);
+    const project = fs.mkdtempSync(join(os.tmpdir(), "midas-batch-"));
     try {
       const html = resolve(project, "index.html"),
         css = resolve(project, "app.css");
-      fs.writeFileSync(
-        html,
-        "<head><meta charset=utf-8></head><h1>Original</h1>",
-      );
+      const origHtml =
+        "<head><meta charset=utf-8></head><h1>Original</h1><script>setTimeout(()=>{const s=document.createElement('span');s.id='dyn';s.textContent='Dyn';document.body.append(s);},400);</script>";
+      fs.writeFileSync(html, origHtml);
       fs.writeFileSync(css, "h1{color:red}");
       const { draft, url } = await call("open_design", {
         project,
         browser: false,
       });
+      // Offline mode (no token, pt-BR locale) and 403 invalid-token both keep #notice visible.
+      const offlinePage = await browser.newPage({ locale: "pt-BR" });
+      await offlinePage.goto(url.split("#")[0]);
+      const offlineNotice = offlinePage
+        .locator("midas-panel")
+        .locator("#notice");
+      await offlineNotice.waitFor({ state: "visible" });
+      assert.match(await offlineNotice.textContent(), /Prévia local/);
+      assert(
+        await offlinePage.locator("midas-panel").locator("#send").isDisabled(),
+      );
+      await offlinePage.close();
+      const badTokenPage = await browser.newPage({ locale: "en-US" });
+      await badTokenPage.goto(url.split("#")[0] + "#midas=" + "0".repeat(64));
+      const badStatus = badTokenPage.locator("midas-panel").locator("#status");
+      await badStatus.getByText("Closed").waitFor({ timeout: 10000 });
+      const badNotice = badTokenPage.locator("midas-panel").locator("#notice");
+      assert(await badNotice.isVisible());
+      assert.match(await badNotice.textContent(), /Design mode ended/);
+      await badTokenPage.close();
+      // restoreDraft works with source === null and does not clobber prompt during retries.
+      await p.goto("about:blank");
+      await p.goto(url);
+      await p.locator("#dyn").waitFor();
+      await p.locator("#dyn").click();
+      await btn("prompt").fill("Saved draft prompt");
+      await p.reload({ waitUntil: "load" });
+      await waitUntil(
+        async () => (await btn("prompt").inputValue()) === "Saved draft prompt",
+      );
+      await btn("prompt").fill("Typed while retrying");
+      await p.locator("#dyn").waitFor();
+      await waitUntil(async () =>
+        (await ui.locator("pre").textContent()).includes('"tag": "span"'),
+      );
+      assert.equal(await btn("prompt").inputValue(), "Typed while retrying");
       fs.writeFileSync(resolve(draft, "app.css"), "h1{color:blue}");
+      const draftWait = call("wait_for_request", { seconds: 5 });
+      await btn("send").click();
+      const draftJob = await draftWait;
+      await call("finish_request", {
+        id: draftJob.id,
+        feedback: "Updated CSS",
+      });
+      await btn("draft")
+        .getByText(/1 file changed in the draft/)
+        .waitFor();
       const stale = await call("review_design");
       fs.writeFileSync(
         resolve(draft, "index.html"),
         "<head><meta charset=utf-8></head><h1>Preview</h1>",
       );
-      await p.goto("about:blank");
-      await p.goto(url);
-      assert.equal(await p.locator("h1").textContent(), "Preview");
-      assert.equal(
-        fs.readFileSync(html, "utf8"),
-        "<head><meta charset=utf-8></head><h1>Original</h1>",
+      await waitUntil(
+        async () => (await p.locator("h1").textContent()) === "Preview",
       );
+      assert.equal(fs.readFileSync(html, "utf8"), origHtml);
       await assert.rejects(
         call("apply_design", { revision: stale.revision }),
         /Draft changed/,
@@ -496,10 +698,7 @@ try {
         /Project conflict/,
       );
       assert.equal(fs.readFileSync(css, "utf8"), "h1{color:red}");
-      fs.writeFileSync(
-        html,
-        "<head><meta charset=utf-8></head><h1>Original</h1>",
-      );
+      fs.writeFileSync(html, origHtml);
       assert.deepEqual(
         (await call("apply_design", { revision })).applied,
         files,
@@ -523,4 +722,5 @@ try {
 } finally {
   await client.close();
   await browser.close();
+  await vite.close();
 }

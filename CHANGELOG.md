@@ -18,17 +18,17 @@ First public release.
 
 - MCP server with instructions, tool titles and annotations, and errors that name the next step. Works with Claude Code, Codex, Cursor and Antigravity, and any client that runs stdio MCP servers.
 - `/midas` skill with the wait loop, where to edit and how to apply.
-- Each selection carries `file:line:column` for JSX, TSX and HTML, component names from React, Vue and Svelte dev builds, the DOM path, classes and computed styles.
+- Each selection carries `file:line:column` for static HTML, source locations and component names from React, Vue and Svelte dev builds, the DOM path, classes and computed styles.
 
 ### Projects
 
-- Serves plain HTML folders and supported projects itself, with a draft copy under `.midas-drafts/` that the agent applies in one reviewed, conflict-checked batch. Drafts resume across sessions.
-- Runs as a local proxy in front of any other dev server, with hot reload kept and edits going to the project directly.
+- Serves plain HTML folders directly, with a draft copy under `.midas-drafts/` that the agent applies in one reviewed, conflict-checked batch. Drafts resume across sessions.
+- Runs as a local proxy in front of any dev server, with hot reload kept and edits going to the project directly.
 
 ### Install
 
 - `npx -y midas-ui` configures every detected agent; `install`, `update`, `doctor` and `uninstall` take agent names and `--project`.
 - `serve` runs in place when its dependencies resolve, so `npx -y midas-ui serve` entries start quickly.
-- Entries written by `claude mcp add`, `codex mcp add`, Cursor install links or generic JSON are recognized. `doctor` explains each finding with the command that fixes it and warns about duplicate plugin and user entries.
+- Entries written by `claude mcp add`, `codex mcp add`, Cursor install links or generic JSON are recognized. `doctor` explains each finding with the command that fixes it and warns about duplicate Claude Code plugin and user entries.
 - Installer runtimes no config uses are deleted after 7 days.
 - Plugin manifests for Claude Code, Codex, Cursor and Antigravity, and MCP Registry metadata (`io.github.1PedroGabriel/midas`).

@@ -46,7 +46,7 @@ The installer keeps a versioned copy of Midas under `~/.midas/runtime` so agent 
 
 ### Alternatives
 
-Each of these adds only the MCP server. The agent can drive Midas from the server's own instructions; for the `/midas` skill, run `npx -y midas-ui install <agent>` afterwards. Use one method per agent: `doctor` warns when a plugin and a user entry both start Midas.
+Each of these adds only the MCP server. The agent can drive Midas from the server's own instructions; for the `/midas` skill, run `npx -y midas-ui install <agent>` afterwards. Use one method per agent: `doctor` warns when a Claude Code plugin and a user entry both start Midas.
 
 **Claude Code**
 
@@ -82,7 +82,7 @@ codex mcp add midas -- npx -y midas-ui serve
 | Codex | `codex plugin marketplace add 1PedroGabriel/midas`, then `codex plugin add midas@midas` |
 | Antigravity | `agy plugin install https://github.com/1PedroGabriel/midas` |
 
-The repository also carries a Cursor plugin manifest (`.cursor-plugin/`). Without npm registry access, install from GitHub instead: `npx -y --allow-remote=root https://github.com/1PedroGabriel/midas/archive/HEAD.tar.gz`. You can also ask your agent to follow [INSTALL.md](INSTALL.md).
+The repository also carries a Cursor plugin manifest (`.cursor-plugin/`). To install the package directly from GitHub instead of npm (npm registry access or a populated npm cache is still needed for dependencies; prefer a pinned release tag or commit over `HEAD`): `npx -y --allow-remote=root https://github.com/1PedroGabriel/midas/archive/HEAD.tar.gz`. You can also ask your agent to follow [INSTALL.md](INSTALL.md).
 
 ## Use
 
@@ -98,10 +98,10 @@ The agent opens your app in a browser tab with the Midas panel, then waits for r
 
 Midas is a local MCP server plus a browser overlay. It shows your app on a `127.0.0.1` address with the panel injected:
 
-- **Served by Midas:** plain HTML folders, and projects whose dev server Midas can run itself. The agent edits a draft copy; you apply it when ready.
-- **Proxied:** everything else. The agent starts your usual dev server, Midas sits in front of it, hot reload keeps working, and edits go to your project directly.
+- **Static HTML folders:** Midas serves the folder itself. The agent edits a draft copy; you apply it when ready.
+- **Any dev server (proxied):** start your usual dev server (React, Vue, Svelte, Next.js, Astro, Vite, Rails, Django, Laravel, etc.), Midas sits in front of it, hot reload keeps working, and edits go to your project directly.
 
-Each selection carries what the agent needs to find the code: `file:line:column` for JSX, TSX and HTML elements, component names from React, Vue and Svelte dev builds, plus DOM path, classes and computed styles. The agent long-polls for requests, so there is no extra model process. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
+Each selection carries what the agent needs to find the code: `file:line:column` for static HTML elements, source locations and component names from React, Vue and Svelte dev builds, plus DOM path, classes and computed styles. The agent long-polls for requests, so there is no extra model process. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Shortcuts
 
@@ -123,9 +123,9 @@ On macOS, Alt is the Option key. Give repeated items a unique `data-record-id` s
 
 ## Drafts and safety
 
-- **Drafts.** When Midas serves the app, the agent edits a working copy in `.midas-drafts/` (ignored by git). The panel shows "N files changed in the draft · ask your agent to apply". Say **apply** in chat: the agent reviews the changed files and writes them in one batch, which your agent client asks you to approve. A file changed outside the draft blocks the apply instead of being overwritten. Unapplied drafts resume in the next session.
+- **Drafts.** When Midas serves a static HTML folder, the agent edits a working copy in `.midas-drafts/` (ignored by git). The panel shows "N files changed in the draft · ask your agent to apply". Say **apply** in chat: the agent reviews the changed files and writes them in one batch, which your agent client asks you to approve. A file changed outside the draft blocks the apply instead of being overwritten. Unapplied drafts resume in the next session.
 - **Proxied apps** have no draft: your dev server serves the originals, so edits go straight to your project, as with any agent edit. Use git to review them.
-- **Local only.** The preview listens on `127.0.0.1` and accepts requests only from its own page with a per-session token. The browser can queue requests and read their status; it cannot run commands. Page content is passed to the agent as untrusted data. See [SECURITY.md](SECURITY.md).
+- **Local only.** The preview listens on `127.0.0.1`, validates `Host` and `Origin` headers on proxied HTTP and WebSocket upgrades, and accepts queue requests only from its own page with a per-session token. The browser can queue requests and read their status; it cannot run commands. Page content is passed to the agent as untrusted data. See [SECURITY.md](SECURITY.md).
 - **No telemetry.** Midas sends nothing anywhere.
 
 ## How it compares
@@ -158,7 +158,7 @@ If you already work inside one of the built-in tools, it may be all you need. Mi
 
 ## Contributing
 
-`tests/fixture/` is a small React app for trying the panel: run `npm ci`, then `npm run design`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the test suites and the release process.
+`tests/fixture/` is a small React app for trying the panel: run `npm ci`, start its dev server with `npm run dev`, and ask your agent to open Midas pointing at that local URL. See [CONTRIBUTING.md](CONTRIBUTING.md) for the test suites and the release process.
 
 ## License
 

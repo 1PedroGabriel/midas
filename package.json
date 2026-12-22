@@ -27,7 +27,6 @@
     "devtools"
   ],
   "type": "module",
-  "exports": "./src/vite.js",
   "files": [
     "cli.js",
     "src",
@@ -39,7 +38,7 @@
     "predesign": "node scripts/build-inspector.js",
     "pretest": "node scripts/build-inspector.js",
     "prebundle": "node scripts/build-inspector.js",
-    "design": "vite tests/fixture --mode design --host 127.0.0.1 --open",
+    "design": "vite tests/fixture --host 127.0.0.1 --open",
     "dev": "vite tests/fixture",
     "test": "node --test tests/unit.js && node tests/browser.js",
     "build": "vite build tests/fixture",
@@ -55,7 +54,6 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "jsonc-parser": "^3.3.1",
     "smol-toml": "^1.9.1",
-    "typescript": "5.9.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -5,7 +5,8 @@
     <span
       id="grip"
       tabindex="0"
-      role="button"
+      role="application"
+      aria-roledescription="{{gripRole}}"
       aria-label="{{grip}}"
       title="{{gripHint}}"
     ></span
@@ -98,6 +99,7 @@
     </div>
     <div id="jobs"></div>
     <button id="clear" title="{{clearHint}}" hidden>{{clearFinished}}</button>
+    <p id="idle" role="status" hidden></p>
     <p id="notice" role="status"></p>
     <p id="draft" role="status" hidden></p>
     <div id="composer">

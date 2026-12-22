@@ -79,10 +79,34 @@ const midasPackage = (dir) => {
     return JSON.parse(read(join(dir, "package.json"))).name === "midas-ui";
   } catch {}
 };
+const midasToolNames = new Set([
+  "open_design",
+  "get_selection",
+  "get_pending_requests",
+  "wait_for_request",
+  "send_feedback",
+  "finish_request",
+  "review_design",
+  "close_design",
+  "apply_design",
+]);
+const isValidMidasTools = (tools) =>
+  tools &&
+  typeof tools === "object" &&
+  !Array.isArray(tools) &&
+  Object.entries(tools).every(
+    ([k, v]) =>
+      midasToolNames.has(k) &&
+      v &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      Object.keys(v).length === 1 &&
+      (v.approval_mode === "approve" || v.approval_mode === "prompt"),
+  );
 // Entries that run Midas: this installer's runtime ("managed"), npx or npm exec
 // midas-ui serve ("npx": claude mcp add, Cursor deeplinks, generic JSON) and
 // node <midas-ui>/cli.js serve ("node"). Anything else belongs to the user.
-function form(entry) {
+function form(entry, isToml = false) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
   const {
     type = "stdio",
@@ -96,8 +120,10 @@ function form(entry) {
   if (
     type !== "stdio" ||
     Object.keys(extra).length ||
+    (tools !== undefined && (!isToml || !isValidMidasTools(tools))) ||
     !env ||
     typeof env !== "object" ||
+    Array.isArray(env) ||
     Object.keys(env).length ||
     !words.every((w) => typeof w === "string")
   )
@@ -142,35 +168,137 @@ const foreign = (file, key) =>
   Error(
     `${file} has a "${key}" MCP entry that does not run Midas. Rename or remove it, then run: ${rerun}`,
   );
-// Removes a hand-written [mcp_servers.<key>] table and its subtables.
+// Removes a hand-written [mcp_servers.<key>] table, its subtables, or inline keys.
 function strip(text, key) {
-  const header = new RegExp(
-    String.raw`^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*"?${key}"?[ \t]*(\.[^\]\r\n]*)?\][^\r\n]*(\r?\n|$)`,
-    "m",
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const quotedKey = String.raw`(?:"${esc}"|'${esc}'|${esc})`;
+  const tableRe = new RegExp(
+    String.raw`^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*${quotedKey}[ \t]*(?:\.[^\]]*)?\][ \t]*(?:#[^\r\n]*)?\r?\n?$`,
   );
-  for (let m; (m = header.exec(text));) {
-    const after = text.slice(m.index + m[0].length);
-    const end = after.search(/^[ \t]*\[/m);
-    text = text.slice(0, m.index) + (end < 0 ? "" : after.slice(end));
+  const mcpServersRe =
+    /^[ \t]*\[[ \t]*mcp_servers[ \t]*\][ \t]*(?:#[^\r\n]*)?\r?\n?$/;
+  const anyHeaderRe = /^[ \t]*\[/;
+  const inlineKeyRe = new RegExp(
+    String.raw`^[ \t]*${quotedKey}(?:[ \t]*\.[ \t]*[^\s=]+)*[ \t]*=`,
+  );
+  const topKeyRe = new RegExp(
+    String.raw`^[ \t]*mcp_servers[ \t]*\.[ \t]*${quotedKey}(?:[ \t]*\.[ \t]*[^\s=]+)*[ \t]*=`,
+  );
+  const startMarkerRe = /^[ \t]*# Midas managed[ \t]*\r?\n?$/;
+  const endMarkerRe = /^[ \t]*# End Midas[ \t]*\r?\n?$/;
+  const lines = text.match(/[^\r\n]*(?:\r?\n|$)/g) || [];
+  const out = [];
+  let quote = null,
+    section = "",
+    skippingTable = false,
+    skippingAssign = false,
+    expectEnd = false,
+    depth = 0;
+  const popMarker = () => {
+    expectEnd = true;
+    if (out.length && startMarkerRe.test(out.at(-1))) out.pop();
+    else if (
+      out.length >= 2 &&
+      mcpServersRe.test(out.at(-1)) &&
+      startMarkerRe.test(out.at(-2))
+    )
+      out.splice(out.length - 2, 1);
+  };
+  const scanLine = (line) => {
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (quote) {
+        if (quote === '"""' || quote === "'''") {
+          if (line.startsWith(quote, i)) {
+            quote = null;
+            i += 2;
+          } else if (quote === '"""' && c === "\\") i++;
+        } else if (c === quote) {
+          quote = null;
+        } else if (quote === '"' && c === "\\") i++;
+        continue;
+      }
+      if (c === "#") break;
+      if (line.startsWith('"""', i) || line.startsWith("'''", i)) {
+        quote = line.slice(i, i + 3);
+        i += 2;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === "{" || c === "[") depth++;
+      else if (c === "}" || c === "]") depth = Math.max(0, depth - 1);
+    }
+  };
+  for (const line of lines) {
+    if (!line) continue;
+    const wasMulti = Boolean(quote);
+    if (!wasMulti) {
+      if (skippingAssign) {
+        scanLine(line);
+        if (!quote && depth === 0) skippingAssign = false;
+        continue;
+      }
+      if (expectEnd) {
+        expectEnd = false;
+        if (endMarkerRe.test(line)) continue;
+      }
+      if (anyHeaderRe.test(line)) {
+        skippingTable = tableRe.test(line);
+        if (skippingTable) {
+          popMarker();
+          section = "midas";
+          scanLine(line);
+          continue;
+        }
+        section = mcpServersRe.test(line) ? "mcp_servers" : "other";
+      } else if (skippingTable) {
+        scanLine(line);
+        continue;
+      } else if (
+        (section === "mcp_servers" && inlineKeyRe.test(line)) ||
+        (section === "" && topKeyRe.test(line))
+      ) {
+        popMarker();
+        depth = 0;
+        scanLine(line);
+        if (quote || depth > 0) skippingAssign = true;
+        continue;
+      }
+    }
+    scanLine(line);
+    if (skippingTable || skippingAssign) continue;
+    out.push(line);
   }
-  return text;
+  return out.join("");
 }
+const doctor = cmd === "doctor";
 const plans = [];
-for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
-  for (const path of [
-    dir,
-    join(dir, "skills"),
-    join(dir, "skills", name),
-    join(dir, "skills", name, "SKILL.md"),
-  ]) {
-    if (fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
-      throw Error(
-        `Refusing to follow symlink ${path}. Replace it with a real folder, then run: ${rerun}`,
+const agentErrors = new Map();
+const fileErrors = new Map();
+for (const a of agents) {
+  const [configFile, skillDir] = targets[a];
+  const checkDirs = [
+    dirname(configFile),
+    skillDir,
+    join(skillDir, "skills"),
+    join(skillDir, "skills", name),
+    join(skillDir, "skills", name, "SKILL.md"),
+    configFile,
+    ...(a === "agy" && !project ? [dirname(skillDir)] : []),
+  ];
+  for (const path of new Set(checkDirs)) {
+    if (fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      const err = Error(
+        `Refusing to follow symlink ${path}. Replace it with a real ${path === configFile || path.endsWith("SKILL.md") ? "file" : "folder"}, then run: ${rerun}`,
       );
+      if (!doctor) throw err;
+      if (!agentErrors.has(a)) agentErrors.set(a, err.message);
+      break;
+    }
   }
 }
 const marker = "# Midas managed";
 const approvals = [
+  "open_design",
   "get_selection",
   "get_pending_requests",
   "wait_for_request",
@@ -200,18 +328,25 @@ const priorRuntimes = new Map();
 const entries = new Map();
 for (const file of configs) {
   const old = read(file);
-  if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink())
-    throw Error(
+  if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink()) {
+    const err = Error(
       `Refusing to follow symlink ${file}. Replace it with a real file, then run: ${rerun}`,
     );
+    if (!doctor) throw err;
+    fileErrors.set(file, err.message);
+    continue;
+  }
   let next = old;
   if (file.endsWith("toml")) {
     try {
       toml(old);
     } catch (e) {
-      throw Error(
+      const err = Error(
         `Cannot parse ${file} (${e.message.split("\n")[0]}). Fix the file, then run: ${rerun}`,
       );
+      if (!doctor) throw err;
+      fileErrors.set(file, err.message);
+      continue;
     }
     const found = toml(next).mcp_servers?.[name];
     const re =
@@ -227,14 +362,28 @@ for (const file of configs) {
           ...(found.tools && { tools: toml(approvals).tools }),
         },
       );
-    const kind = marked ? "managed" : form(found);
-    if (found !== undefined && !kind) throw foreign(file, name);
+    const kind = marked ? "managed" : form(found, true);
+    if (found !== undefined && !kind) {
+      const err = foreign(file, name);
+      if (!doctor) throw err;
+      fileErrors.set(file, err.message);
+      continue;
+    }
     if (found !== undefined) entries.set(file, [kind, found]);
-    if (kind === "managed") priorRuntimes.set(file, found.args?.[0]);
+    if (kind === "managed")
+      priorRuntimes.set(
+        file,
+        found.args?.find((w) => slash(w).includes("/.midas/runtime/")) ||
+          found.args?.[0],
+      );
     if (found && !marked) {
       next = strip(next, name);
-      if (toml(next).mcp_servers?.[name] !== undefined)
-        throw foreign(file, name);
+      if (toml(next).mcp_servers?.[name] !== undefined) {
+        const err = foreign(file, name);
+        if (!doctor) throw err;
+        fileErrors.set(file, err.message);
+        continue;
+      }
     }
     next = marked
       ? next.replace(re, () => (remove ? "" : block))
@@ -254,15 +403,29 @@ for (const file of configs) {
         (!data.mcpServers ||
           typeof data.mcpServers !== "object" ||
           Array.isArray(data.mcpServers)))
-    )
-      throw Error(
+    ) {
+      const err = Error(
         `Cannot parse ${file} as an MCP configuration. Fix the file, then run: ${rerun}`,
       );
+      if (!doctor) throw err;
+      fileErrors.set(file, err.message);
+      continue;
+    }
     const found = data.mcpServers?.[name];
     const kind = form(found);
-    if (found !== undefined && !kind) throw foreign(file, name);
+    if (found !== undefined && !kind) {
+      const err = foreign(file, name);
+      if (!doctor) throw err;
+      fileErrors.set(file, err.message);
+      continue;
+    }
     if (found !== undefined) entries.set(file, [kind, found]);
-    if (kind === "managed") priorRuntimes.set(file, found.args?.[0]);
+    if (kind === "managed")
+      priorRuntimes.set(
+        file,
+        found.args?.find((w) => slash(w).includes("/.midas/runtime/")) ||
+          found.args?.[0],
+      );
     if (remove ? found : !equal(found, server))
       next = applyEdits(
         next || "{}",
@@ -275,8 +438,12 @@ for (const file of configs) {
           },
         ),
       );
-    if (!remove && !equal(parse(next).mcpServers[name], server))
-      throw Error("Validation failed " + file);
+    if (!remove && !equal(parse(next).mcpServers[name], server)) {
+      const err = Error("Validation failed " + file);
+      if (!doctor) throw err;
+      fileErrors.set(file, err.message);
+      continue;
+    }
     // Uninstall leaves no empty container: a file holding only "mcpServers": {} goes.
     if (
       remove &&
@@ -291,25 +458,60 @@ for (const file of configs) {
   }
   if (old !== next) plans.push([file, next, old]);
 }
+const managedRuntimeArg = (found) =>
+  found.args?.find((w) => slash(w).includes("/.midas/runtime/")) ||
+  found.args?.[0];
+const readPriorRuntime = (file) => {
+  if (priorRuntimes.has(file)) return priorRuntimes.get(file);
+  try {
+    if (
+      !fs.existsSync(file) ||
+      fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+    )
+      return;
+    const text = read(file);
+    if (!text) return;
+    const isToml = file.endsWith(".toml");
+    let found;
+    if (isToml) found = toml(text).mcp_servers?.[name];
+    else {
+      const errors = [];
+      const data = parse(text, errors, { allowTrailingComma: true });
+      if (
+        errors.length ||
+        !data ||
+        typeof data !== "object" ||
+        Array.isArray(data)
+      )
+        return;
+      found = data.mcpServers?.[name];
+    }
+    if (form(found, isToml) === "managed") return managedRuntimeArg(found);
+  } catch {}
+};
 for (const dir of skillDirs) {
   const file = join(dir, "skills", name, "SKILL.md"),
     old = read(file);
   if (old && old !== skill) {
-    // An older skill is ours only when it matches the runtime its agent ran before.
-    const managed = agents.some((a) => {
+    // An older skill is ours only when it matches the runtime an agent sharing this skillDir ran before.
+    const managed = Object.keys(targets).some((a) => {
       const [config, skillDir] = targets[a];
-      const entry = priorRuntimes.get(config);
+      if (skillDir !== dir) return false;
+      const entry = readPriorRuntime(config);
       return (
-        skillDir === dir &&
         typeof entry === "string" &&
         dirname(runtimeRoot(resolve(entry))) === runtimes &&
         old === read(join(runtimeRoot(entry), "skills", name, "SKILL.md"))
       );
     });
-    if (!managed)
-      throw Error(
+    if (!managed) {
+      const err = Error(
         `${file} differs from the Midas skill. Delete it to accept the current version, then run: ${rerun}`,
       );
+      if (!doctor) throw err;
+      fileErrors.set(file, err.message);
+      continue;
+    }
   }
   if (remove ? old : old !== skill)
     plans.push([file, remove ? null : skill, old]);
@@ -324,11 +526,15 @@ if (cmd === "doctor") {
   const plugin = !project && agents.includes("claude") && claudePlugin();
   for (const a of agents) {
     const [file, dir] = targets[a];
+    if (agentErrors.has(a)) {
+      say("FAIL", a, agentErrors.get(a));
+      continue;
+    }
     const fix = (c) =>
       `Fix: npx -y midas-ui ${c} ${a}${project ? " --project" : ""}`;
     const [kind, found] = entries.get(file) || [];
     const skillFile = join(dir, "skills", name, "SKILL.md");
-    if (a === "claude" && plugin) {
+    if (a === "claude" && plugin && !fileErrors.has(file)) {
       if (!kind) {
         say("ok", a, `provided by the ${plugin} plugin`);
         continue;
@@ -339,18 +545,34 @@ if (cmd === "doctor") {
         `the ${plugin} plugin and ${file} both start Midas. Keep one: npx -y midas-ui uninstall claude, or /plugin uninstall ${plugin}`,
       );
     }
-    if (!kind) say("FAIL", a, `no midas entry in ${file}. ${fix("install")}`);
+    if (fileErrors.has(file)) {
+      say("FAIL", a, fileErrors.get(file));
+    } else if (!kind)
+      say("FAIL", a, `no midas entry in ${file}. ${fix("install")}`);
     else if (kind === "npx")
       say("ok", a, `npx entry in ${file} (fetches midas-ui at each start)`);
     else if (kind === "node") {
       const cli = found.args.find((w) => basename(w) === "cli.js");
       if (fs.existsSync(cli)) say("ok", a, `${file} runs ${cli}`);
       else say("FAIL", a, `${file} runs missing ${cli}. ${fix("install")}`);
-    } else if (!fs.existsSync(found.args[0]))
-      say("FAIL", a, `${file} runs missing ${found.args[0]}. ${fix("update")}`);
-    else if (stale(file))
-      say("FAIL", a, `outdated midas entry in ${file}. ${fix("update")}`);
-    else say("ok", a, `managed entry in ${file}`);
+    } else {
+      const runtimeArg =
+        found.args.find((w) => slash(w).includes("/.midas/runtime/")) ||
+        found.args[0];
+      if (!fs.existsSync(runtimeArg))
+        say("FAIL", a, `${file} runs missing ${runtimeArg}. ${fix("update")}`);
+      else if (
+        file.endsWith(".toml")
+          ? stale(file)
+          : resolve(runtimeArg) !== resolve(runtime)
+      )
+        say("FAIL", a, `outdated midas entry in ${file}. ${fix("update")}`);
+      else say("ok", a, `managed entry in ${file}`);
+    }
+    if (fileErrors.has(skillFile)) {
+      say("FAIL", a, fileErrors.get(skillFile));
+      continue;
+    }
     if (!stale(skillFile)) continue;
     if (kind === "npx" || kind === "node")
       say(
@@ -498,13 +720,51 @@ function cleanRuntimes() {
 }
 // Claude Code records plugins on disk; Codex, Cursor and AGY are not checked.
 function claudePlugin() {
-  const plugins = parse(
-    read(join(homedir(), ".claude", "plugins", "installed_plugins.json")),
-  )?.plugins;
+  const isSymlink = (p) => {
+    try {
+      return Boolean(
+        fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink(),
+      );
+    } catch {
+      return true;
+    }
+  };
+  const readJson = (file) => {
+    try {
+      if (isSymlink(file)) return;
+      const text = read(file);
+      if (!text) return;
+      const errors = [];
+      const data = parse(text, errors, { allowTrailingComma: true });
+      if (
+        errors.length ||
+        !data ||
+        typeof data !== "object" ||
+        Array.isArray(data)
+      )
+        return;
+      return data;
+    } catch {
+      return;
+    }
+  };
+  const claudeDir = join(homedir(), ".claude");
+  const pluginsDir = join(claudeDir, "plugins");
+  if (isSymlink(claudeDir) || isSymlink(pluginsDir)) return;
+  const plugins = readJson(join(pluginsDir, "installed_plugins.json"))?.plugins;
+  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins)) return;
+  const enabledData = readJson(
+    join(claudeDir, "settings.json"),
+  )?.enabledPlugins;
   const enabled =
-    parse(read(join(homedir(), ".claude", "settings.json")))?.enabledPlugins ||
-    {};
-  return Object.keys(plugins || {}).find(
-    (id) => id.startsWith(name + "@") && enabled[id] !== false,
-  );
+    enabledData &&
+    typeof enabledData === "object" &&
+    !Array.isArray(enabledData)
+      ? enabledData
+      : {};
+  return Object.keys(plugins).find((id) => {
+    if (!id.startsWith(name + "@") || enabled[id] === false) return false;
+    const v = plugins[id];
+    return Array.isArray(v) ? v.length > 0 : Boolean(v);
+  });
 }

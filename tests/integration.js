@@ -50,10 +50,10 @@ try {
   user("install", "codex");
   assert.deepEqual(fs.readdirSync(dir), []);
   assert(!fs.existsSync(join(home, ".claude.json")));
-  assert.match(
-    fs.readFileSync(join(home, ".codex/config.toml"), "utf8"),
-    /mcp_servers.midas/,
-  );
+  const codexCfg = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
+  assert.match(codexCfg, /mcp_servers\.midas/);
+  assert.match(codexCfg, /tools\.open_design\.approval_mode = "approve"/);
+  assert.match(codexCfg, /tools\.apply_design\.approval_mode = "prompt"/);
   fs.writeFileSync(
     join(home, ".claude.json"),
     JSON.stringify({
@@ -288,7 +288,7 @@ try {
   r = capture(["doctor", ...all]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(r.stdout.match(/^ok +\w+: managed entry/gm).length, 4);
-  // A Claude plugin plus a user entry means two servers.
+  // A Claude plugin plus a user entry means two servers, unless disabled.
   putJson(".claude/plugins/installed_plugins.json", {
     version: 2,
     plugins: { "midas@midas": [{ scope: "user" }] },
@@ -296,14 +296,26 @@ try {
   r = capture(["doctor", "claude"]);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^WARN claude: the midas@midas plugin and /m);
+  putJson(".claude/settings.json", {
+    enabledPlugins: { "midas@midas": false },
+  });
+  r = capture(["doctor", "claude"]);
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stdout, /^WARN claude: the midas@midas plugin/m);
   fs.rmSync(at(".claude/plugins"), { recursive: true });
+  fs.rmSync(at(".claude/settings.json"));
   console.log("PASS npx, npm exec and node entries, doctor forms");
   // Expected errors: one line naming the file and the fix, exit 1, no stack.
   const cursorConfig = fs.readFileSync(at(".cursor/mcp.json"));
   putJson(".cursor/mcp.json", {
     mcpServers: { midas: { command: "python", args: ["other.py"] } },
   });
-  for (const args of [["install", "cursor"], ["bogus"], ["doctor", "--x"]]) {
+  for (const args of [
+    ["install", "cursor"],
+    ["bogus"],
+    ["doctor", "--x"],
+    ["serve", "--project"],
+  ]) {
     r = capture(args);
     assert.equal(r.status, 1);
     assert.equal(r.stderr.trim().split("\n").length, 1, r.stderr);
@@ -314,15 +326,117 @@ try {
   assert(r.stderr.includes("then run: npx -y midas-ui install cursor"));
   r = capture(["install", "cursor"], { DEBUG: "midas" });
   assert.match(r.stderr, /\n\s+at /);
+  // doctor reports FAIL cleanly (no crash) for foreign, corrupt, missing target, modified skill and symlinks.
+  r = capture(["doctor", "cursor"]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^FAIL cursor:/m);
+  fs.writeFileSync(at(".cursor/mcp.json"), "{bad json");
+  r = capture(["doctor", "cursor"]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^FAIL cursor:/m);
+  putJson(".cursor/mcp.json", {
+    mcpServers: {
+      midas: {
+        command: "node",
+        args: [join(home, "missing", "cli.js"), "serve"],
+      },
+    },
+  });
+  r = capture(["doctor", "cursor"]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^FAIL cursor:/m);
+  putJson(".cursor/mcp.json", {
+    mcpServers: {
+      midas: {
+        command: "node",
+        args: [
+          join(home, ".midas", "runtime", "0".repeat(20), "src", "server.js"),
+        ],
+      },
+    },
+  });
+  r = capture(["doctor", "cursor"]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^FAIL cursor:/m);
   fs.writeFileSync(at(".cursor/mcp.json"), cursorConfig);
-  r = capture(["--help"]);
-  for (const word of [
-    ...all,
-    "doctor",
-    "--project",
-    "claude mcp add midas --scope user",
-  ])
-    assert(r.stdout.includes(word), word);
+  const cursorSkill = at(".cursor/skills/midas/SKILL.md");
+  const origSkill = fs.readFileSync(cursorSkill, "utf8");
+  fs.writeFileSync(cursorSkill, "# custom modified skill\n");
+  assert.equal(capture(["install", "cursor"]).status, 1);
+  r = capture(["doctor", "cursor"]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^FAIL cursor:/m);
+  fs.writeFileSync(cursorSkill, origSkill);
+  // cmd /c wrapper around node runtime passes doctor without false missing-file FAIL.
+  putJson(".cursor/mcp.json", {
+    mcpServers: {
+      midas: {
+        command: "cmd",
+        args: ["/c", "node", join(current, "src", "server.js")],
+      },
+    },
+  });
+  r = capture(["doctor", "cursor"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  fs.writeFileSync(at(".cursor/mcp.json"), cursorConfig);
+  // Symlinked skill folder is refused on install and reported FAIL by doctor.
+  const outsideSkill = fs.mkdtempSync(join(tmpdir(), "midas-skill-link-"));
+  try {
+    fs.rmSync(at(".cursor/skills/midas"), { recursive: true, force: true });
+    fs.symlinkSync(outsideSkill, at(".cursor/skills/midas"), "junction");
+    assert.equal(capture(["install", "cursor"]).status, 1);
+    r = capture(["doctor", "cursor"]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /^FAIL cursor:/m);
+  } finally {
+    fs.rmSync(at(".cursor/skills/midas"), { recursive: true, force: true });
+    fs.rmSync(outsideSkill, { recursive: true, force: true });
+  }
+  user("install", "cursor");
+  // Inline TOML [mcp_servers]\nmidas = {...} and single-quoted [mcp_servers.'midas'] with # End Midas are stripped cleanly.
+  const codexBefore = fs.readFileSync(at(".codex/config.toml"), "utf8");
+  fs.writeFileSync(
+    at(".codex/config.toml"),
+    '[mcp_servers]\nmidas = { command = "npx", args = ["-y", "midas-ui", "serve"] }\n',
+  );
+  user("install", "codex");
+  const codexAfter = fs.readFileSync(at(".codex/config.toml"), "utf8");
+  assert.match(codexAfter, /# Midas managed\r?\n\[mcp_servers\.midas\]/);
+  assert.doesNotMatch(codexAfter, /^midas = \{/m);
+  fs.writeFileSync(
+    at(".codex/config.toml"),
+    '# Midas managed\n[mcp_servers.\'midas\']\ncommand = "npx"\nargs = ["-y", "midas-ui", "serve"]\n# End Midas\n[features]\nkeep = true\n',
+  );
+  user("uninstall", "codex");
+  const codexStripped = fs.readFileSync(at(".codex/config.toml"), "utf8");
+  assert.doesNotMatch(codexStripped, /midas|End Midas|Midas managed/i);
+  assert.match(codexStripped, /\[features\]\r?\nkeep = true/);
+  fs.writeFileSync(at(".codex/config.toml"), codexBefore);
+  // JSON MCP entry with arbitrary `tools` property is rejected as foreign.
+  putJson(".cursor/mcp.json", {
+    mcpServers: {
+      midas: {
+        command: "npx",
+        args: ["-y", "midas-ui", "serve"],
+        tools: { open_design: { approval_mode: "approve" } },
+      },
+    },
+  });
+  r = capture(["doctor", "cursor"]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^FAIL cursor:/m);
+  fs.writeFileSync(at(".cursor/mcp.json"), cursorConfig);
+  for (const helpArgs of [["--help"], ["install", "--help"]]) {
+    r = capture(helpArgs);
+    assert.equal(r.status, 0);
+    for (const word of [
+      ...all,
+      "doctor",
+      "--project",
+      "claude mcp add midas --scope user",
+    ])
+      assert(r.stdout.includes(word), word);
+  }
   console.log("PASS friendly errors and help");
   // After uninstall doctor names agent, file and command; no empty containers remain.
   user("uninstall", ...all);

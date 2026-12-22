@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import { join, dirname, relative } from "node:path";
-import { createHash } from "node:crypto";
+import { join, dirname, relative, resolve, sep } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 
-const ignored = new Set([
+const ignoredAnywhere = new Set([
   ".git",
   ".codex",
   ".agents",
@@ -11,8 +11,6 @@ const ignored = new Set([
   ".cursor",
   ".midas-drafts",
   "node_modules",
-  "dist",
-  "coverage",
   ".vite",
   ".next",
   ".nuxt",
@@ -25,11 +23,113 @@ const ignored = new Set([
   "venv",
   "__pycache__",
 ]);
-const skipped = (key) =>
-  key
-    .split(/[\\/]/)
-    .some((n) => ignored.has(n) || n.startsWith(".env") || n === ".npmrc");
+const ignoredRootDirs = new Set(["dist", "coverage", "build", "out"]);
+const secretFile = (name) =>
+  name.startsWith(".env") ||
+  name === ".npmrc" ||
+  name === ".netrc" ||
+  name === "credentials.json" ||
+  name.startsWith("id_rsa") ||
+  /\.(pem|key)$/i.test(name);
+const skipped = (key) => {
+  const parts = key.split(/[\\/]/).filter(Boolean);
+  if (!parts.length) return false;
+  if (ignoredRootDirs.has(parts[0])) return true;
+  return parts.some((n) => ignoredAnywhere.has(n) || secretFile(n));
+};
 const hash = (data) => createHash("sha256").update(data).digest("hex");
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+function acquireLock(base) {
+  const lockPath = join(base, "session.lock");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeFileSync(
+          fd,
+          JSON.stringify({ pid: process.pid, time: Date.now() }),
+        );
+      } finally {
+        fs.closeSync(fd);
+      }
+      return lockPath;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let pid;
+      try {
+        pid = JSON.parse(fs.readFileSync(lockPath, "utf8"))?.pid;
+      } catch {}
+      if (pidAlive(pid))
+        throw Error(
+          "Draft session is locked by running process " +
+            pid +
+            ". Close the other Midas session first.",
+        );
+      if (attempt === 1)
+        throw Error("Draft session is locked by another process.");
+      fs.rmSync(lockPath, { force: true });
+    }
+  }
+}
+
+function writeTemp(target, data, mode) {
+  const tmp = join(
+    dirname(target),
+    ".midas-tmp-" + process.pid + "-" + randomBytes(6).toString("hex"),
+  );
+  const fd = fs.openSync(tmp, "wx", mode);
+  try {
+    fs.writeFileSync(fd, data);
+  } catch (e) {
+    try {
+      fs.closeSync(fd);
+    } catch {}
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw e;
+  }
+  fs.closeSync(fd);
+  return tmp;
+}
+
+function writeAtomic(target, data, mode) {
+  const tmp = writeTemp(target, data, mode);
+  try {
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw e;
+  }
+}
+
+function readBaseline(file) {
+  const entries = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (
+    !Array.isArray(entries) ||
+    !entries.every(
+      (e) =>
+        Array.isArray(e) &&
+        e.length === 2 &&
+        typeof e[0] === "string" &&
+        typeof e[1] === "string",
+    )
+  )
+    throw Error("Invalid baseline");
+  return new Map(entries);
+}
 
 // Files git would keep: tracked plus untracked, minus .gitignore. Null outside a work tree.
 function gitFiles(root) {
@@ -77,10 +177,10 @@ function scan(root, copyTo, skipLinks = false) {
   const files = new Map();
   function visit(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const name = entry.name;
-      if (skipped(name)) continue;
-      const path = join(dir, name),
+      const name = entry.name,
+        path = join(dir, name),
         key = relative(root, path);
+      if (skipped(key)) continue;
       if (entry.isSymbolicLink()) {
         if (!skipLinks) throw Error("Unsupported draft link: " + key);
         continue;
@@ -107,26 +207,68 @@ export function createDraft(project) {
   // Keep drafts out of version control even if the folder predates this marker.
   if (!fs.existsSync(join(base, ".gitignore")))
     fs.writeFileSync(join(base, ".gitignore"), "*\n");
-  // A stable path keeps tool caches keyed by root (Vite) warm across sessions,
-  // and its saved baseline lets a closed or killed session resume its pending edits.
-  const stable = join(base, "session"),
-    saved = join(base, "session.baseline.json");
-  let root, baseline;
-  const resumed = fs.existsSync(stable) && fs.existsSync(saved);
-  if (resumed) {
-    root = stable;
-    baseline = new Map(JSON.parse(fs.readFileSync(saved, "utf8")));
-    refresh();
-  } else {
-    root = fs.existsSync(stable)
-      ? fs.mkdtempSync(join(base, "session-"))
-      : (fs.mkdirSync(stable), stable);
-    baseline = copyProject(project, root);
-  }
-  const persist = () => {
-    if (root === stable) fs.writeFileSync(saved, JSON.stringify([...baseline]));
+  const lockPath = acquireLock(base);
+  let locked = true;
+  const unlock = () => {
+    if (!locked) return;
+    locked = false;
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {}
   };
-  persist();
+  let root, saved, baseline, resumed;
+  try {
+    // A stable path keeps drafts clean across sessions, and its saved baseline
+    // (or a fallback session-* baseline) lets a closed or killed session resume pending edits.
+    const stable = join(base, "session");
+    const baselinePath = (dir) => dir + ".baseline.json";
+    const candidates = [stable];
+    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith("session-"))
+        candidates.push(join(base, entry.name));
+    }
+    resumed = false;
+    for (const dir of candidates) {
+      const bf = baselinePath(dir);
+      if (!fs.existsSync(dir) || !fs.existsSync(bf)) continue;
+      try {
+        baseline = readBaseline(bf);
+        root = dir;
+        saved = bf;
+        resumed = true;
+        break;
+      } catch {}
+    }
+    if (resumed) {
+      refresh();
+    } else {
+      if (fs.existsSync(stable)) {
+        try {
+          fs.rmSync(stable, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 50,
+          });
+        } catch {}
+      }
+      fs.rmSync(baselinePath(stable), {
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+      root = fs.existsSync(stable)
+        ? fs.mkdtempSync(join(base, "session-"))
+        : (fs.mkdirSync(stable), stable);
+      saved = baselinePath(root);
+      baseline = copyProject(project, root);
+    }
+    writeAtomic(saved, JSON.stringify([...baseline]));
+  } catch (e) {
+    unlock();
+    throw e;
+  }
+  const persist = () => writeAtomic(saved, JSON.stringify([...baseline]));
   // Files left untouched in the draft follow the original, so a resumed preview is never stale.
   function refresh() {
     const draft = scan(root),
@@ -163,56 +305,150 @@ export function createDraft(project) {
   function apply(revision) {
     const plan = review();
     if (revision !== plan.revision) throw Error("Draft changed. Review again.");
+    const projectRoot = resolve(project),
+      prefix = projectRoot.endsWith(sep) ? projectRoot : projectRoot + sep;
     const writes = plan.changes.map(([key, before, after]) => {
       if (!after) throw Error("File deletion unsupported: " + key);
-      const target = join(project, key);
-      for (let p = target; p !== project; p = dirname(p)) {
+      const target = resolve(projectRoot, key);
+      if (!target.startsWith(prefix)) throw Error("Invalid draft path: " + key);
+      for (
+        let p = target;
+        p !== projectRoot && p !== dirname(p);
+        p = dirname(p)
+      ) {
         if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink())
           throw Error("Unsafe link: " + key);
       }
-      const old = fs.existsSync(target) ? fs.readFileSync(target) : undefined;
+      const st = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (st?.isDirectory()) throw Error("Target is a directory: " + key);
+      const old = st ? fs.readFileSync(target) : undefined;
+      const mode = st ? st.mode & 0o777 : undefined;
       if ((old && hash(old)) !== before)
         throw Error("Project conflict: " + key);
       const data = fs.readFileSync(join(root, key));
       if (hash(data) !== after) throw Error("Draft changed: " + key);
-      return { key, target, old, data, after };
+      return { key, target, old, mode, data, after };
     });
-    const touched = [];
+    const createdDirs = [],
+      createdTemps = [],
+      committed = [];
+    function ensureDir(dir) {
+      const missing = [];
+      let p = dir;
+      while (p !== projectRoot && p !== dirname(p)) {
+        const st = fs.lstatSync(p, { throwIfNoEntry: false });
+        if (st) {
+          if (st.isSymbolicLink())
+            throw Error("Unsafe link: " + relative(projectRoot, p));
+          if (!st.isDirectory()) {
+            const err = Error("Not a directory: " + p);
+            err.code = "ENOTDIR";
+            throw err;
+          }
+          break;
+        }
+        missing.push(p);
+        p = dirname(p);
+      }
+      for (const d of missing.reverse()) {
+        fs.mkdirSync(d);
+        createdDirs.push(d);
+      }
+    }
     try {
       for (const w of writes) {
-        fs.mkdirSync(dirname(w.target), { recursive: true });
-        const fd = fs.openSync(w.target, w.old ? "r+" : "wx");
-        try {
-          touched.push(w);
-          fs.ftruncateSync(fd);
-          fs.writeFileSync(fd, w.data);
-        } finally {
-          fs.closeSync(fd);
+        ensureDir(dirname(w.target));
+        const tmp = writeTemp(w.target, w.data, w.mode);
+        createdTemps.push(tmp);
+        for (
+          let p = dirname(w.target);
+          p !== projectRoot && p !== dirname(p);
+          p = dirname(p)
+        ) {
+          if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink())
+            throw Error("Unsafe link: " + w.key);
         }
+        const cur = fs.lstatSync(w.target, { throwIfNoEntry: false });
+        if (cur?.isSymbolicLink()) throw Error("Unsafe link: " + w.key);
+        if (cur?.isDirectory()) throw Error("Target is a directory: " + w.key);
+        if (w.old === undefined && cur)
+          throw Error("Project conflict: " + w.key);
+        fs.renameSync(tmp, w.target);
+        createdTemps.pop();
+        committed.push(w);
       }
     } catch (error) {
-      for (const w of touched.reverse()) {
-        if (w.old) fs.writeFileSync(w.target, w.old);
-        else fs.unlinkSync(w.target);
+      const rollbackErrors = [];
+      for (const tmp of createdTemps.reverse()) {
+        try {
+          fs.unlinkSync(tmp);
+        } catch (e) {
+          if (e.code !== "ENOENT") rollbackErrors.push(tmp + ": " + e.message);
+        }
       }
+      for (const w of committed.reverse()) {
+        try {
+          if (w.old !== undefined) writeAtomic(w.target, w.old, w.mode);
+          else fs.unlinkSync(w.target);
+        } catch (e) {
+          if (e.code !== "ENOENT" || w.old !== undefined)
+            rollbackErrors.push(w.key + ": " + e.message);
+        }
+      }
+      for (const d of createdDirs.reverse()) {
+        try {
+          fs.rmdirSync(d);
+        } catch (e) {
+          if (e.code !== "ENOENT" && e.code !== "ENOTEMPTY")
+            rollbackErrors.push(d + ": " + e.message);
+        }
+      }
+      if (rollbackErrors.length)
+        error.message +=
+          " (rollback errors: " + rollbackErrors.join("; ") + ")";
       throw error;
     }
     for (const w of writes) baseline.set(w.key, w.after);
-    persist();
+    try {
+      persist();
+    } catch (error) {
+      throw Object.assign(
+        Error("Failed to update draft baseline: " + error.message),
+        { applied: plan.files },
+      );
+    }
     return { applied: plan.files };
   }
   function close() {
-    if (review().files.length) return { draft: root };
-    fs.rmSync(root, { recursive: true, force: true });
-    if (root === stable) fs.rmSync(saved, { force: true });
-    // Remove the folder only when it holds nothing but our own marker.
-    if (
-      fs.readdirSync(base).join() === ".gitignore" &&
-      fs.readFileSync(join(base, ".gitignore"), "utf8") === "*\n"
-    ) {
-      fs.unlinkSync(join(base, ".gitignore"));
-      fs.rmdirSync(base);
+    let hasPending;
+    try {
+      hasPending = review().files.length > 0;
+    } catch (e) {
+      unlock();
+      throw e;
     }
+    if (hasPending) {
+      unlock();
+      return { draft: root };
+    }
+    fs.rmSync(saved, { force: true, maxRetries: 5, retryDelay: 50 });
+    fs.rmSync(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+    unlock();
+    // Remove the folder only when it holds nothing but our own marker.
+    try {
+      if (
+        fs.readdirSync(base).join() === ".gitignore" &&
+        fs.readFileSync(join(base, ".gitignore"), "utf8").trim() === "*"
+      ) {
+        fs.unlinkSync(join(base, ".gitignore"));
+        fs.rmdirSync(base);
+      }
+    } catch {}
     return {};
   }
   return { root, resumed, review, apply, close };

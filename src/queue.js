@@ -1,6 +1,25 @@
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 const text = z.string().max(240),
   pair = z.tuple([z.number(), z.number()]);
+const maxRecord = (limit) =>
+  z.record(text, text).refine((r) => Object.keys(r).length <= limit, {
+    message: "Too many entries (max " + limit + ")",
+  });
+function sameToken(header, token) {
+  if (typeof header !== "string") return false;
+  const a = Buffer.from(header);
+  const b = Buffer.from("Bearer " + token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+const sendJson = (res, status, data, extraHeaders = {}) =>
+  res
+    .writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    })
+    .end(JSON.stringify(data));
 const selection = z.object({
   viewport: pair,
   scroll: pair,
@@ -14,8 +33,8 @@ const selection = z.object({
         path: z.string().max(2000),
         classes: text,
         box: z.array(z.number()).length(4),
-        styles: z.record(text, text),
-        variables: z.record(text, text),
+        styles: maxRecord(64),
+        variables: maxRecord(64),
         parents: z.array(text).max(8),
         related: z.array(text).max(4),
         scroll: z.array(z.object({ tag: text, offset: pair })).max(12),
@@ -49,16 +68,16 @@ export class Queue {
     return [...this.jobs.values()].filter((j) => j.status === "queued");
   }
   wait(ms, signal) {
-    if (this.pending().length || signal.aborted) return Promise.resolve();
+    if (this.pending().length || signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
-        signal.removeEventListener("abort", done);
+        signal?.removeEventListener("abort", done);
         this.listeners.delete(done);
         resolve();
       };
       const timer = setTimeout(done, ms);
-      signal.addEventListener("abort", done);
+      signal?.addEventListener("abort", done);
       this.listeners.add(done);
     });
   }
@@ -89,7 +108,7 @@ export class Queue {
         const old = [...this.jobs.values()].find(
           (j) => !["active", "queued"].includes(j.status),
         );
-        if (!old) throw Error("Queue full");
+        if (!old) throw Object.assign(Error("Queue full"), { status: 429 });
         this.jobs.delete(old.id);
       }
       this.jobs.set(m.id, {
@@ -101,7 +120,11 @@ export class Queue {
       });
       this.wake();
     }
-    if (m.action === "cancel") this.update(m.id, "", "cancelled");
+    if (m.action === "cancel") {
+      const j = this.jobs.get(m.id);
+      if (j && ["queued", "active"].includes(j.status))
+        this.update(m.id, "", "cancelled");
+    }
     return {
       jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
       draft: this.draft,
@@ -115,28 +138,44 @@ export class Queue {
         req.method !== "POST" ||
         req.headers.origin !== origin ||
         "http://" + req.headers.host !== origin ||
-        req.headers.authorization !== "Bearer " + token ||
-        req.headers["content-type"] !== "application/json"
+        !sameToken(req.headers.authorization, token) ||
+        (req.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase() !== "application/json"
       )
-        return res.writeHead(403).end();
+        return sendJson(res, 403, { error: "Forbidden" });
       try {
         const chunks = [];
         let size = 0;
         for await (const chunk of req) {
-          if ((size += chunk.length) > 131072) return res.writeHead(413).end();
+          if ((size += chunk.length) > 131072) {
+            sendJson(
+              res,
+              413,
+              { error: "Payload too large" },
+              { Connection: "close" },
+            );
+            res.once("finish", () => req.destroy());
+            return;
+          }
           chunks.push(chunk);
         }
         const result = this.receive(
           JSON.parse(Buffer.concat(chunks).toString()),
         );
-        res
-          .writeHead(200, {
-            "Content-Type": "application/json",
-            "Cache-Control": "no-store",
-          })
-          .end(JSON.stringify(result));
-      } catch {
-        res.writeHead(400).end();
+        sendJson(res, 200, result);
+      } catch (err) {
+        const status = err?.status === 429 ? 429 : 400;
+        const error =
+          status === 429
+            ? "Queue full"
+            : err instanceof SyntaxError
+              ? "Invalid JSON"
+              : err?.issues?.[0]?.message
+                ? "Invalid request: " + err.issues[0].message
+                : "Invalid request";
+        sendJson(res, status, { error });
       }
     };
   }

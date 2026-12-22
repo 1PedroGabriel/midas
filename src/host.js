@@ -10,10 +10,14 @@ const overlayPath = "/__midas/overlay.js";
 const tag = '<script type="module" src="' + overlayPath + '"></script>';
 const types = {
   ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json",
+  ".map": "application/json; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -24,12 +28,28 @@ const types = {
   ".ico": "image/x-icon",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mp3": "audio/mpeg",
+  ".pdf": "application/pdf",
   ".txt": "text/plain; charset=utf-8",
 };
 
+const docPattern =
+  /<!--[\s\S]*?-->|<(script|style|textarea)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/\1\s*>|(<!doctype\s+html\b|<(?:html|head|body)(?=[\s>/]))/gi;
+export function isFullDocument(html) {
+  docPattern.lastIndex = 0;
+  for (const m of html.matchAll(docPattern)) if (m[2]) return true;
+  return false;
+}
+
 export function inject(html) {
-  const i = html.lastIndexOf("</body>");
-  return i < 0 ? html + tag : html.slice(0, i) + tag + html.slice(i);
+  let at = -1;
+  for (const m of html.matchAll(
+    /<!--[\s\S]*?-->|<(script|style|textarea)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/\1\s*>|<\/body(?=\s*>)/gi,
+  ))
+    if (m[0][1] === "/") at = m.index;
+  return at < 0 ? html + tag : html.slice(0, at) + tag + html.slice(at);
 }
 
 export function loopback(url) {
@@ -39,6 +59,10 @@ export function loopback(url) {
     !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)
   )
     throw Error("Pass a local http dev server URL (localhost or 127.0.0.1)");
+  if (u.pathname !== "/" || u.search || u.hash || u.username || u.password)
+    throw Error(
+      "Pass the root of a local http dev server URL (for example http://127.0.0.1:3000)",
+    );
   return u;
 }
 
@@ -63,22 +87,39 @@ export function reachable(u) {
 export async function createHost({ queue, token, upstream, root }) {
   const bridge = queue.middleware(token);
   let rev = 0,
-    watcher;
-  if (!upstream)
+    revTimer,
+    watcher,
+    expectedHost,
+    expectedOrigin;
+  if (!upstream && root)
     watcher = fs
-      .watch(root, { recursive: true }, () => rev++)
+      .watch(root, { recursive: true }, () => {
+        clearTimeout(revTimer);
+        revTimer = setTimeout(() => rev++, 100);
+        revTimer.unref?.();
+      })
       .on("error", () => {});
+  const allowedHost = (req) => req.headers.host === expectedHost;
+  const allowedOrigin = (req, requireOrigin) => {
+    const origin = req.headers.origin;
+    if (origin === undefined) return !requireOrigin;
+    return origin === expectedOrigin;
+  };
   const overlay = fs.readFileSync(new URL("./overlay.js", import.meta.url));
   // A failing request must never take down the MCP process that owns the host.
   const server = http.createServer((req, res) => {
     try {
-      if (req.url === overlayPath)
+      if (!allowedHost(req)) return res.writeHead(403).end("Forbidden");
+      if (req.url === overlayPath) {
+        if (req.method !== "GET" && req.method !== "HEAD")
+          return res.writeHead(405, { Allow: "GET, HEAD" }).end();
         return res
           .writeHead(200, {
             "Content-Type": "text/javascript; charset=utf-8",
             "Cache-Control": "no-store",
           })
-          .end(overlay);
+          .end(req.method === "HEAD" ? undefined : overlay);
+      }
       if (!upstream) res.setHeader("X-Midas-Rev", String(rev));
       bridge(req, res, () => (upstream ? forward(req, res) : serve(req, res)));
     } catch {
@@ -91,13 +132,18 @@ export async function createHost({ queue, token, upstream, root }) {
     if (h.origin) h.origin = upstream.origin;
     if (h.referer)
       try {
-        h.referer = upstream.origin + new URL(h.referer).pathname;
+        const ref = new URL(h.referer);
+        h.referer = upstream.origin + ref.pathname + ref.search;
       } catch {
         delete h.referer;
       }
     return h;
   }
   function forward(req, res) {
+    const safe = req.method === "GET" || req.method === "HEAD";
+    if (!allowedHost(req) || !allowedOrigin(req, !safe))
+      return res.writeHead(403).end("Forbidden");
+    const maxHtml = 16 * 1024 * 1024;
     const up = http.request(
       upstream.origin + req.url,
       {
@@ -106,35 +152,67 @@ export async function createHost({ queue, token, upstream, root }) {
       },
       (r) => {
         const h = { ...r.headers };
-        if (h.location?.startsWith(upstream.origin))
-          h.location = h.location.slice(upstream.origin.length) || "/";
+        if (h.location && /^(?:https?:)?\/\//i.test(h.location))
+          try {
+            const loc = new URL(h.location, upstream);
+            if (loc.origin === upstream.origin)
+              h.location = loc.pathname + loc.search + loc.hash;
+          } catch {}
+        const ct = h["content-type"] || "";
+        const charset = ct
+          .match(/;\s*charset\s*=\s*"?([^";\s]+)"?/i)?.[1]
+          ?.toLowerCase();
+        const injectableCharset =
+          !charset ||
+          charset === "utf-8" ||
+          charset === "utf8" ||
+          charset === "us-ascii" ||
+          charset === "ascii";
         if (
           req.method === "HEAD" ||
           [204, 304].includes(r.statusCode) ||
-          !/text\/html/.test(h["content-type"] || "")
+          !/text\/html/i.test(ct) ||
+          !injectableCharset
         ) {
           res.writeHead(r.statusCode, h);
           return r.pipe(res);
         }
         const chunks = [];
-        r.on("data", (c) => chunks.push(c));
+        let size = 0;
+        r.on("data", (c) => {
+          if ((size += c.length) > maxHtml) {
+            r.destroy();
+            if (!res.headersSent) res.writeHead(502);
+            res.end("HTML response too large");
+            return;
+          }
+          chunks.push(c);
+        });
         r.on("end", () => {
+          if (res.writableEnded) return;
           let body = Buffer.concat(chunks);
+          const encoding = (h["content-encoding"] || "").trim().toLowerCase();
           const decode = {
             gzip: zlib.gunzipSync,
             br: zlib.brotliDecompressSync,
             deflate: zlib.inflateSync,
-          }[h["content-encoding"]];
+          }[encoding];
           try {
             if (decode) body = decode(body);
           } catch {
+            delete h["content-encoding"];
+            delete h["content-length"];
+            delete h["transfer-encoding"];
             res.writeHead(r.statusCode, h);
             return res.end(Buffer.concat(chunks));
           }
           delete h["content-encoding"];
           delete h["content-length"];
           delete h["transfer-encoding"];
-          res.writeHead(r.statusCode, h).end(inject(body.toString()));
+          const text = body.toString("utf8");
+          res
+            .writeHead(r.statusCode, h)
+            .end(isFullDocument(text) ? inject(text) : body);
         });
         r.on("error", () => res.destroy());
       },
@@ -143,9 +221,14 @@ export async function createHost({ queue, token, upstream, root }) {
       if (!res.headersSent) res.writeHead(502);
       res.end("Dev server unavailable at " + upstream.origin);
     });
+    res.on("close", () => {
+      if (!res.writableEnded) up.destroy();
+    });
+    req.on("error", () => up.destroy());
     req.pipe(up);
   }
   function serve(req, res) {
+    if (!root) return res.writeHead(404).end();
     if (!["GET", "HEAD"].includes(req.method)) return res.writeHead(405).end();
     let path;
     try {
@@ -154,22 +237,36 @@ export async function createHost({ queue, token, upstream, root }) {
       return res.writeHead(400).end();
     }
     let file = resolve(root, "." + path);
+    const parts = path.split(/[\\/]/).filter(Boolean);
     if (
       (file !== root && !file.startsWith(root + sep)) ||
-      path.split("/").some((p) => p.startsWith("."))
+      path.includes("\\") ||
+      parts.some(
+        (p, i) => p.startsWith(".") && !(i === 0 && p === ".well-known"),
+      )
     )
       return res.writeHead(404).end();
-    if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory())
-      file = resolve(file, "index.html");
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
+      const htmlIndex = resolve(file, "index.html");
+      file = fs.statSync(htmlIndex, { throwIfNoEntry: false })?.isFile()
+        ? htmlIndex
+        : resolve(file, "index.htm");
+    }
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile())
       return res.writeHead(404).end("Not found");
-    const type = types[extname(file).toLowerCase()];
-    let body = fs.readFileSync(file);
-    if (extname(file).toLowerCase() === ".html")
+    const realRoot = fs.realpathSync(root),
+      realFile = fs.realpathSync(file),
+      rootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+    if (realFile !== realRoot && !realFile.startsWith(rootPrefix))
+      return res.writeHead(404).end();
+    const ext = extname(realFile).toLowerCase();
+    const type = types[ext];
+    let body = fs.readFileSync(realFile);
+    if (ext === ".html" || ext === ".htm")
       body = inject(
         instrumentHtml(
           body.toString(),
-          relative(root, file).replaceAll("\\", "/"),
+          relative(realRoot, realFile).replaceAll("\\", "/"),
         ),
       );
     res
@@ -179,12 +276,19 @@ export async function createHost({ queue, token, upstream, root }) {
       })
       .end(req.method === "HEAD" ? undefined : body);
   }
+  const sockets = new Set();
   server.on("upgrade", (req, socket, head) => {
     if (!upstream) return socket.destroy();
+    if (!allowedHost(req) || !allowedOrigin(req, true)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    sockets.add(socket);
     const up = net.connect(
       upstream.port || 80,
       upstream.hostname.replace(/^\[|\]$/g, ""),
       () => {
+        if (socket.destroyed) return up.destroy();
         const lines = Object.entries(headers(req)).flatMap(([k, v]) =>
           [v].flat().map((x) => k + ": " + x),
         );
@@ -201,16 +305,32 @@ export async function createHost({ queue, token, upstream, root }) {
       },
     );
     up.on("error", () => socket.destroy());
+    up.on("end", () => socket.destroy());
+    up.on("close", () => socket.destroy());
     socket.on("error", () => up.destroy());
+    socket.on("end", () => up.destroy());
+    socket.on("close", () => {
+      sockets.delete(socket);
+      up.destroy();
+    });
   });
-  await new Promise((ok, fail) =>
-    server.once("error", fail).listen(0, "127.0.0.1", ok),
-  );
+  await new Promise((ok, fail) => {
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", fail);
+      server.on("error", () => {});
+      expectedHost = "127.0.0.1:" + server.address().port;
+      expectedOrigin = "http://" + expectedHost;
+      ok();
+    });
+  });
   return {
-    url: "http://127.0.0.1:" + server.address().port + "/",
+    url: expectedOrigin + "/",
     close: () =>
       new Promise((ok) => {
+        clearTimeout(revTimer);
         watcher?.close();
+        for (const s of sockets) s.destroy();
         server.closeAllConnections();
         server.close(() => ok());
       }),

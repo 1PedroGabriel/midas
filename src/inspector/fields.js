@@ -24,15 +24,52 @@ const groups = {
 };
 const colors = new Set(["background-color", "color", "fill", "stroke"]);
 
-// Computed colors come as rgb()/rgba(); the native picker only takes opaque #rrggbb.
+// Computed colors come as rgb()/rgba() or CSS Color 4 strings; the native picker only takes opaque #rrggbb.
+let colorCtx;
 export function toHex(value) {
-  if (!/^rgba?\(/.test(value)) return null;
-  const [r, g, b, a = 1] = value.match(/[\d.]+/g).map(Number);
-  if (b === undefined || a === 0) return null;
-  return (
-    "#" +
-    [r, g, b].map((n) => Math.round(n).toString(16).padStart(2, "0")).join("")
-  );
+  if (!value || value === "transparent") return null;
+  if (/^rgba?\(/.test(value)) {
+    const nums = value.match(/[\d.]+%?|none/gi);
+    if (!nums || nums.length < 3) return null;
+    const [r, g, b] = nums.slice(0, 3).map(Number);
+    if ([r, g, b].some(Number.isNaN)) return null;
+    if (nums.length >= 4) {
+      const raw = nums[3];
+      const a = raw.endsWith("%")
+        ? Number(raw.slice(0, -1)) / 100
+        : Number(raw);
+      if (Number.isNaN(a) || a < 1) return null;
+    }
+    return (
+      "#" +
+      [r, g, b]
+        .map((n) =>
+          Math.max(0, Math.min(255, Math.round(n)))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")
+    );
+  }
+  if (typeof document === "undefined") return null;
+  if (!colorCtx) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 1;
+    colorCtx = c.getContext("2d", { willReadFrequently: true });
+  }
+  if (!colorCtx) return null;
+  colorCtx.clearRect(0, 0, 1, 1);
+  colorCtx.fillStyle = "#000000";
+  colorCtx.fillStyle = value;
+  if (colorCtx.fillStyle === "#000000") {
+    colorCtx.fillStyle = "#ffffff";
+    colorCtx.fillStyle = value;
+    if (colorCtx.fillStyle === "#ffffff") return null;
+  }
+  colorCtx.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = colorCtx.getImageData(0, 0, 1, 1).data;
+  if (a < 255) return null;
+  return "#" + [r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("");
 }
 
 // Every field is a text input accepting any CSS value; colors add a picker swatch.
@@ -51,14 +88,17 @@ export function buildFields($, change) {
     for (const prop of props) {
       const label = document.createElement("label"),
         input = document.createElement("input");
+      label.htmlFor = prop;
       label.append(t(prop));
       input.id = prop;
+      input.maxLength = 240;
       input.autocomplete = "off";
       input.spellcheck = false;
       input.setAttribute("aria-label", t(prop));
       const why = document.createElement("small");
       why.className = "why";
       why.id = prop + "-why";
+      why.setAttribute("aria-live", "polite");
       input.setAttribute("aria-describedby", why.id);
       input.why = why;
       let late;
@@ -67,8 +107,9 @@ export function buildFields($, change) {
         if (/^-?\d*\.?\d+$/.test(v) && !CSS.supports(prop, v)) v = v + "px";
         const blocked = /url\s*\(|\\/i.test(v);
         clearTimeout(late);
-        if (v && (blocked || !CSS.supports(prop, v))) {
+        if (v && (v.length > 240 || blocked || !CSS.supports(prop, v))) {
           input.setAttribute("aria-invalid", "true");
+          change(prop, "");
           // The reason waits for a pause, so half-typed values do not shift the layout.
           late = setTimeout(() => {
             if (input.hasAttribute("aria-invalid"))
@@ -88,7 +129,7 @@ export function buildFields($, change) {
         const swatch = document.createElement("input");
         swatch.type = "color";
         swatch.id = prop + "-swatch";
-        swatch.setAttribute("aria-label", t(prop));
+        swatch.setAttribute("aria-label", t("swatchLabel", t(prop)));
         swatch.oninput = () => {
           input.value = swatch.value;
           apply(swatch.value);

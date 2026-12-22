@@ -7,8 +7,8 @@ Use the midas MCP tools in this conversation. Never spawn another agent.
 
 ## Start
 
-1. Resolve the trusted web application folder from the workspace. In a monorepo, use the app folder the user means (the one with its own dev server or `index.html`). When developing Midas itself, use `tests/fixture/`.
-2. Call `open_design` with that absolute path and `browser` enabled. Midas serves the app itself when it can.
+1. Resolve the trusted web application folder from the workspace. In a monorepo, use the app folder the user means (the one with its own dev server or `index.html`). When developing Midas itself, start the dev server for `tests/fixture/` (for example `npm run dev`) and pass its local `url`.
+2. Call `open_design` with that absolute path and `browser` enabled. Midas serves static HTML folders itself when there is no `dev` or `start` script.
 3. If it asks for a dev server, start the project's usual dev command in the background (for example its `dev` or `start` script), wait until it listens, then call `open_design` again with `project` and the server's local `url`. If a dev server is already running, pass its `url` from the start.
 4. Tell the user the browser is ready. With a draft, add that edits stay in preview until they say "apply" or "aplicar".
 

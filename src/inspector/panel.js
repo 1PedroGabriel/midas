@@ -76,7 +76,9 @@ export function attachPanel(ui, $, panel) {
     if (!e.isPrimary || e.button !== 0 || e.target.closest("button")) return;
     header.setAttribute("data-moving", "");
     drag = [e.clientX - panel.offsetLeft, e.clientY - panel.offsetTop];
-    header.setPointerCapture(e.pointerId);
+    try {
+      header.setPointerCapture(e.pointerId);
+    } catch {}
   };
   header.onpointermove = (e) => {
     if (drag) {
