@@ -316,7 +316,12 @@ try {
   assert.match(r.stderr, /\n\s+at /);
   fs.writeFileSync(at(".cursor/mcp.json"), cursorConfig);
   r = capture(["--help"]);
-  for (const word of [...all, "doctor", "--project", "claude mcp add midas"])
+  for (const word of [
+    ...all,
+    "doctor",
+    "--project",
+    "claude mcp add midas --scope user",
+  ])
     assert(r.stdout.includes(word), word);
   console.log("PASS friendly errors and help");
   // After uninstall doctor names agent, file and command; no empty containers remain.

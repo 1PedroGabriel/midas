@@ -51,7 +51,7 @@ Each of these adds only the MCP server. The agent can drive Midas from the serve
 **Claude Code**
 
 ```sh
-claude mcp add midas -- npx -y midas-ui serve
+claude mcp add midas --scope user -- npx -y midas-ui serve
 ```
 
 **Codex**
@@ -62,7 +62,7 @@ codex mcp add midas -- npx -y midas-ui serve
 
 **Cursor:** click **Add to Cursor** above, or add the JSON below to `~/.cursor/mcp.json`.
 
-**Any MCP client** (Antigravity, VS Code, Windsurf, Gemini CLI and others):
+**Other MCP clients** (Antigravity, Windsurf, Gemini CLI and others) use this JSON; VS Code has a one-click link below:
 
 ```json
 {

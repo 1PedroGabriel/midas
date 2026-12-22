@@ -22,7 +22,7 @@ Flags:
   -h, --help Show this help
 
 Without the installer, point your agent at npx (no skill is installed):
-  claude mcp add midas -- npx -y midas-ui serve
+  claude mcp add midas --scope user -- npx -y midas-ui serve
   codex mcp add midas -- npx -y midas-ui serve
   { "mcpServers": { "midas": { "command": "npx", "args": ["-y", "midas-ui", "serve"] } } }
 

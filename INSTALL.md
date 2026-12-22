@@ -16,7 +16,7 @@ Use this guide when a user asks you to install Midas. Keep their application dir
 
 Other forms the user may prefer. They add only the MCP server, so `/midas` stays unavailable until step 2 runs; the server's instructions still tell you how to operate it:
 
-- Claude Code: `claude mcp add midas -- npx -y midas-ui serve`
+- Claude Code: `claude mcp add midas --scope user -- npx -y midas-ui serve`
 - Codex: `codex mcp add midas -- npx -y midas-ui serve`
 - Any MCP client: `{ "mcpServers": { "midas": { "command": "npx", "args": ["-y", "midas-ui", "serve"] } } }`
 
