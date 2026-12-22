@@ -12,6 +12,8 @@ import { instrument, instrumentHtml } from "../src/instrument.js";
 import { createHost } from "../src/host.js";
 import { toHex } from "../src/inspector/fields.js";
 import { createDraft } from "../src/draft.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 test("JSX elements get source and component", () => {
   const src = instrument("function Card(){return <button/>}", "Card.tsx");
@@ -147,6 +149,63 @@ test("proxy injects HTML only, rewrites redirects and survives bad encodings", a
 
 test("plugin manifests match package.json version", () => {
   execFileSync(process.execPath, ["scripts/sync-version.js", "--check"]);
+});
+
+test("server.json agrees with package.json", () => {
+  const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  const server = JSON.parse(fs.readFileSync("server.json", "utf8"));
+  assert.equal(server.name, pkg.mcpName);
+  assert.equal(server.version, pkg.version);
+  assert.deepEqual(
+    server.packages.map((p) => [p.registryType, p.identifier, p.version]),
+    [["npm", pkg.name, pkg.version]],
+  );
+});
+
+test("MCP server is usable from instructions and tool metadata alone", async () => {
+  const client = new Client({ name: "midas-unit", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  const empty = fs.mkdtempSync(join(os.tmpdir(), "midas-empty-"));
+  try {
+    const instructions = client.getInstructions();
+    assert.match(instructions, /open_design/);
+    assert.match(instructions, /wait_for_request/);
+    const { tools } = await client.listTools();
+    assert.equal(tools.length, 9);
+    // Agent-facing text stays framework-neutral.
+    assert.doesNotMatch(instructions + JSON.stringify(tools), /vite/i);
+    for (const t of tools) {
+      assert(t.title, t.name + " title");
+      assert.equal(t.annotations?.openWorldHint, false, t.name);
+      for (const [key, prop] of Object.entries(t.inputSchema.properties ?? {}))
+        assert(prop.description, t.name + "." + key + " description");
+    }
+    const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+    for (const name of [
+      "get_selection",
+      "get_pending_requests",
+      "review_design",
+    ])
+      assert.equal(byName[name].annotations.readOnlyHint, true, name);
+    assert.equal(byName.apply_design.annotations.destructiveHint, true);
+    const seconds = byName.wait_for_request.inputSchema.properties.seconds;
+    assert.equal(seconds.default, 25);
+    assert.equal(seconds.maximum, 25);
+    const r = await client.callTool({
+      name: "open_design",
+      arguments: { project: empty, browser: false },
+    });
+    assert(r.isError);
+    assert.match(r.content[0].text, /cannot serve .* dev server/);
+  } finally {
+    await client.close();
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
 });
 
 test("an unapplied draft resumes and follows untouched originals", () => {

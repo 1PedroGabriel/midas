@@ -70,9 +70,14 @@ export class Queue {
   }
   update(id, feedback, status) {
     const j = this.jobs.get(id);
-    if (j?.status === "cancelled") throw Error("Request cancelled by the user");
+    if (j?.status === "cancelled")
+      throw Error(
+        "Request cancelled by the user. Stop without editing and call wait_for_request.",
+      );
     if (!j || !["active", "queued"].includes(j.status))
-      throw Error("Request unavailable");
+      throw Error(
+        "Request unavailable: it is not queued or active. Check get_pending_requests.",
+      );
     j.feedback = feedback;
     if (status) j.status = status;
   }
