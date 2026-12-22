@@ -1,11 +1,11 @@
 {
-  "name": "designer-tools",
+  "name": "tweakpoint",
   "interface": {
-    "displayName": "Designer Tools"
+    "displayName": "Tweakpoint"
   },
   "plugins": [
     {
-      "name": "open-designer",
+      "name": "tweakpoint",
       "source": {
         "source": "local",
         "path": "./"

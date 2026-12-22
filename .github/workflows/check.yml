@@ -1,4 +1,4 @@
-name: Verify Open Designer
+name: Verify Tweakpoint
 on:
   push:
     branches: ["**"]

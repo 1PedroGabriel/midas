@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { resolve } from "node:path";
 const fixture = resolve("tests/fixture");
-const client = new Client({ name: "od-test", version: "1" });
+const client = new Client({ name: "tp-test", version: "1" });
 const call = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args });
   assert(!r.isError, r.content[0].text);
@@ -18,7 +18,7 @@ try {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [process.env.OD_SERVER || "src/server.js"],
+      args: [process.env.TP_SERVER || "src/server.js"],
     }),
   );
   assert.equal((await client.listTools()).tools.length, 9);
@@ -32,7 +32,7 @@ try {
   );
   const { url, draft } = await call("open_design", {
     browser: false,
-    project: process.env.OD_PROJECT || fixture,
+    project: process.env.TP_PROJECT || fixture,
   });
   const p = await browser.newPage({
     viewport: { width: 1440, height: 900 },
@@ -46,22 +46,22 @@ try {
     console.error(e);
   });
   await p.goto(url, { timeout: 30000, waitUntil: "domcontentloaded" });
-  const ui = p.locator("open-designer"),
+  const ui = p.locator("tweakpoint-panel"),
     btn = (key) => ui.locator("#" + key);
   await ui.locator("#status[data-online]").waitFor({ state: "attached" });
-  if (process.env.OD_PROJECT) {
+  if (process.env.TP_PROJECT) {
     await p.locator("h1").click();
     assert.match(await btn("info").textContent(), /main.tsx/);
     console.log("PASS external Vite project");
   } else {
-    const endpoint = new URL("/__open_designer", url);
+    const endpoint = new URL("/__tweakpoint", url);
     assert.equal(
       (
         await fetch(endpoint, {
           method: "POST",
           headers: {
             origin: "https://example.org",
-            Authorization: "Bearer " + url.split("#od=")[1],
+            Authorization: "Bearer " + url.split("#tp=")[1],
             "Content-Type": "application/json",
           },
           body: "{}",
@@ -77,7 +77,7 @@ try {
       method: "POST",
       headers: {
         origin: endpoint.origin,
-        Authorization: "Bearer " + url.split("#od=")[1],
+        Authorization: "Bearer " + url.split("#tp=")[1],
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ action: "exec" }),
@@ -117,8 +117,8 @@ try {
       fixture.style.cssText =
         "position:fixed;top:80px;left:100px;z-index:500;background:white";
       fixture.innerHTML = `<style>#icon-fixture svg,#icon-fixture i {width:28px;height:28px;display:inline-block}#icon-fixture i::before{content:'★'}</style>
-        <button data-od-source="toolbar.tsx:10:4"><svg style="pointer-events:none" viewBox="0 0 20 20"><path d="M0 0H20V20H0Z" fill="currentColor"/></svg></button>
-        <button><svg data-od-source="toolbar.tsx:11:4" viewBox="0 0 20 20"><path data-od-source="toolbar.tsx:12:8" d="M0 0H20V20H0Z" fill="#222222"/></svg></button>
+        <button data-tp-source="toolbar.tsx:10:4"><svg style="pointer-events:none" viewBox="0 0 20 20"><path d="M0 0H20V20H0Z" fill="currentColor"/></svg></button>
+        <button><svg data-tp-source="toolbar.tsx:11:4" viewBox="0 0 20 20"><path data-tp-source="toolbar.tsx:12:8" d="M0 0H20V20H0Z" fill="#222222"/></svg></button>
         <button><i class="fa-star" style="pointer-events:none"></i></button>`;
       document.body.append(fixture);
     });
@@ -160,8 +160,8 @@ try {
       first = cards.first(),
       second = cards.nth(1);
     assert.equal(
-      await first.getAttribute("data-od-source"),
-      await second.getAttribute("data-od-source"),
+      await first.getAttribute("data-tp-source"),
+      await second.getAttribute("data-tp-source"),
     );
     const click = async (el, modifiers = []) =>
       el.click({ position: { x: 10, y: 10 }, modifiers });
@@ -395,7 +395,7 @@ try {
   await call("close_design");
   await ui.locator("#status").getByText("Closed").waitFor({ timeout: 10000 });
   assert(await ui.locator("#send").isDisabled());
-  if (!process.env.OD_PROJECT) {
+  if (!process.env.TP_PROJECT) {
     const project = fs.mkdtempSync(resolve("tests/fixture/.batch-test-"));
     try {
       const html = resolve(project, "index.html"),

@@ -8,7 +8,7 @@ export function attachPanel(ui, $, panel) {
     $("fold").setAttribute("aria-label", $("fold").title);
     clamp();
   };
-  const positionKey = "od:panel-position";
+  const positionKey = "tp:panel-position";
   let position;
   try {
     const saved = JSON.parse(localStorage.getItem(positionKey));
@@ -43,10 +43,10 @@ export function attachPanel(ui, $, panel) {
     $("expand").setAttribute("aria-label", $("expand").title);
     clamp();
   }
-  expand(sessionStorage.getItem("od:roomy") === "true");
+  expand(sessionStorage.getItem("tp:roomy") === "true");
   $("expand").onclick = () => {
     const wide = $("expand").getAttribute("aria-pressed") !== "true";
-    sessionStorage.setItem("od:roomy", String(wide));
+    sessionStorage.setItem("tp:roomy", String(wide));
     expand(wide);
   };
   new ResizeObserver(() => clamp()).observe(panel);

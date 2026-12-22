@@ -16,7 +16,7 @@ import { createDraft } from "../src/draft.js";
 test("JSX elements get source and component", () => {
   const src = instrument("function Card(){return <button/>}", "Card.tsx");
   assert.match(src, /Card.tsx:1:24/);
-  assert.match(src, /data-od-component="Card"/);
+  assert.match(src, /data-tp-component="Card"/);
 });
 
 test("HTML elements get line and column, skipping head, comments and scripts", () => {
@@ -24,9 +24,9 @@ test("HTML elements get line and column, skipping head, comments and scripts", (
     '<!doctype html>\n<html><body>\n  <main><!-- <p> --><script>"<b>"</script>\n<h1>Oi</h1></main></body></html>',
     "a b.html",
   );
-  assert.match(html, /<main data-od-source="a%20b.html:3:3">/);
-  assert.match(html, /<h1 data-od-source="a%20b.html:4:1">/);
-  assert.doesNotMatch(html, /<(html|p|b) data-od-source/);
+  assert.match(html, /<main data-tp-source="a%20b.html:3:3">/);
+  assert.match(html, /<h1 data-tp-source="a%20b.html:4:1">/);
+  assert.doesNotMatch(html, /<(html|p|b) data-tp-source/);
 });
 
 test("queue rejects unknown actions and releases aborted waits", async () => {
@@ -54,23 +54,23 @@ test("production build carries no designer markers", async () => {
   for (const file of built.output)
     assert.doesNotMatch(
       String(file.code || file.source),
-      /data-od-source|data-od-component|__open_designer|open-designer/,
+      /data-tp-source|data-tp-component|__tweakpoint|tweakpoint/,
     );
 });
 
-const tail = 'src="/__open_designer/overlay.js"></script></body>';
+const tail = 'src="/__tweakpoint/overlay.js"></script></body>';
 async function withHost(opts, run) {
   const host = await createHost({ queue: new Queue(), token: "t", ...opts });
   const get = (p, init) =>
     fetch(new URL(p, host.url), { redirect: "manual", ...init });
   try {
     assert.equal(
-      (await get("/__open_designer", { method: "POST", body: "{}" })).status,
+      (await get("/__tweakpoint", { method: "POST", body: "{}" })).status,
       403,
     );
     assert.match(
-      await (await get("/__open_designer/overlay.js")).text(),
-      /open-designer/,
+      await (await get("/__tweakpoint/overlay.js")).text(),
+      /tweakpoint/,
     );
     await run(get);
   } finally {
@@ -79,14 +79,14 @@ async function withHost(opts, run) {
 }
 
 test("static host serves instrumented HTML and hides private files", async () => {
-  const tmp = fs.mkdtempSync(join(os.tmpdir(), "od-host-"));
+  const tmp = fs.mkdtempSync(join(os.tmpdir(), "tp-host-"));
   fs.writeFileSync(join(tmp, "index.html"), "<body><h1>Static</h1></body>");
   fs.writeFileSync(join(tmp, ".env"), "SECRET=1");
   try {
     await withHost({ root: tmp }, async (get) => {
       const page = await (await get("/")).text();
       assert(page.endsWith(tail));
-      assert.match(page, /<h1 data-od-source="index.html:1:7">/);
+      assert.match(page, /<h1 data-tp-source="index.html:1:7">/);
       assert.equal((await get("/.env")).status, 404);
       assert.equal((await get("/..%2f..%2fetc/hosts")).status, 404);
     });
@@ -153,7 +153,7 @@ test("plugin manifests match package.json version", () => {
 });
 
 test("an unapplied draft resumes and follows untouched originals", () => {
-  const project = fs.mkdtempSync(join(os.tmpdir(), "od-draft-"));
+  const project = fs.mkdtempSync(join(os.tmpdir(), "tp-draft-"));
   fs.writeFileSync(join(project, "a.css"), "a{}");
   fs.writeFileSync(join(project, "b.css"), "b{}");
   try {
@@ -174,7 +174,7 @@ test("an unapplied draft resumes and follows untouched originals", () => {
       "a{color:red}",
     );
     assert.deepEqual(second.close(), {});
-    assert(!fs.existsSync(join(project, ".open-designer-drafts")));
+    assert(!fs.existsSync(join(project, ".tweakpoint-drafts")));
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }

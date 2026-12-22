@@ -40,14 +40,14 @@ for (const file of paths) {
   entries[file] = bytes;
 }
 fs.mkdirSync("release", { recursive: true });
-const filename = "release/open-designer-" + pkg.version + ".zip";
+const filename = "release/tweakpoint-" + pkg.version + ".zip";
 fs.writeFileSync(filename, zipSync(entries, { level: 9 }));
 assert.deepEqual(
   Object.keys(unzipSync(fs.readFileSync(filename))),
   Object.keys(entries),
 );
 console.log(filename);
-const stage = fs.mkdtempSync(join(tmpdir(), "od-package-"));
+const stage = fs.mkdtempSync(join(tmpdir(), "tp-package-"));
 try {
   for (const file of pkg.files)
     fs.cpSync(file, join(stage, file), { recursive: true });
@@ -68,7 +68,7 @@ try {
   assert.equal(run.status, 0);
   fs.copyFileSync(
     join(stage, pkg.name + "-" + pkg.version + ".tgz"),
-    resolve("release/open-designer.tgz"),
+    resolve("release/tweakpoint.tgz"),
   );
 } finally {
   fs.rmSync(stage, { recursive: true, force: true });

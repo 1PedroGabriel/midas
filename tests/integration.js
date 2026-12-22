@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-const dir = fs.mkdtempSync(join(tmpdir(), "od-vite-"));
-const home = fs.mkdtempSync(join(tmpdir(), "od-user-"));
+const dir = fs.mkdtempSync(join(tmpdir(), "tp-vite-"));
+const home = fs.mkdtempSync(join(tmpdir(), "tp-user-"));
 const env = {
   ...process.env,
   HOME: home,
@@ -42,7 +42,7 @@ try {
   assert(!fs.existsSync(join(home, ".claude.json")));
   assert.match(
     fs.readFileSync(join(home, ".codex/config.toml"), "utf8"),
-    /mcp_servers.open-designer/,
+    /mcp_servers.tweakpoint/,
   );
   fs.writeFileSync(
     join(home, ".claude.json"),
@@ -63,12 +63,12 @@ try {
   ];
   for (const config of configs) {
     const server = JSON.parse(fs.readFileSync(join(home, config))).mcpServers[
-      "open-designer"
+      "tweakpoint"
     ];
     assert(fs.existsSync(server.args[0]));
   }
   for (const base of [".agents", ".claude", ".cursor", ".gemini/config"])
-    assert(fs.existsSync(join(home, base, "skills/open-designer/SKILL.md")));
+    assert(fs.existsSync(join(home, base, "skills/tweakpoint/SKILL.md")));
   assert.deepEqual(fs.readdirSync(dir), []);
   write(
     "package.json",
@@ -107,11 +107,11 @@ try {
       .map((f) => [f, fs.statSync(file(f)).isFile() ? read(f) : null]);
   const before = snapshot();
   const globalServer = JSON.parse(fs.readFileSync(join(home, ".claude.json")))
-    .mcpServers["open-designer"].args[0];
+    .mcpServers["tweakpoint"].args[0];
   run(process.execPath, ["tests/browser.js"], process.cwd(), {
     ...process.env,
-    OD_PROJECT: dir,
-    OD_SERVER: globalServer,
+    TP_PROJECT: dir,
+    TP_SERVER: globalServer,
   });
   user("uninstall");
   user("uninstall");
@@ -121,6 +121,71 @@ try {
   });
   assert.deepEqual(snapshot(), before);
   console.log("PASS user profiles, no application file changes");
+  // An Open Designer (pre-0.4) install is migrated: its managed entries and unmodified skills go.
+  const oldRuntime = join(home, ".open-designer/runtime/0123456789abcdef0123");
+  const oldServer = join(oldRuntime, "src/server.js");
+  const oldSkill = "---\nname: open-designer\n---\nOld skill\n";
+  fs.mkdirSync(join(oldRuntime, "skills/open-designer"), { recursive: true });
+  fs.writeFileSync(join(oldRuntime, "skills/open-designer/SKILL.md"), oldSkill);
+  const legacyJson = () => {
+    const claude = JSON.parse(fs.readFileSync(join(home, ".claude.json")));
+    claude.mcpServers["open-designer"] = { command: "node", args: [oldServer] };
+    fs.writeFileSync(join(home, ".claude.json"), JSON.stringify(claude));
+  };
+  const legacySkill = (base, text = oldSkill) => {
+    fs.mkdirSync(join(home, base, "skills/open-designer"), { recursive: true });
+    fs.writeFileSync(join(home, base, "skills/open-designer/SKILL.md"), text);
+  };
+  const approvals = [
+    "get_selection",
+    "get_pending_requests",
+    "wait_for_request",
+    "send_feedback",
+    "finish_request",
+    "review_design",
+    "close_design",
+    "apply_design",
+  ]
+    .map(
+      (t) =>
+        `tools.${t}.approval_mode = "${t === "apply_design" ? "prompt" : "approve"}"\n`,
+    )
+    .join("");
+  fs.appendFileSync(
+    join(home, ".codex/config.toml"),
+    `# Open Designer managed\n[mcp_servers.open-designer]\ncommand = "node"\nargs = [${JSON.stringify(oldServer)}]\n${approvals}# End Open Designer\n`,
+  );
+  legacyJson();
+  for (const base of [".claude", ".agents"]) legacySkill(base);
+  // Cursor has no legacy entry, so its skill cannot be proven ours and stays.
+  legacySkill(".cursor", oldSkill + "customized\n");
+  user("install", "claude", "codex", "cursor");
+  user("doctor", "claude", "codex", "cursor");
+  const migrated = JSON.parse(fs.readFileSync(join(home, ".claude.json")));
+  assert(!migrated.mcpServers["open-designer"]);
+  assert(migrated.mcpServers.tweakpoint);
+  const codexConfig = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
+  assert.doesNotMatch(codexConfig, /open-designer|Open Designer/);
+  assert.match(codexConfig, /# Tweakpoint managed\n\[mcp_servers.tweakpoint\]/);
+  for (const base of [".claude", ".agents"]) {
+    assert(!fs.existsSync(join(home, base, "skills/open-designer/SKILL.md")));
+    assert(fs.existsSync(join(home, base, "skills/tweakpoint/SKILL.md")));
+  }
+  assert(fs.existsSync(join(home, ".cursor/skills/open-designer/SKILL.md")));
+  fs.rmSync(join(home, ".cursor/skills/open-designer"), { recursive: true });
+  legacyJson();
+  legacySkill(".claude");
+  user("uninstall", "claude", "codex", "cursor");
+  assert.deepEqual(JSON.parse(fs.readFileSync(join(home, ".claude.json"))), {
+    other: true,
+    mcpServers: { other: { command: "example" } },
+  });
+  assert(!fs.existsSync(join(home, ".claude/skills/open-designer/SKILL.md")));
+  assert.doesNotMatch(
+    fs.readFileSync(join(home, ".codex/config.toml"), "utf8"),
+    /mcp_servers/,
+  );
+  console.log("PASS migration from open-designer");
   const invoke = (cmd) => run(process.execPath, [cli, cmd, "--project"]);
   invoke("install");
   const first = read(".mcp.json");
@@ -129,24 +194,21 @@ try {
   assert.equal(first, read(".mcp.json"));
   assert.match(first, /preserve this/);
   const runtime = JSON.parse(read(".agents/mcp_config.json")).mcpServers[
-    "open-designer"
+    "tweakpoint"
   ].args[0];
   assert(fs.existsSync(runtime));
   run(process.execPath, ["tests/browser.js"], process.cwd(), {
     ...process.env,
-    OD_PROJECT: dir,
-    OD_SERVER: runtime,
+    TP_PROJECT: dir,
+    TP_SERVER: runtime,
   });
   run(process.execPath, [file("node_modules/vite/bin/vite.js"), "build"]);
   for (const f of fs.readdirSync(file("dist/assets")))
-    assert.doesNotMatch(
-      read("dist/assets/" + f),
-      /data-od-source|open-designer/,
-    );
+    assert.doesNotMatch(read("dist/assets/" + f), /data-tp-source|tweakpoint/);
   invoke("uninstall");
   invoke("uninstall");
   assert.match(read(".mcp.json"), /existing/);
-  assert.doesNotMatch(read(".mcp.json"), /open-designer/);
+  assert.doesNotMatch(read(".mcp.json"), /tweakpoint/);
   assert.equal(read(".codex/config.toml"), "# keep\n[features]\nfoo = false\n");
   console.log("PASS second project, install, update, doctor, uninstall");
 } finally {

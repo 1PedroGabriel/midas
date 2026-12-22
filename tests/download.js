@@ -8,16 +8,16 @@ import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const dir = fs.mkdtempSync(join(tmpdir(), "od-download-"));
+const dir = fs.mkdtempSync(join(tmpdir(), "tp-download-"));
 const source = process.argv.includes("--source");
-const filename = source ? "HEAD.tar.gz" : "open-designer.tgz";
+const filename = source ? "HEAD.tar.gz" : "tweakpoint.tgz";
 if (source) {
-  const root = join(dir, "open-designer-HEAD");
+  const root = join(dir, "tweakpoint-HEAD");
   fs.mkdirSync(root);
   const pkg = JSON.parse(fs.readFileSync("package.json"));
   for (const file of ["package.json", "package-lock.json", ...pkg.files])
     fs.cpSync(file, join(root, file), { recursive: true });
-  execFileSync("tar", ["-czf", filename, "open-designer-HEAD"], { cwd: dir });
+  execFileSync("tar", ["-czf", filename, "tweakpoint-HEAD"], { cwd: dir });
 }
 const archive = fs.readFileSync(join(source ? dir : "release", filename));
 const home = join(dir, "home"),
@@ -61,10 +61,10 @@ try {
   await invoke("doctor", "codex");
   assert.deepEqual(fs.readdirSync(cwd), []);
   const cfg = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
-  assert.match(cfg, /mcp_servers.open-designer/);
+  assert.match(cfg, /mcp_servers.tweakpoint/);
   const [runtime] = JSON.parse(cfg.match(/^args = (.*)$/m)[1]);
   assert(fs.existsSync(runtime));
-  const mcp = new Client({ name: "od-download", version: "1" });
+  const mcp = new Client({ name: "tp-download", version: "1" });
   await mcp.connect(
     new StdioClientTransport({
       command: process.execPath,
@@ -74,7 +74,7 @@ try {
   );
   assert.equal((await mcp.listTools()).tools.length, 9);
   await mcp.close();
-  assert(fs.existsSync(join(home, ".agents/skills/open-designer/SKILL.md")));
+  assert(fs.existsSync(join(home, ".agents/skills/tweakpoint/SKILL.md")));
   console.log("PASS one-command install from URL in empty workspace");
 } finally {
   server.close();

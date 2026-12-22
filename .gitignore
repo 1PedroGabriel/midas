@@ -7,8 +7,8 @@ release/
 *.log
 .env*
 !.env.example
-open-designer.json
-.od-test/
+tweakpoint.json
+.tp-test/
 playwright-report/
 test-results/
 .DS_Store

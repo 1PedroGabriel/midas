@@ -60,7 +60,7 @@ tool(
     if (session) {
       if (root !== session.root || upstream?.origin !== session.upstream)
         throw Error("Close current project first");
-      const link = session.url + "#od=" + session.token;
+      const link = session.url + "#tp=" + session.token;
       if (browser) openBrowser(link);
       return {
         status: "open",
@@ -105,12 +105,12 @@ tool(
         draft,
         upstream: upstream?.origin,
       };
-      if (browser) openBrowser(url + "#od=" + token);
+      if (browser) openBrowser(url + "#tp=" + token);
       return {
         status: "open",
         mode,
         draft: draft?.root,
-        url: browser ? url : url + "#od=" + token,
+        url: browser ? url : url + "#tp=" + token,
         // A resumed draft carries edits from an earlier session that are not applied yet.
         ...(draft?.resumed && pending.length && { resumed: pending }),
       };

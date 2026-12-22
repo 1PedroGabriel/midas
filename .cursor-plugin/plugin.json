@@ -1,9 +1,9 @@
 {
-  "name": "open-designer",
-  "version": "0.3.0",
+  "name": "tweakpoint",
+  "version": "0.4.0",
   "description": "Visual design mode for any local web app, with edits sent to the active conversation.",
   "mcpServers": {
-    "open-designer": {
+    "tweakpoint": {
       "type": "stdio",
       "command": "node",
       "args": [

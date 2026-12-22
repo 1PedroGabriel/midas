@@ -15,7 +15,7 @@ const project = process.argv.includes("--project");
 const root = project ? process.cwd() : homedir(),
   cmd = process.argv[2] || "install",
   remove = cmd === "uninstall";
-const name = "open-designer",
+const name = "tweakpoint",
   runtime = join(import.meta.dirname, "server.js");
 const server = { command: "node", args: [runtime] };
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
@@ -59,7 +59,7 @@ const agents = requested.length
     : detected;
 if (!agents.length)
   throw Error(
-    "No client detected. Specify a client, for example: open-designer install codex",
+    "No client detected. Specify a client, for example: tweakpoint install codex",
   );
 const configs = agents.map((a) => targets[a][0]);
 const skillDirs = [...new Set(agents.map((a) => targets[a][1]))];
@@ -68,19 +68,34 @@ const skill = read(join(packageRoot, "skills", name, "SKILL.md"));
 // Runtimes before 0.3 kept server.js at the package root, later ones under src/.
 const runtimeRoot = (entry) =>
   basename(dirname(entry)) === "src" ? dirname(dirname(entry)) : dirname(entry);
+// Before 0.4 the product was "Open Designer". Its managed entries and skills are
+// migrated: removed by install, update and uninstall when they match what it wrote.
+const legacy = "open-designer";
+const brands = [
+  {
+    key: legacy,
+    label: "Open Designer",
+    runtimes: join(homedir(), ".open-designer", "runtime"),
+  },
+  { key: name, label: "Tweakpoint", runtimes: dirname(packageRoot) },
+];
+const runtimeDir = (key) =>
+  key === legacy ? "/.open-designer/runtime/" : "/.tweakpoint/runtime/";
 const plans = [];
 for (const dir of new Set([...skillDirs, ...configs.map((f) => dirname(f))])) {
   for (const path of [
     dir,
     join(dir, "skills"),
-    join(dir, "skills", name),
-    join(dir, "skills", name, "SKILL.md"),
+    ...brands.flatMap(({ key }) => [
+      join(dir, "skills", key),
+      join(dir, "skills", key, "SKILL.md"),
+    ]),
   ]) {
     if (fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
       throw Error("Refusing to follow symlink " + path);
   }
 }
-const marker = "# Open Designer managed";
+const marker = "# Tweakpoint managed";
 const approvals = [
   "get_selection",
   "get_pending_requests",
@@ -102,40 +117,44 @@ const approvals = [
   .join("");
 const block =
   marker +
-  '\n[mcp_servers.open-designer]\ncommand = "node"\nargs = [' +
+  '\n[mcp_servers.tweakpoint]\ncommand = "node"\nargs = [' +
   JSON.stringify(runtime) +
   "]\n" +
   approvals +
-  "# End Open Designer\n";
+  "# End Tweakpoint\n";
 const priorRuntimes = new Map();
 for (const file of configs) {
   const old = read(file);
   if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink())
     throw Error("Symlink: " + file);
-  let next;
+  let next = old;
   if (file.endsWith("toml")) {
-    const found = toml(old).mcp_servers?.[name];
-    if (found) priorRuntimes.set(file, found.args?.[0]);
-    const re =
-      /# Open Designer managed\r?\n\[mcp_servers.open-designer\]\r?\ncommand = "node"\r?\nargs = \[.*\]\r?\n(?:tools\.\w+\.approval_mode = "(?:approve|prompt)"\r?\n)*# End Open Designer\r?\n/;
-    if (
-      found &&
-      (!re.test(old) ||
-        !equal(
-          { ...found },
-          {
-            command: "node",
-            args: [found.args?.[0]],
-            ...(found.tools && { tools: toml(approvals).tools }),
-          },
-        ))
-    )
-      throw Error("Existing entry in " + file);
-    next = found
-      ? old.replace(re, () => (remove ? "" : block))
-      : remove
-        ? old
-        : old + (old && !old.endsWith("\n") ? "\n" : "") + block;
+    for (const { key, label } of brands) {
+      const found = toml(next).mcp_servers?.[key];
+      if (found) priorRuntimes.set(key + " " + file, found.args?.[0]);
+      const re = new RegExp(
+        String.raw`# ${label} managed\r?\n\[mcp_servers\.${key}\]\r?\ncommand = "node"\r?\nargs = \[.*\]\r?\n(?:tools\.\w+\.approval_mode = "(?:approve|prompt)"\r?\n)*# End ${label}\r?\n`,
+      );
+      if (
+        found &&
+        (!re.test(next) ||
+          !equal(
+            { ...found },
+            {
+              command: "node",
+              args: [found.args?.[0]],
+              ...(found.tools && { tools: toml(approvals).tools }),
+            },
+          ))
+      )
+        throw Error("Existing entry in " + file);
+      const drop = remove || key === legacy;
+      next = found
+        ? next.replace(re, () => (drop ? "" : block))
+        : drop
+          ? next
+          : next + (next && !next.endsWith("\n") ? "\n" : "") + block;
+    }
     toml(next);
   } else {
     const errors = [],
@@ -151,53 +170,59 @@ for (const file of configs) {
           Array.isArray(data.mcpServers)))
     )
       throw Error("Invalid " + file);
-    const found = data.mcpServers?.[name];
-    if (found) priorRuntimes.set(file, found.args?.[0]);
-    if (found === null || found === false || found === "")
-      throw Error("Existing entry in " + file);
-    if (
-      found &&
-      (!equal({ ...found }, { command: "node", args: [found.args?.[0]] }) ||
-        !String(found.args[0])
-          .replaceAll("\\", "/")
-          .includes("/.open-designer/runtime/"))
-    )
-      throw Error("Existing entry in " + file);
-    next =
-      (remove && !found) || (!remove && equal(found, server))
-        ? old
-        : applyEdits(
-            old || "{}",
-            modify(
-              old || "{}",
-              ["mcpServers", name],
-              remove ? undefined : server,
-              { formattingOptions: { insertSpaces: true, tabSize: 2 } },
-            ),
-          );
+    for (const { key } of brands) {
+      const found = data.mcpServers?.[key];
+      if (found) priorRuntimes.set(key + " " + file, found.args?.[0]);
+      if (found === null || found === false || found === "")
+        throw Error("Existing entry in " + file);
+      if (
+        found &&
+        (!equal({ ...found }, { command: "node", args: [found.args?.[0]] }) ||
+          !String(found.args[0])
+            .replaceAll("\\", "/")
+            .includes(runtimeDir(key)))
+      )
+        throw Error("Existing entry in " + file);
+      const drop = remove || key === legacy;
+      if ((drop && !found) || (!drop && equal(found, server))) continue;
+      next = applyEdits(
+        next || "{}",
+        modify(next || "{}", ["mcpServers", key], drop ? undefined : server, {
+          formattingOptions: { insertSpaces: true, tabSize: 2 },
+        }),
+      );
+    }
     if (!remove && !equal(parse(next).mcpServers[name], server))
       throw Error("Validation failed " + file);
   }
   if (old !== next) plans.push([file, next, old]);
 }
 for (const dir of skillDirs) {
-  const file = join(dir, "skills", name, "SKILL.md"),
-    old = read(file);
-  if (old && old !== skill) {
-    const managed = agents.some((a) => {
-      const [config, skillDir] = targets[a];
-      const entry = priorRuntimes.get(config);
-      return (
-        skillDir === dir &&
-        typeof entry === "string" &&
-        dirname(runtimeRoot(resolve(entry))) === dirname(packageRoot) &&
-        old === read(join(runtimeRoot(entry), "skills", name, "SKILL.md"))
-      );
-    });
-    if (!managed) throw Error("Preserving customized skill " + file);
+  for (const { key, runtimes } of brands) {
+    const file = join(dir, "skills", key, "SKILL.md"),
+      old = read(file),
+      drop = remove || key === legacy;
+    if (old && (key === legacy || old !== skill)) {
+      const managed = agents.some((a) => {
+        const [config, skillDir] = targets[a];
+        const entry = priorRuntimes.get(key + " " + config);
+        return (
+          skillDir === dir &&
+          typeof entry === "string" &&
+          dirname(runtimeRoot(resolve(entry))) === runtimes &&
+          old === read(join(runtimeRoot(entry), "skills", key, "SKILL.md"))
+        );
+      });
+      if (!managed && key === legacy) {
+        // A legacy skill we cannot prove is ours stays; it must not block the new install.
+        console.warn("Leaving legacy skill " + file);
+        continue;
+      }
+      if (!managed) throw Error("Preserving customized skill " + file);
+    }
+    if (drop ? old : old !== skill)
+      plans.push([file, drop ? null : skill, old]);
   }
-  if (remove ? old : old !== skill)
-    plans.push([file, remove ? null : skill, old]);
 }
 if (cmd === "doctor" && plans.length)
   throw Error("Missing or outdated configuration");
@@ -207,7 +232,7 @@ for (const [file, content, previous] of plans) {
   if (content === null) fs.unlinkSync(file);
   else {
     fs.mkdirSync(dirname(file), { recursive: true });
-    const tmp = file + ".open-designer-" + process.pid + ".tmp";
+    const tmp = file + ".tweakpoint-" + process.pid + ".tmp";
     fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
     try {
       if (read(file) !== previous)
@@ -219,10 +244,10 @@ for (const [file, content, previous] of plans) {
   }
 }
 console.log(
-  `Open Designer · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes`,
+  `Tweakpoint · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes`,
 );
 if (cmd === "install" || cmd === "update") {
   console.log(
-    'Restart your agent, open a web project and ask: "Open Designer and wait for visual edits."',
+    'Restart your agent, open a web project and ask: "Open Tweakpoint and wait for visual edits."',
   );
 }

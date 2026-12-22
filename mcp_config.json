@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "open-designer": {
+    "tweakpoint": {
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/cli.js",

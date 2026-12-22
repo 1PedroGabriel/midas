@@ -1,14 +1,14 @@
 {
-  "name": "open-designer",
+  "name": "tweakpoint",
   "description": "Visual design mode for any local web app: select elements, preview CSS and send scoped edits to your coding agent (Claude Code, Codex, Cursor, Antigravity).",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/1PedroGabriel/open-designer.git"
+    "url": "git+https://github.com/1PedroGabriel/tweakpoint.git"
   },
-  "homepage": "https://github.com/1PedroGabriel/open-designer#readme",
-  "bugs": "https://github.com/1PedroGabriel/open-designer/issues",
+  "homepage": "https://github.com/1PedroGabriel/tweakpoint#readme",
+  "bugs": "https://github.com/1PedroGabriel/tweakpoint/issues",
   "keywords": [
     "design",
     "visual-editing",
@@ -41,7 +41,7 @@
     "bundle": "node scripts/pack.js",
     "test:integration": "node tests/integration.js",
     "test:download": "node tests/download.js --source && node tests/download.js",
-    "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/open-designer.tgz')\"",
+    "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/tweakpoint.tgz')\"",
     "test:unit": "node --test tests/unit.js",
     "version": "node scripts/sync-version.js && git add plugin.json .claude-plugin .cursor-plugin"
   },
@@ -62,7 +62,7 @@
     "vite": "7.3.6"
   },
   "bin": {
-    "open-designer": "cli.js"
+    "tweakpoint": "cli.js"
   },
   "engines": {
     "node": ">=22.13"

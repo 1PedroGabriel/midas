@@ -1,27 +1,27 @@
 # Architecture
 
-Open Designer is a stdio MCP server plus a browser overlay. The agent's own conversation does the work: no extra model process, API key or hosted service.
+Tweakpoint is a stdio MCP server plus a browser overlay. The agent's own conversation does the work: no extra model process, API key or hosted service.
 
 ```
 agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin on 127.0.0.1)
                          │                 ├─ Vite dev server      (project declares Vite)
                          │                 ├─ static file server   (plain folder with index.html)
                          │                 └─ reverse proxy        (any running dev server)
-                         └── Queue ◀──POST /__open_designer── overlay (src/overlay.js)
+                         └── Queue ◀──POST /__tweakpoint── overlay (src/overlay.js)
 ```
 
 ## Modules
 
 | File | Role |
 | --- | --- |
-| `cli.js` | Package entry. Copies the runtime into `~/.open-designer/runtime/<hash>`, installs production dependencies from the lockfile with scripts disabled, then runs `serve` or the installer. |
+| `cli.js` | Package entry. Copies the runtime into `~/.tweakpoint/runtime/<hash>`, installs production dependencies from the lockfile with scripts disabled, then runs `serve` or the installer. |
 | `src/setup.js` | Merges MCP entries and the skill into each agent's user (or `--project`) configuration. Refuses symlinks and foreign entries, writes atomically. |
 | `src/server.js` | MCP tools. Picks the mode, owns one session, one host and one queue. |
-| `src/host.js` | Static server and reverse proxy. Injects `/__open_designer/overlay.js` into HTML, forwards WebSocket upgrades (HMR), and bumps `X-OD-Rev` on file changes in static mode. |
+| `src/host.js` | Static server and reverse proxy. Injects `/__tweakpoint/overlay.js` into HTML, forwards WebSocket upgrades (HMR), and bumps `X-TP-Rev` on file changes in static mode. |
 | `src/vite.js` | Vite plugin and the Vite-mode dev server. |
-| `src/instrument.js` | Adds `data-od-source="file:line:col"` (and `data-od-component` for JSX) to native JSX/TSX and static HTML elements. |
+| `src/instrument.js` | Adds `data-tp-source="file:line:col"` (and `data-tp-component` for JSX) to native JSX/TSX and static HTML elements. |
 | `src/queue.js` | Validates browser messages with Zod and holds up to 100 jobs. |
-| `src/draft.js` | Working copy under `.open-designer-drafts/` with reviewed, conflict-checked batch apply. |
+| `src/draft.js` | Working copy under `.tweakpoint-drafts/` with reviewed, conflict-checked batch apply. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
 
 ## Modes
@@ -40,7 +40,7 @@ Build-time attributes are the primary source, the same approach as Onlook (`data
 
 ## Request flow
 
-The URL fragment carries a 256-bit token. The overlay moves it to tab session storage and strips it from the address bar. `POST /__open_designer` requires loopback host, exact origin, bearer token, JSON content type, a 128 KiB limit and the Zod schema. The browser can only queue requests and read their status; it cannot run commands.
+The URL fragment carries a 256-bit token. The overlay moves it to tab session storage and strips it from the address bar. `POST /__tweakpoint` requires loopback host, exact origin, bearer token, JSON content type, a 128 KiB limit and the Zod schema. The browser can only queue requests and read their status; it cannot run commands.
 
 The agent long-polls `wait_for_request` in calls of up to 25 seconds, below common client tool timeouts. It reports with `send_feedback` and `finish_request`. A queued request nobody claims for 15 seconds shows a hint in the panel. This is the portable pattern; MCP elicitation and tasks are not yet supported widely enough to replace it.
 

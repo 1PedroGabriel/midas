@@ -1,11 +1,11 @@
-# Open Designer
+# Tweakpoint
 
 [English](README.md) · [Arquitetura](ARCHITECTURE.md) · [Contribuição](CONTRIBUTING.md)
 
 Modo de design visual para qualquer app web local. Selecione elementos no navegador, experimente CSS e envie o pedido para a conversa do agente que abriu a página. Funciona com Claude Code, Codex, Cursor e Antigravity. Não precisa de chave de API, serviço hospedado nem mudança no app.
 
 - **Projetos Vite** e **pastas com `index.html`** abrem direto, com arquivo, linha e coluna exatos em JSX/TSX e HTML.
-- **Qualquer outra stack** (Next, Astro, Webpack, Rails, Django…): o agente sobe o servidor de dev e o Open Designer funciona como proxy local, com HMR. React, Vue e Svelte em modo dev informam arquivo e componente.
+- **Qualquer outra stack** (Next, Astro, Webpack, Rails, Django…): o agente sobe o servidor de dev e o Tweakpoint funciona como proxy local, com HMR. React, Vue e Svelte em modo dev informam arquivo e componente.
 - Sem seleção, o pedido vale para a página inteira.
 
 Requer Node 22.13+, npm, um agente com MCP e um projeto local confiável.
@@ -14,25 +14,25 @@ Requer Node 22.13+, npm, um agente com MCP e um projeto local confiável.
 
 Execute uma vez, de qualquer pasta. O comando configura todos os agentes detectados no seu perfil:
 
-    npx -y open-designer
+    npx -y tweakpoint
 
 Acrescente `install claude` (ou `codex`, `cursor`, `agy`) para instalar em um agente só. Reabra o agente e aprove o servidor quando pedido.
 
 Sem acesso ao registro npm, instale pelo GitHub:
 
-    npx -y --allow-remote=root https://github.com/1PedroGabriel/open-designer/archive/HEAD.tar.gz
+    npx -y --allow-remote=root https://github.com/1PedroGabriel/tweakpoint/archive/HEAD.tar.gz
 
 Você também pode pedir ao agente que instale seguindo o [INSTALL.md](INSTALL.md). Com o código ou o ZIP extraído, execute `node cli.js`.
 
-Para manutenção, troque `install` por `doctor`, `update` ou `uninstall`, seguido dos mesmos agentes. `install --project` grava a configuração no projeto em vez do perfil. O cache em `~/.open-designer/runtime` pode ficar após a remoção.
+Para manutenção, troque `install` por `doctor`, `update` ou `uninstall`, seguido dos mesmos agentes. `install --project` grava a configuração no projeto em vez do perfil. O cache em `~/.tweakpoint/runtime` pode ficar após a remoção.
 
 ## Uso
 
-Peça **“Abra o Open Designer neste projeto e continue aguardando pedidos”**. O navegador abre na mesma máquina. Selecione um elemento e peça, por exemplo, “Aumente o padding deste cartão para 24px”. Mantenha o agente rodando e peça para fechar o modo de design no fim. Atalhos por agente estão no [README em inglês](README.md#use).
+Peça **“Abra o Tweakpoint neste projeto e continue aguardando pedidos”**. O navegador abre na mesma máquina. Selecione um elemento e peça, por exemplo, “Aumente o padding deste cartão para 24px”. Mantenha o agente rodando e peça para fechar o modo de design no fim. Atalhos por agente estão no [README em inglês](README.md#use).
 
 Shift adiciona ou remove itens. Alt+N navega, Alt+I inspeciona, Alt+R recorta, Esc limpa, Ctrl/Cmd+Z desfaz e Ctrl/Cmd+Enter envia. Arraste o cabeçalho para mover o painel; clique duplo restaura a posição. Um `data-record-id` único permite seguir itens repetidos quando a posição muda.
 
-**Rascunho.** Nos modos Vite e estático, as mudanças ficam numa cópia em `.open-designer-drafts/`. Diga **“aplicar”** no chat para revisar e gravar o lote. Originais alterados por fora e exclusões bloqueiam a aplicação. Ao fechar, o rascunho pendente é mantido. No modo proxy o servidor de dev serve os seus arquivos, então as edições vão direto para o projeto.
+**Rascunho.** Nos modos Vite e estático, as mudanças ficam numa cópia em `.tweakpoint-drafts/`. Diga **“aplicar”** no chat para revisar e gravar o lote. Originais alterados por fora e exclusões bloqueiam a aplicação. Ao fechar, o rascunho pendente é mantido. No modo proxy o servidor de dev serve os seus arquivos, então as edições vão direto para o projeto.
 
 **Espera.** Cada espera do MCP dura até 25 segundos e o agente repete até você parar. Se ele parar, peça para retomar na mesma conversa. Cancelar não desfaz arquivos.
 

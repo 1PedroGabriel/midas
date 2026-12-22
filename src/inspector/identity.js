@@ -2,7 +2,7 @@ const clip = (s) => (s.length > 240 ? "…" + s.slice(-239) : s);
 const fiber = (el) =>
   el[Object.keys(el).find((k) => k.startsWith("__reactFiber$"))];
 function source(el) {
-  const raw = el.dataset?.odSource;
+  const raw = el.dataset?.tpSource;
   if (raw)
     try {
       return decodeURIComponent(raw);
@@ -33,7 +33,7 @@ function component(el) {
   const type =
     fiber(el)?._debugOwner?.type || el.__vueParentComponent?.type || {};
   const name =
-    el.dataset?.odComponent || type.displayName || type.name || type.__name;
+    el.dataset?.tpComponent || type.displayName || type.name || type.__name;
   return typeof name === "string" ? name.slice(0, 240) : null;
 }
 function record(el) {

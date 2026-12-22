@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { resolve, sep, extname, relative } from "node:path";
 import { instrumentHtml } from "./instrument.js";
 
-const overlayPath = "/__open_designer/overlay.js";
+const overlayPath = "/__tweakpoint/overlay.js";
 const tag = '<script type="module" src="' + overlayPath + '"></script>';
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -79,7 +79,7 @@ export async function createHost({ queue, token, upstream, root }) {
             "Cache-Control": "no-store",
           })
           .end(overlay);
-      if (!upstream) res.setHeader("X-OD-Rev", String(rev));
+      if (!upstream) res.setHeader("X-TP-Rev", String(rev));
       bridge(req, res, () => (upstream ? forward(req, res) : serve(req, res)));
     } catch {
       if (!res.headersSent) res.writeHead(500);

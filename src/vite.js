@@ -31,7 +31,7 @@ export function declaresVite(root, pkg) {
 export default function designer() {
   let root;
   return {
-    name: "open-designer",
+    name: "tweakpoint",
     enforce: "pre",
     apply: (_, env) => env.command === "serve" && env.mode === "design",
     configResolved(config) {
@@ -53,7 +53,7 @@ export default function designer() {
     transform(code, id) {
       const file = relative(root, id).replaceAll("\\", "/");
       if (
-        code.includes(' data-od-source="') ||
+        code.includes(' data-tp-source="') ||
         !/\.[jt]sx$/.test(file) ||
         file.startsWith("..") ||
         isAbsolute(file) ||
@@ -95,7 +95,7 @@ export async function startVite(root, draftRoot, queue, token) {
     // Each session gets a new draft; a per-project cache keeps dependency pre-bundling warm.
     cacheDir: resolve(
       homedir(),
-      ".open-designer",
+      ".tweakpoint",
       "vite-cache",
       createHash("sha256").update(root).digest("hex").slice(0, 16),
     ),
