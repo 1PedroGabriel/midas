@@ -74,7 +74,9 @@ try {
   await p.goto(url, { timeout: 30000, waitUntil: "domcontentloaded" });
   const ui = p.locator("midas-panel"),
     btn = (key) => ui.locator("#" + key);
-  await ui.locator("#status[data-online]").waitFor({ state: "attached" });
+  await ui
+    .locator("#status[data-online]")
+    .waitFor({ state: "attached", timeout: 20000 });
   if (process.env.MIDAS_PROJECT) {
     await p.locator("h1").click();
     assert.equal(
@@ -125,7 +127,9 @@ try {
     const moved = await panel.boundingBox();
     assert(moved.x < 190 && moved.y < 165);
     await p.reload();
-    await ui.locator("#status[data-online]").waitFor({ state: "attached" });
+    await ui
+      .locator("#status[data-online]")
+      .waitFor({ state: "attached", timeout: 20000 });
     assert.equal((await panel.boundingBox()).x, moved.x);
     await btn("grip").dblclick();
     assert((await panel.boundingBox()).x > 900);
@@ -368,7 +372,9 @@ try {
     );
     await p.setViewportSize({ width: 1440, height: 900 });
     await p.reload();
-    await ui.locator("#status[data-online]").waitFor({ state: "attached" });
+    await ui
+      .locator("#status[data-online]")
+      .waitFor({ state: "attached", timeout: 20000 });
     const project = p.locator('[data-record-id="item-420"]');
     await project.locator("h3").click();
     const selection = async () =>
@@ -464,7 +470,15 @@ try {
     await btn("padding").fill("");
     assert.equal(await btn("padding-why").textContent(), "");
     // Hovering in Inspect mode names the element and its size.
+    // Scroll to top so the sticky header never covers the card's top edge.
     const card = p.locator("article").first();
+    await p.evaluate(
+      () =>
+        new Promise((r) => {
+          window.scrollTo(0, 0);
+          requestAnimationFrame(() => requestAnimationFrame(r));
+        }),
+    );
     await card.scrollIntoViewIfNeeded();
     const cardBox = await card.boundingBox();
     await p.mouse.move(cardBox.x + 10, cardBox.y + 10);
@@ -473,10 +487,11 @@ try {
       Math.round(cardBox.width) +
       "×" +
       Math.round(cardBox.height);
-    await waitUntil(
-      async () =>
-        (await ui.locator(".mark i").last().textContent()) === expectedHover,
-    );
+    await waitUntil(async () => {
+      const text = await ui.locator(".mark i").last().textContent();
+      if (text === expectedHover) return true;
+      throw Error(`Expected hover "${expectedHover}", got "${text}"`);
+    });
     // Ctrl+Shift+Z triggers Redo when focus is on the page; AltGr does not switch modes.
     await click(card);
     await btn("background-color").fill("#123456");
@@ -604,7 +619,9 @@ try {
     assert.equal(await btn("jobs").locator("article").count(), 0);
     assert(await btn("jobs").isHidden());
     await p.reload();
-    await ui.locator("#status[data-online]").waitFor({ state: "attached" });
+    await ui
+      .locator("#status[data-online]")
+      .waitFor({ state: "attached", timeout: 20000 });
     assert.equal(await btn("jobs").locator("article").count(), 0);
     assert(await btn("clear").isHidden());
     console.log(
