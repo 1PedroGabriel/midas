@@ -2,5 +2,20 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "midas",
   "version": "0.1.0",
-  "description": "Visual design mode for any local web app, with edits sent to the active conversation."
+  "description": "Point at any element of your running web app and your coding agent makes the change.",
+  "author": {
+    "name": "1PedroGabriel"
+  },
+  "homepage": "https://github.com/1PedroGabriel/midas#readme",
+  "repository": "https://github.com/1PedroGabriel/midas",
+  "license": "MIT",
+  "keywords": [
+    "design",
+    "visual-editing",
+    "inspector",
+    "css",
+    "mcp",
+    "browser",
+    "devtools"
+  ]
 }
