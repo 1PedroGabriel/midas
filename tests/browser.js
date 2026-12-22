@@ -30,7 +30,9 @@ const call = async (name, args = {}) => {
 const browser = await chromium.launch(
   process.platform === "win32" ? { channel: "msedge" } : {},
 );
-const targetProject = process.env.MIDAS_PROJECT || fixture;
+const targetProject = fs.realpathSync.native(
+  process.env.MIDAS_PROJECT || fixture,
+);
 const vite = await createServer({
   root: targetProject,
   server: { host: "127.0.0.1", port: 0 },
@@ -67,16 +69,38 @@ try {
   p.setDefaultTimeout(5500);
   p.setDefaultNavigationTimeout(45000);
   const errors = [];
+  const failed = [];
   p.on("pageerror", (e) => {
     errors.push(e);
     console.error(e);
   });
+  p.on("requestfailed", (req) =>
+    failed.push(req.url() + " " + req.failure()?.errorText),
+  );
+  p.on("response", (res) => {
+    if (res.status() >= 400) failed.push(res.status() + " " + res.url());
+  });
   await p.goto(url, { timeout: 30000, waitUntil: "domcontentloaded" });
   const ui = p.locator("midas-panel"),
     btn = (key) => ui.locator("#" + key);
-  await ui
-    .locator("#status[data-online]")
-    .waitFor({ state: "attached", timeout: 20000 });
+  try {
+    await ui
+      .locator("#status[data-online]")
+      .waitFor({ state: "attached", timeout: 20000 });
+  } catch (err) {
+    const diag = await p
+      .evaluate(() => {
+        const sr = document.querySelector("midas-panel")?.shadowRoot;
+        return {
+          status: sr?.querySelector("#status")?.textContent,
+          notice: sr?.querySelector("#notice")?.textContent,
+          body: document.body?.innerText?.slice(0, 300),
+        };
+      })
+      .catch(() => null);
+    console.error("Panel failed to come online:", { diag, failed, errors });
+    throw err;
+  }
   if (process.env.MIDAS_PROJECT) {
     await p.locator("h1").click();
     assert.equal(

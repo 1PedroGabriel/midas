@@ -5,8 +5,12 @@ import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-const dir = fs.mkdtempSync(join(tmpdir(), "midas-vite-"));
-const home = fs.mkdtempSync(join(tmpdir(), "midas-user-"));
+const dir = fs.realpathSync.native(
+  fs.mkdtempSync(join(tmpdir(), "midas-vite-")),
+);
+const home = fs.realpathSync.native(
+  fs.mkdtempSync(join(tmpdir(), "midas-user-")),
+);
 const env = {
   ...process.env,
   HOME: home,
@@ -215,8 +219,12 @@ try {
   const { projects, ...claudeJson } = json(".claude.json");
   putJson(".claude.json", claudeJson);
   // A --project install in repo A keeps its runtime while repo B installs.
-  const repoA = fs.mkdtempSync(join(tmpdir(), "midas-repo-a-"));
-  const repoB = fs.mkdtempSync(join(tmpdir(), "midas-repo-b-"));
+  const repoA = fs.realpathSync.native(
+    fs.mkdtempSync(join(tmpdir(), "midas-repo-a-")),
+  );
+  const repoB = fs.realpathSync.native(
+    fs.mkdtempSync(join(tmpdir(), "midas-repo-b-")),
+  );
   try {
     const inRepo = (repo, cmd) =>
       run(process.execPath, [cli, cmd, "claude", "--project"], repo, env);
