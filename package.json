@@ -48,7 +48,7 @@
     "test:download": "node tests/download.js --source && node tests/download.js",
     "prepublishOnly": "node -e \"throw Error('Run npm run bundle, then npm publish ./release/midas-ui.tgz')\"",
     "test:unit": "node --test tests/unit.js",
-    "version": "node scripts/sync-version.js && git add plugin.json .claude-plugin .cursor-plugin"
+    "version": "node scripts/sync-version.js && git add plugin.json .claude-plugin .cursor-plugin server.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
