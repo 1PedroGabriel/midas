@@ -3,8 +3,8 @@ import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import fs from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { tmpdir, homedir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -25,13 +25,23 @@ const home = join(dir, "home"),
 fs.mkdirSync(home);
 fs.mkdirSync(cwd);
 fs.mkdirSync(join(home, ".codex"));
-const env = {
+// Every installer run must use a throwaway profile: cleanup deletes runtimes.
+const isolated = (e) => {
+  for (const key of ["HOME", "USERPROFILE"])
+    assert(
+      e[key] &&
+        resolve(e[key]).toLowerCase() !== resolve(homedir()).toLowerCase(),
+      key,
+    );
+  return e;
+};
+const env = isolated({
   ...process.env,
   USERPROFILE: home,
   HOME: home,
   CODEX_HOME: join(home, ".codex"),
   npm_config_cache: join(dir, "cache"),
-};
+});
 const server = createServer((req, res) => {
   if (req.url !== "/" + filename) return res.writeHead(404).end();
   res.writeHead(200, {
@@ -85,7 +95,7 @@ try {
       command: "npx",
       args: ["-y", "--allow-remote=root", url, "serve"],
       cwd,
-      env: { ...env, HOME: fresh, USERPROFILE: fresh },
+      env: isolated({ ...env, HOME: fresh, USERPROFILE: fresh }),
     }),
   );
   assert.equal((await served.listTools()).tools.length, 9);

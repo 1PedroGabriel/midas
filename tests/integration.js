@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -14,7 +14,15 @@ const env = {
   CODEX_HOME: join(home, ".codex"),
 };
 const cli = resolve("cli.js");
+const realHome = resolve(homedir()).toLowerCase();
+// Every installer run must use a throwaway profile: cleanup deletes runtimes.
+const isolated = (e) => {
+  for (const key of ["HOME", "USERPROFILE"])
+    assert(e[key] && resolve(e[key]).toLowerCase() !== realHome, key);
+  return e;
+};
 function run(bin, args, cwd = dir, env = process.env) {
+  if (args.includes(cli)) isolated(env);
   const r = spawnSync(bin, args, {
     cwd,
     env,
@@ -203,7 +211,7 @@ try {
   const capture = (args, extra = {}) =>
     spawnSync(process.execPath, [cli, ...args], {
       cwd: dir,
-      env: { ...env, ...extra },
+      env: isolated({ ...env, ...extra }),
       encoding: "utf8",
       windowsHide: true,
     });
@@ -221,7 +229,7 @@ try {
       new StdioClientTransport({
         command: process.execPath,
         args: [cli, "serve"],
-        env: { ...env, HOME: bare, USERPROFILE: bare },
+        env: isolated({ ...env, HOME: bare, USERPROFILE: bare }),
       }),
     );
     assert.equal((await mcp.listTools()).tools.length, 9);
@@ -231,19 +239,29 @@ try {
     fs.rmSync(bare, { recursive: true, force: true });
   }
   console.log("PASS serve in place without runtime copy");
-  // Runtimes no config names are deleted; referenced, temporary and linked ones stay.
+  // Old runtimes no config names are deleted; referenced, recent, temporary and
+  // linked ones stay.
   const runtimes = at(".midas/runtime");
-  const fake = (base, id) => {
-    fs.mkdirSync(join(base, id), { recursive: true });
-    fs.writeFileSync(join(base, id, "x"), "");
-    return join(base, id);
+  const month = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+  const fake = (base, id, old = true) => {
+    const path = join(base, id);
+    fs.mkdirSync(path, { recursive: true });
+    fs.writeFileSync(join(path, "ready"), "");
+    if (old) fs.utimesSync(join(path, "ready"), month, month);
+    return path;
   };
   const unused = fake(runtimes, "a".repeat(20));
   const kept = fake(runtimes, "b".repeat(20));
+  const recent = fake(runtimes, "e".repeat(20), false);
   const partial = fake(runtimes, "install-123");
   const oldUnused = fake(at(".open-designer/runtime"), "c".repeat(20));
   const outside = fake(home, "outside");
   fs.symlinkSync(outside, join(runtimes, "d".repeat(20)), "junction");
+  // A corrupt registry deletes nothing for one run, then is rebuilt.
+  fs.writeFileSync(at(".midas/installs.json"), "{not json");
+  user("install", "cursor");
+  assert(fs.existsSync(unused) && fs.existsSync(oldUnused));
+  assert(Array.isArray(json(".midas/installs.json")));
   putJson(".claude.json", {
     ...json(".claude.json"),
     projects: {
@@ -261,10 +279,40 @@ try {
   assert(fs.existsSync(current));
   assert(!fs.existsSync(unused) && !fs.existsSync(oldUnused));
   assert(fs.existsSync(kept) && fs.existsSync(partial));
-  assert(fs.existsSync(join(runtimes, "d".repeat(20), "x")));
-  assert(fs.existsSync(join(outside, "x")));
+  assert(fs.existsSync(recent));
+  assert(fs.existsSync(join(runtimes, "d".repeat(20), "ready")));
+  assert(fs.existsSync(join(outside, "ready")));
   const { projects, ...claudeJson } = json(".claude.json");
   putJson(".claude.json", claudeJson);
+  // A --project install in repo A keeps its runtime while repo B installs.
+  const repoA = fs.mkdtempSync(join(tmpdir(), "midas-repo-a-"));
+  const repoB = fs.mkdtempSync(join(tmpdir(), "midas-repo-b-"));
+  try {
+    const inRepo = (repo, cmd) =>
+      run(process.execPath, [cli, cmd, "claude", "--project"], repo, env);
+    inRepo(repoA, "install");
+    assert(json(".midas/installs.json").includes(join(repoA, ".mcp.json")));
+    // Repo A stays pinned to an older version's runtime.
+    const older = fake(runtimes, "f".repeat(20));
+    fs.writeFileSync(
+      join(repoA, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          midas: { command: "node", args: [join(older, "src", "server.js")] },
+        },
+      }),
+    );
+    const orphan = fake(runtimes, "9".repeat(20));
+    inRepo(repoB, "install");
+    assert(fs.existsSync(older) && !fs.existsSync(orphan));
+    inRepo(repoA, "uninstall");
+    assert(!json(".midas/installs.json").includes(join(repoA, ".mcp.json")));
+    inRepo(repoB, "install");
+    assert(!fs.existsSync(older));
+  } finally {
+    fs.rmSync(repoA, { recursive: true, force: true });
+    fs.rmSync(repoB, { recursive: true, force: true });
+  }
   console.log("PASS unused runtime cleanup");
   // npx, npm exec and node cli.js entries written by other tools count as Midas.
   putJson(".cursor/mcp.json", {
