@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in Midas does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For security problems, do not open an issue. Use the Security tab, see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead. Panel screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `npx -y midas-ui doctor`
+      description: Remove personal paths if you prefer.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options:
+        - Claude Code
+        - Codex
+        - Cursor
+        - Antigravity
+        - Other MCP client
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How Midas was installed
+      options:
+        - npx -y midas-ui (installer)
+        - claude mcp add / codex mcp add
+        - MCP JSON or Add to Cursor link
+        - Plugin
+        - From a checkout
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and browser
+      placeholder: Windows 11, Edge 140
+    validations:
+      required: true
+  - type: input
+    id: stack
+    attributes:
+      label: Web stack and dev server
+      placeholder: Next.js 16 with next dev, plain HTML folder, Rails…
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      placeholder: node --version

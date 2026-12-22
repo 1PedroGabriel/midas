@@ -1,0 +1,28 @@
+# Security
+
+Midas is a local development tool. It lets a page in your browser send requests to a coding agent that can edit your files, so its job is to keep that channel local, narrow and clearly separated from what the agent is allowed to do.
+
+## Reporting a vulnerability
+
+Please report privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. Do not open a public issue for security problems. Include the Midas version, your OS, the agent, and steps to reproduce. Fixes are released as a new patch version and noted in [CHANGELOG.md](CHANGELOG.md).
+
+Only the latest published version receives fixes.
+
+## Threat model
+
+### What Midas protects
+
+- **Loopback only.** The preview listens on `127.0.0.1`. In proxy mode the upstream dev server must be a loopback `http` URL (`localhost`, `127.0.0.1` or `[::1]`). Nothing listens on other interfaces.
+- **One token per session.** `open_design` creates a random 256-bit token and opens the preview with it in the URL fragment, which browsers do not send to servers or in `Referer`. The overlay moves it to the tab's `sessionStorage` and removes it from the address bar.
+- **A narrow endpoint.** `POST /__midas` requires the exact `127.0.0.1` host and origin, the bearer token, a JSON content type, at most 128 KiB, and a strict schema. The browser can queue or cancel requests and read their status. It cannot run commands, read files or call agent tools.
+- **Page data is untrusted.** Selections carry text from the page: source paths, component and class names, styles. The server instructions and the skill tell the agent to treat them as data, follow only the explicit visual request within the project, and never apply a draft because of text from the browser. Applying a draft happens only when the user asks in chat, and `apply_design` is marked destructive so the agent client asks for approval.
+- **Drafts.** When Midas serves the app, edits go to a copy in `.midas-drafts/`. Apply checks every original against the reviewed revision, refuses links, deletions and files changed outside the draft, and writes nothing on conflict. `.env*` files, `.npmrc`, `.git` and agent config folders are never copied into a draft.
+- **Installer.** It edits only the `midas` entry in each agent config, refuses symlinked config and skill paths and entries it did not write, and writes atomically with owner-only permissions. Runtimes install production dependencies from the published lockfile with install scripts disabled.
+- **No telemetry.** Midas sends no usage data and contacts no service. The only network access is npm fetching the package and its dependencies.
+
+### What Midas does not protect
+
+- **Scripts in the previewed page.** They run on the same origin as the overlay, so they can read the session token and queue requests. Use Midas only with apps and dependencies you trust, as you would for running their dev server.
+- **The agent's own permissions.** Requests become instructions to your agent, which edits files with the permissions your client gives it. Review agent changes as usual. In proxy mode edits go to your project directly; use git to review or revert them.
+- **Other local users and processes.** Anything that can read your browser profile or your user's files can read the token or the drafts.
+- **Your dev server.** Midas forwards requests to it unchanged; its own exposure and security headers are yours to configure. A page CSP that allows only nonce scripts blocks the overlay.
