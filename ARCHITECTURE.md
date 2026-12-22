@@ -4,9 +4,9 @@ Midas is a stdio MCP server plus a browser overlay. The agent's own conversation
 
 ```
 agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin on 127.0.0.1)
-                         │                 ├─ managed dev server   (detected toolchain, e.g. Vite)
-                         │                 ├─ static file server   (plain folder with index.html)
-                         │                 └─ reverse proxy        (any running dev server)
+                         │                 ├─ managed dev server   (served by Midas, with a draft)
+                         │                 ├─ static file server   (plain folder with index.html, with a draft)
+                         │                 └─ reverse proxy        (the project's running dev server)
                          └── Queue ◀──POST /__midas── overlay (src/overlay.js)
 ```
 
@@ -14,25 +14,46 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 
 | File | Role |
 | --- | --- |
-| `cli.js` | Package entry. Copies the runtime into `~/.midas/runtime/<hash>`, installs production dependencies from the lockfile with scripts disabled, then runs `serve` or the installer. |
-| `src/setup.js` | Merges MCP entries and the skill into each agent's user (or `--project`) configuration. Refuses symlinks and foreign entries, writes atomically. |
-| `src/server.js` | MCP tools. Picks the mode, owns one session, one host and one queue. |
+| `cli.js` | Package entry. `serve` imports `src/server.js` in place when the dependencies resolve (npx, global install, checkout). A bare copy, such as a plugin clone, and the installer commands use a runtime: `~/.midas/runtime/<hash>`, a copy of the runtime files with production dependencies installed from the lockfile, scripts disabled. |
+| `src/setup.js` | Installer: merges the MCP entry and the skill into each agent's user (or `--project`) configuration, `doctor`, `update`, `uninstall`, and runtime cleanup. Refuses symlinks and foreign entries, writes atomically. |
+| `src/server.js` | MCP server: instructions, tools, one session, one host and one queue. |
 | `src/host.js` | Static server and reverse proxy. Injects `/__midas/overlay.js` into HTML, forwards WebSocket upgrades (HMR), and bumps `X-Midas-Rev` on file changes in static mode. |
-| `src/vite.js` | Managed mode for Vite apps: the plugin and dev server. Other stacks use the proxy, so no framework is required. |
-| `src/instrument.js` | Adds `data-midas-source="file:line:col"` (and `data-midas-component` for JSX) to native JSX/TSX and static HTML elements. |
+| `src/vite.js` | Managed mode, implemented with Vite today: the plugin and dev server running on the draft. |
+| `src/instrument.js` | Adds `data-midas-source="file:line:col"` (and `data-midas-component` for JSX) to native JSX/TSX and static HTML elements in the preview only. |
 | `src/queue.js` | Validates browser messages with Zod and holds up to 100 jobs. |
 | `src/draft.js` | Working copy under `.midas-drafts/` with reviewed, conflict-checked batch apply. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
+
+## Installer and runtimes
+
+Agent configs need a path that survives npx cache pruning, so `install` writes `node <runtime>/src/server.js` and copies the skill next to the config. Entries written by other tools also count as Midas: `npx -y midas-ui serve` (and `npm exec`), and `node <midas-ui>/cli.js serve`. `doctor` reports each form, warns when the npx form has no skill, and warns when a Claude Code `midas` plugin and a user entry both start the server. Anything else under the `midas` key is foreign and is never overwritten.
+
+Every install records the config files it wrote in `~/.midas/installs.json`. After each install, update or uninstall, runtimes that no known config references are deleted, except the one running and any built in the last 7 days (an agent may still be running it). An unreadable registry or config blocks deletion for that run.
+
+## MCP surface
+
+The server sends `instructions` that describe the loop, so agents without the skill can drive it. Tools have titles and annotations (`readOnlyHint` for reads, `destructiveHint` only on `apply_design`, `openWorldHint: false`).
+
+| Tool | Purpose |
+| --- | --- |
+| `open_design` | Returns `{ status, url, draft, resumed?, next }`. `draft` is the folder to edit, absent in proxy mode; `resumed` lists files changed by an earlier session; `next` tells the agent what to do. |
+| `wait_for_request` | Long-polls up to 25 seconds; returns a claimed request, `idle` or `closed`. |
+| `send_feedback`, `finish_request` | Progress note and final status shown in the panel. |
+| `get_selection`, `get_pending_requests` | Current selection and request list, to resume after an interruption. |
+| `review_design`, `apply_design` | List draft changes with a revision, then write them in one batch. |
+| `close_design` | Stop the preview; an unapplied draft stays on disk and resumes. |
+
+Errors are returned as tool errors whose text names the next action, for example "Close current project first ... Call close_design, then open_design again."
 
 ## Modes
 
 `open_design` chooses in this order:
 
-1. **proxy** when a `url` is passed. Only loopback `http` URLs are accepted. Edits go to the project directly because the dev server serves the originals; there is no draft.
-2. **managed** (implemented for Vite today) when the project declares Vite (dependency or `vite.config.*`) and it resolves from the project. A copy hoisted by a monorepo root alone does not count.
+1. **proxy** when a `url` is passed. Only loopback `http` URLs that answer are accepted. Edits go to the project directly because the dev server serves the originals; there is no draft.
+2. **managed** when the project declares a toolchain Midas can run itself (today Vite: a dependency or `vite.config.*`) and it resolves from the project. A copy hoisted by a monorepo root alone does not count.
 3. **static** when the folder has `index.html` and its `package.json` has no `dev` or `start` script.
 
-Otherwise the agent starts the project's dev server and retries with its URL.
+Otherwise the error asks the agent to start the project's dev server and retry with its URL.
 
 ## Element identity
 
@@ -40,7 +61,7 @@ Build-time attributes are the primary source, the same approach as Onlook (`data
 
 ## Request flow
 
-The URL fragment carries a 256-bit token. The overlay moves it to tab session storage and strips it from the address bar. `POST /__midas` requires loopback host, exact origin, bearer token, JSON content type, a 128 KiB limit and the Zod schema. The browser can only queue requests and read their status; it cannot run commands.
+The URL fragment carries a 256-bit token. The overlay moves it to tab session storage and strips it from the address bar. `POST /__midas` requires loopback host, exact origin, bearer token, JSON content type, a 128 KiB limit and the Zod schema. The browser can only queue and cancel requests and read their status; it cannot run commands.
 
 The agent long-polls `wait_for_request` in calls of up to 25 seconds, below common client tool timeouts. It reports with `send_feedback` and `finish_request`. A queued request nobody claims for 15 seconds shows a hint in the panel. This is the portable pattern; MCP elicitation and tasks are not yet supported widely enough to replace it.
 

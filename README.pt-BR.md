@@ -1,46 +1,164 @@
 # Midas
 
-Aponte para qualquer elemento do seu app rodando e o seu agente de código faz a mudança.
+**Aponte para qualquer elemento do seu app rodando e o seu agente de código faz a mudança.**
 
-[English](README.md) · [Arquitetura](ARCHITECTURE.md) · [Contribuição](CONTRIBUTING.md)
+[![npm](https://img.shields.io/npm/v/midas-ui)](https://www.npmjs.com/package/midas-ui)
+[![Licença: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=midas&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIm1pZGFzLXVpIiwic2VydmUiXX0%3D)
 
-Modo de design visual para qualquer app web local. Selecione elementos no navegador, experimente CSS e envie o pedido para a conversa do agente que abriu a página. Funciona com Claude Code, Codex, Cursor e Antigravity. Não precisa de chave de API, serviço hospedado nem mudança no app.
+[English](README.md) · [Arquitetura](ARCHITECTURE.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-- **Qualquer stack web:** React, Vue, Svelte, Angular, Next, Nuxt, Astro, Remix, HTML puro, Rails, Django, Laravel… Se o app tem servidor de dev, o Midas roda na frente dele mantendo o hot reload; pastas de HTML puro não precisam de nada.
-- **Aponta para o código:** cada seleção leva o arquivo e o componente quando o app os expõe (JSX/TSX e HTML com linha e coluna exatas), além do caminho no DOM, classes e estilos, para o agente editar o lugar certo.
-- **Página inteira ou um elemento:** sem seleção, o pedido vale para a página inteira.
+![Seleção de um cartão, prévia de uma cor de fundo e envio do pedido; o agente informa o progresso, depois conclui, e a linha do rascunho mostra um arquivo alterado](docs/media/demo.gif)
 
-Requer Node 22.13+, npm, um agente com MCP e um projeto local confiável.
+O Midas dá aos agentes de código de terminal e de IDE olhos no seu navegador de verdade. Abra o app local, clique no elemento que você quer, experimente CSS ao vivo num painel flutuante e envie o pedido. Claude Code, Codex, Cursor ou Antigravity recebe o arquivo e a linha de origem, o componente e os estilos que você testou, edita o código e responde no painel. Os pedidos entram numa fila enquanto o agente trabalha. Quando o próprio Midas serve o app, as edições ficam num rascunho que você aplica num lote revisado. Funciona com qualquer stack web, roda só na sua máquina e não precisa de chave de API, conta nem mudança no app.
+
+## Começo rápido
+
+1. Instale para os agentes da sua máquina (Node.js 22.13 ou mais recente):
+
+   ```sh
+   npx -y midas-ui
+   ```
+
+2. Reabra o agente, abra o projeto web e peça: **"Abra o Midas e aguarde edições visuais."**
+3. Na aba que abrir, clique num elemento, descreva a mudança e pressione **Enviar ao agente**.
 
 ## Instalação
 
-Execute uma vez, de qualquer pasta. O comando configura todos os agentes detectados no seu perfil:
+### Recomendado: o instalador
 
-    npx -y midas-ui
+```sh
+npx -y midas-ui                  # todos os agentes detectados
+npx -y midas-ui install claude   # ou codex, cursor, agy (Antigravity)
+```
 
-Acrescente `install claude` (ou `codex`, `cursor`, `agy`) para instalar em um agente só. Reabra o agente e aprove o servidor quando pedido.
+Ele adiciona o servidor MCP `midas` e a skill `/midas` à configuração do usuário, preserva as outras configurações e, no Codex, pré-aprova todas as ferramentas do Midas menos a aplicação do rascunho. Confira com `npx -y midas-ui doctor`.
 
-Sem acesso ao registro npm, instale pelo GitHub:
+| Comando | O que faz |
+| --- | --- |
+| `npx -y midas-ui install [agentes]` | Configura os agentes (comando padrão) |
+| `npx -y midas-ui update [agentes]` | Atualiza o runtime, a entrada MCP e a skill |
+| `npx -y midas-ui doctor [agentes]` | Verifica a configuração sem alterar nada |
+| `npx -y midas-ui uninstall [agentes]` | Remove a entrada MCP e a skill |
+| `--project` | Grava a configuração na pasta atual em vez do perfil |
 
-    npx -y --allow-remote=root https://github.com/1PedroGabriel/midas/archive/HEAD.tar.gz
+O instalador guarda uma cópia versionada do Midas em `~/.midas/runtime`, para que a configuração dos agentes sobreviva à limpeza do cache do npm. Cópias que nenhuma configuração usa mais são apagadas após 7 dias.
 
-Você também pode pedir ao agente que instale seguindo o [INSTALL.md](INSTALL.md). Com o código ou o ZIP extraído, execute `node cli.js`.
+### Alternativas
 
-Para manutenção, troque `install` por `doctor`, `update` ou `uninstall`, seguido dos mesmos agentes. `install --project` grava a configuração no projeto em vez do perfil. O cache em `~/.midas/runtime` pode ficar após a remoção.
+Cada opção abaixo adiciona só o servidor MCP. O agente consegue operar o Midas pelas instruções do próprio servidor; para ter a skill `/midas`, rode depois `npx -y midas-ui install <agente>`. Use um método por agente: o `doctor` avisa quando um plugin e uma entrada do usuário iniciam o Midas ao mesmo tempo.
+
+**Claude Code**
+
+```sh
+claude mcp add midas -- npx -y midas-ui serve
+```
+
+**Codex**
+
+```sh
+codex mcp add midas -- npx -y midas-ui serve
+```
+
+**Cursor:** clique em **Add to Cursor** acima ou adicione o JSON abaixo em `~/.cursor/mcp.json`.
+
+**Qualquer cliente MCP** (Antigravity, VS Code, Windsurf, Gemini CLI e outros):
+
+```json
+{
+  "mcpServers": {
+    "midas": { "command": "npx", "args": ["-y", "midas-ui", "serve"] }
+  }
+}
+```
+
+[Instalar no VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522midas%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522midas-ui%2522%252C%2522serve%2522%255D%257D)
+
+### Plugins
+
+| Agente | Comandos |
+| --- | --- |
+| Claude Code | `/plugin marketplace add 1PedroGabriel/midas` e depois `/plugin install midas@midas` |
+| Codex | `codex plugin marketplace add 1PedroGabriel/midas` e depois `codex plugin add midas@midas` |
+| Antigravity | `agy plugin install https://github.com/1PedroGabriel/midas` |
+
+O repositório também traz um manifesto de plugin do Cursor (`.cursor-plugin/`). Sem acesso ao registro npm, instale pelo GitHub: `npx -y --allow-remote=root https://github.com/1PedroGabriel/midas/archive/HEAD.tar.gz`. Você também pode pedir ao agente que siga o [INSTALL.md](INSTALL.md).
 
 ## Uso
 
-Peça **“Abra o Midas neste projeto e continue aguardando pedidos”**. O navegador abre na mesma máquina. Selecione um elemento e peça, por exemplo, “Aumente o padding deste cartão para 24px”. Mantenha o agente rodando e peça para fechar o modo de design no fim. Atalhos por agente estão no [README em inglês](README.md#use).
+| Agente | Como iniciar |
+| --- | --- |
+| Claude Code, Antigravity | `/midas`, ou peça "Abra o Midas" |
+| Codex | Escolha `$midas` nas skills, ou peça "Abra o Midas" |
+| Cursor | Escolha `midas` no menu de barra, ou peça "Abra o Midas" |
 
-Shift adiciona ou remove itens. Alt+N navega, Alt+I inspeciona, Alt+R recorta, Esc limpa, Ctrl/Cmd+Z desfaz e Ctrl/Cmd+Enter envia. Arraste o cabeçalho para mover o painel; clique duplo restaura a posição. Um `data-record-id` único permite seguir itens repetidos quando a posição muda.
+O agente abre o app numa aba do navegador com o painel do Midas e fica aguardando pedidos. Selecione um elemento e peça, por exemplo, "Aumente o padding deste cartão para 24px". Sem seleção, o pedido vale para a página inteira. Mantenha a sessão do agente aberta enquanto desenha e peça para fechar o Midas no fim.
 
-**Rascunho.** Quando o próprio Midas serve o app, as mudanças ficam numa cópia em `.midas-drafts/`. Diga **“aplicar”** no chat para revisar e gravar o lote. Originais alterados por fora e exclusões bloqueiam a aplicação, e o rascunho pendente é retomado na próxima sessão. Quando o seu servidor de dev serve o app, as edições vão direto para o projeto.
+## Como funciona
 
-**Espera.** Cada espera do MCP dura até 25 segundos e o agente repete até você parar. Se ele parar, peça para retomar na mesma conversa. Cancelar não desfaz arquivos.
+O Midas é um servidor MCP local mais uma camada no navegador. Ele mostra o app num endereço `127.0.0.1` com o painel injetado:
 
-## Desenvolvimento
+- **Servido pelo Midas:** pastas de HTML puro e projetos cujo servidor de dev o Midas consegue rodar sozinho. O agente edita uma cópia de rascunho, que você aplica quando quiser.
+- **Via proxy:** todo o resto. O agente inicia o seu servidor de dev de sempre, o Midas fica na frente dele, o hot reload continua funcionando e as edições vão direto para o projeto.
 
-`tests/fixture/` é um app React e TypeScript pequeno usado nos testes de navegador. Execute `npm ci` e `npm run design` para ver o inspetor nele. Veja o [CONTRIBUTING.md](CONTRIBUTING.md).
+Cada seleção leva o que o agente precisa para achar o código: `arquivo:linha:coluna` para elementos JSX, TSX e HTML, nomes de componentes de builds de dev de React, Vue e Svelte, além do caminho no DOM, classes e estilos calculados. O agente faz long polling dos pedidos, então não há outro processo de modelo. Detalhes no [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Atalhos
+
+| Teclas | Ação |
+| --- | --- |
+| Alt+I | Inspecionar: passe o mouse e clique para selecionar |
+| Alt+N | Navegar: usar a página normalmente |
+| Alt+R | Recortar: arraste uma região para selecionar o que está dentro |
+| Shift+clique | Adiciona ou remove um elemento |
+| Alt+clique | Seleciona o elemento exato sob o ponteiro, como o traço de um ícone |
+| Alt+S | Seleciona o elemento com foco (chegue nele com Tab); de novo, devolve o foco à página |
+| Alt+↑ / Alt+↓ | Seleciona o pai / o primeiro filho |
+| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Desfaz / refaz o CSS em prévia (com o foco na página) |
+| Ctrl/Cmd+Enter | Envia o pedido (a partir do painel) |
+| Esc | Cancela o recorte ou limpa a seleção (com o foco na página) |
+| Setas na alça | Movem o painel (Shift para passos maiores); clique duplo no cabeçalho restaura a posição |
+
+No macOS, Alt é a tecla Option. Dê um `data-record-id` único a itens repetidos para a seleção acompanhá-los quando a lista muda de ordem.
+
+## Rascunhos e segurança
+
+- **Rascunhos.** Quando o Midas serve o app, o agente edita uma cópia de trabalho em `.midas-drafts/` (ignorada pelo git). O painel mostra "N arquivos alterados no rascunho · peça ao agente para aplicar". Diga **aplicar** no chat: o agente revisa os arquivos alterados e grava tudo num lote, que o cliente do agente pede para você aprovar. Um arquivo alterado fora do rascunho bloqueia a aplicação em vez de ser sobrescrito. Rascunhos não aplicados são retomados na próxima sessão.
+- **Apps via proxy** não têm rascunho: o seu servidor de dev serve os originais, então as edições vão direto para o projeto, como qualquer edição do agente. Revise com o git.
+- **Só local.** A prévia escuta em `127.0.0.1` e só aceita pedidos da própria página com um token por sessão. O navegador pode enfileirar pedidos e ler o status; não pode executar comandos. O conteúdo da página chega ao agente como dado não confiável. Veja o [SECURITY.md](SECURITY.md).
+- **Sem telemetria.** O Midas não envia nada para lugar nenhum.
+
+## Comparação
+
+Selecionar um elemento para um agente já vem embutido em várias ferramentas. O Midas é para quem trabalha no próprio navegador com o agente que já usa no terminal ou na IDE.
+
+| Ferramenta | Onde você seleciona | Quem faz a mudança |
+| --- | --- | --- |
+| **Midas** | O seu navegador, qualquer app web local | Claude Code, Codex, Cursor, Antigravity ou outro cliente MCP, por uma fila de pedidos com prévia de CSS ao vivo e rascunho opcional |
+| [Cursor Design Mode](https://cursor.com/blog/design-mode) | O navegador embutido do Cursor | O agente do Cursor |
+| [Ferramentas de navegador do VS Code](https://code.visualstudio.com/docs/agents/run/browser-tools) | O navegador integrado do VS Code ("Add Element to Chat") | O Copilot no VS Code |
+| [Claude Code Desktop](https://code.claude.com/docs/en/desktop) | O painel de prévia do app desktop ("Select element") | O Claude no app desktop |
+| [React Grab](https://github.com/aidenybai/react-grab) | O seu navegador | Qualquer agente: o contexto do elemento vai para a área de transferência para você colar |
+| [Stagewise](https://github.com/stagewise-io/stagewise) | A própria IDE agêntica | O próprio agente |
+| [Onlook](https://github.com/onlook-dev/onlook) | O próprio app desktop | O seu Claude Code ou Codex, comandado pelo app |
+
+Se você já trabalha dentro de uma das ferramentas embutidas, talvez ela baste. O Midas ajuda quando o agente roda no terminal, quando você quer manter o seu navegador e o seu ambiente de dev, ou quando quer acumular vários pedidos e revisar o resultado antes de mexer nos arquivos.
+
+## Perguntas frequentes
+
+**Quais frameworks funcionam?** Qualquer app web com servidor de dev local: React, Vue, Svelte, Angular, Next.js, Nuxt, Astro, Remix, Rails, Django, Laravel e outros. Uma pasta com `index.html` nem precisa de servidor. O Midas não adiciona dependência nem código ao app.
+
+**Ele envia meu código ou meus dados para algum lugar?** Não. Não há telemetria, conta nem serviço hospedado. O único acesso à rede é o npm baixando o pacote e as dependências; depois disso o Midas funciona offline. O seu agente envia o que lê ao próprio provedor de modelo, como em qualquer outra edição.
+
+**E se o agente parar de escutar?** Cada espera dura até 25 segundos e o agente a repete. Se um pedido ficar 15 segundos sem ser atendido, o painel avisa. Peça ao agente, na mesma conversa, para retomar o Midas: os pedidos na fila continuam lá. Cancelar um pedido no painel não desfaz arquivos.
+
+**O `/midas` não aparece.** As configurações de uma linha (`mcp add`) e por JSON não instalam a skill. Rode `npx -y midas-ui install <agente>`, ou só peça ao agente para abrir o Midas.
+
+**Algo deu errado.** Rode `npx -y midas-ui doctor` e inclua a saída num [relato de bug](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Defina `DEBUG=midas` para ver stack traces.
+
+## Contribuição
+
+`tests/fixture/` é um app React pequeno para testar o painel: rode `npm ci` e depois `npm run design`. Veja o [CONTRIBUTING.md](CONTRIBUTING.md) para os testes e o processo de release.
 
 ## Licença
 
