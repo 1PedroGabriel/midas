@@ -12,7 +12,8 @@ export function attachPicker({
 }) {
   let mode = "pick",
     start,
-    hover;
+    hover,
+    returnTo;
   function paint() {
     const modal = [...document.querySelectorAll("dialog:modal")].at(-1);
     if (host.parentElement !== (modal || document.body))
@@ -34,10 +35,30 @@ export function attachPicker({
         mark.append(document.createElement("i"));
         marks.append(mark);
       }
-      const label = i < selection().length ? String(i + 1) : n.localName;
+      const box = visible(n),
+        size = n.getBoundingClientRect();
+      const label =
+        i < selection().length
+          ? String(i + 1)
+          : n.localName +
+            " · " +
+            Math.round(size.width) +
+            "×" +
+            Math.round(size.height);
       if (mark.firstChild.textContent !== label)
         mark.firstChild.textContent = label;
-      draw(mark, visible(n));
+      draw(mark, box);
+      // Labels sit above the box; at the viewport top they go below it, or inside when it fills the screen.
+      const top = !!box && box.y < 20;
+      mark.toggleAttribute(
+        "data-below",
+        top && box.y + box.height < innerHeight - 20,
+      );
+      mark.toggleAttribute(
+        "data-inside",
+        top && box.y + box.height >= innerHeight - 20,
+      );
+      mark.toggleAttribute("data-end", !!box && box.x + 180 > innerWidth);
     });
     requestAnimationFrame(paint);
   }
@@ -149,6 +170,42 @@ export function attachPicker({
       if (e.altKey && shortcut) {
         e.preventDefault();
         setMode(shortcut);
+      }
+      // Alt+S selects the focused page element and moves into the panel; pressed again, it goes back.
+      if (e.altKey && e.code === "KeyS") {
+        e.preventDefault();
+        if (inPanel) return returnTo?.isConnected && returnTo.focus();
+        const el = document.activeElement;
+        if (!el || el === document.body || el === document.documentElement) {
+          $("notice").textContent = t("noFocus");
+          return;
+        }
+        returnTo = el;
+        if ($("notice").textContent === t("noFocus"))
+          $("notice").textContent = "";
+        setMode("pick");
+        select([el]);
+        if ($("body").hidden) $("fold").click();
+        $("background-color").focus();
+      }
+      // Alt+arrows on a <select> stay native: they open its list.
+      if (
+        e.altKey &&
+        mode !== "browse" &&
+        selection().length &&
+        e.composedPath()[0].localName !== "select"
+      ) {
+        if (e.code === "ArrowUp") {
+          e.preventDefault();
+          $("parent").click();
+        }
+        const children = selection()
+          .map((n) => n.firstElementChild)
+          .filter(Boolean);
+        if (e.code === "ArrowDown" && children.length) {
+          e.preventDefault();
+          select(children);
+        }
       }
       if (inPanel && (e.ctrlKey || e.metaKey) && e.key === "Enter")
         $("send").click();

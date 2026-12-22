@@ -11,6 +11,7 @@
   --accent-soft: #f1eeff;
   --ok: #137551;
   --bad: #c12e41;
+  --warn: #a15c00;
   --shadow: 0 18px 60px #14163729, 0 3px 12px #10112312;
   color-scheme: light;
 }
@@ -27,6 +28,7 @@
     --field-line: #5a5e76;
     --ok: #4fd1a1;
     --bad: #ff7a8c;
+    --warn: #f0b45a;
     --shadow: 0 18px 60px #0008, 0 3px 12px #0006;
     color-scheme: dark;
   }
@@ -64,6 +66,18 @@ section,
   background: #7258fa;
   padding: 2px 5px;
   border-radius: 4px;
+  white-space: nowrap;
+}
+.mark[data-below] i {
+  top: 100%;
+  transform: none;
+}
+.mark[data-inside] i {
+  transform: none;
+}
+.mark[data-end] i {
+  left: auto;
+  right: 0;
 }
 
 /* Panel shell */
@@ -160,6 +174,15 @@ textarea::placeholder {
 input[aria-invalid="true"] {
   border-color: var(--bad);
 }
+.why {
+  grid-column: 2;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--bad);
+}
+.why:empty {
+  display: none;
+}
 
 /* Header */
 header {
@@ -197,13 +220,33 @@ b svg {
   border-radius: 8px;
 }
 #status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   color: var(--muted);
   background: var(--soft);
   padding: 3px 8px;
   border-radius: 20px;
 }
-#status:empty {
+#status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+#status[data-online] {
+  background: none;
+  padding: 4px;
+}
+#status[data-online]::before {
+  background: var(--ok);
+}
+#status[data-state="ended"]::before {
+  background: var(--bad);
+}
+#status:not([data-state]) {
   display: none;
 }
 header button {
@@ -251,7 +294,8 @@ nav button.on {
   display: flex;
   gap: 9px;
   align-items: baseline;
-  margin: 0 0 12px;
+  margin: 0;
+  padding-bottom: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -424,6 +468,18 @@ pre {
 }
 #jobs span:empty {
   display: none;
+}
+#jobs time {
+  font-size: 11px;
+  color: var(--muted);
+}
+#clear {
+  align-self: flex-end;
+  min-height: 24px;
+  margin: 4px 14px 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--muted);
 }
 #jobs button {
   min-height: 24px;

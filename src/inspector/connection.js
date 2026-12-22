@@ -10,7 +10,42 @@ export function connect($, token, onClosed) {
     closed = false,
     rev;
   const queuedAt = new Map(),
-    rendered = new Map();
+    rendered = new Map(),
+    threadKey = "midas:thread";
+  // shortcut: jobs carry no timestamp, so the time is when this tab first saw the request; add one to the queue if tabs must agree.
+  let thread = { at: {}, hidden: [] },
+    last = [];
+  try {
+    thread = { ...thread, ...JSON.parse(sessionStorage.getItem(threadKey)) };
+  } catch {}
+  const finished = (j) => ["done", "failed", "cancelled"].includes(j.status);
+  function remember() {
+    const ids = new Set(last.map((j) => j.id));
+    thread.hidden = thread.hidden.filter((id) => ids.has(id));
+    for (const id of Object.keys(thread.at))
+      if (!ids.has(id)) delete thread.at[id];
+    try {
+      sessionStorage.setItem(threadKey, JSON.stringify(thread));
+    } catch {}
+  }
+  $("clear").onclick = () => {
+    for (const j of last)
+      if (finished(j) && !thread.hidden.includes(j.id)) {
+        thread.hidden.push(j.id);
+        rendered.get(j.id)?.item.remove();
+        rendered.delete(j.id);
+      }
+    remember();
+    $("clear").hidden = true;
+    $("prompt").focus();
+  };
+  function status(state) {
+    const el = $("status");
+    el.dataset.state = state;
+    el.toggleAttribute("data-online", state === "online");
+    el.textContent = state === "online" ? "" : t(state);
+    el.title = t(state === "ended" ? "endedHint" : state);
+  }
   async function rpc(message) {
     let res;
     try {
@@ -36,31 +71,49 @@ export function connect($, token, onClosed) {
     const { jobs, draft } = await res.json();
     failures = 0;
     live = jobs.some((j) => ["queued", "active"].includes(j.status));
-    $("status").textContent = "";
-    $("status").setAttribute("data-online", "");
+    status("online");
     idle(jobs);
     render(jobs);
     drafted(draft);
   }
+  // The thread follows new replies only while the reader is near its bottom, also when the panel resizes.
+  const list = $("jobs");
+  let pinned = true;
+  list.onscroll = () =>
+    (pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 24);
+  new ResizeObserver(() => {
+    if (pinned) list.scrollTop = list.scrollHeight;
+  }).observe(list);
   // Updates only what changed: screen readers hear new text once and reading position is kept.
   function render(jobs) {
-    const list = $("jobs");
-    const atBottom =
-      list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+    last = jobs;
+    let fresh = false;
     for (const j of jobs) {
+      if (thread.hidden.includes(j.id)) continue;
       let view = rendered.get(j.id);
       if (!view) {
         const item = document.createElement("article"),
           prompt = document.createElement("p"),
           reply = document.createElement("div"),
           state = document.createElement("strong"),
+          time = document.createElement("time"),
           text = document.createElement("span"),
           cancel = document.createElement("button");
+        if (!thread.at[j.id]) {
+          thread.at[j.id] = Date.now();
+          fresh = true;
+        }
+        const at = new Date(thread.at[j.id]);
+        time.dateTime = at.toISOString();
+        time.textContent = at.toLocaleTimeString([], {
+          hour: "numeric",
+          minute: "2-digit",
+        });
         prompt.textContent = j.prompt;
         cancel.textContent = t("cancel");
         cancel.onclick = () => rpc({ action: "cancel", id: j.id }).catch(error);
         reply.setAttribute("role", "status");
-        reply.append(state, text, cancel);
+        reply.append(state, time, text, cancel);
         item.append(prompt, reply);
         list.append(item);
         view = { item, state, text, cancel };
@@ -74,7 +127,11 @@ export function connect($, token, onClosed) {
       if (view.text.textContent !== j.feedback)
         view.text.textContent = j.feedback;
     }
-    if (atBottom) list.scrollTop = list.scrollHeight;
+    if (fresh) remember();
+    $("clear").hidden = !jobs.some(
+      (j) => finished(j) && !thread.hidden.includes(j.id),
+    );
+    if (pinned) list.scrollTop = list.scrollHeight;
   }
   // Agent replies happen in a draft: say so, with the words that apply it.
   function drafted(count) {
@@ -100,9 +157,7 @@ export function connect($, token, onClosed) {
   function end() {
     if (closed) return;
     closed = true;
-    $("status").removeAttribute("data-online");
-    $("status").textContent = t("ended");
-    $("status").title = t("endedHint");
+    status("ended");
     $("notice").textContent = t("endedHint");
     onClosed();
   }
@@ -118,10 +173,7 @@ export function connect($, token, onClosed) {
       if (closed) return;
       // A few misses are a reload or restart; more mean design mode was closed.
       if (++failures >= CLOSED_AFTER) end();
-      else {
-        $("status").removeAttribute("data-online");
-        $("status").textContent = t("reconnecting");
-      }
+      else status("reconnecting");
     } finally {
       busy = false;
     }

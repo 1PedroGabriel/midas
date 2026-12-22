@@ -390,6 +390,68 @@ try {
     console.log(
       "PASS React records: TSX source, component, sort, filter, move",
     );
+    // Keyboard only: Alt+S selects the focused element, Alt+arrows walk the tree.
+    await search.focus();
+    await p.keyboard.press("Alt+KeyS");
+    assert.equal((await selection()).tag, "input");
+    assert.equal(
+      await ui.evaluate((n) => n.shadowRoot.activeElement.id),
+      "background-color",
+    );
+    await p.keyboard.press("Alt+ArrowUp");
+    assert.equal((await selection()).tag, "div");
+    await p.keyboard.press("Alt+ArrowDown");
+    assert.equal((await selection()).tag, "select");
+    await p.keyboard.press("Alt+KeyS");
+    assert.equal(
+      await p.evaluate(() => document.activeElement.placeholder),
+      "Search project",
+    );
+    // A burst of typing is one undo step.
+    await ui.getByText("Spacing", { exact: true }).click();
+    await btn("padding").pressSequentially("12px 24px", { delay: 30 });
+    assert.equal(await ui.locator(".chip").textContent(), "padding: 12px 24px");
+    await btn("undo").click();
+    assert.equal(await ui.locator(".chip").count(), 0);
+    assert(await btn("undo").isDisabled());
+    // Invalid values explain why, linked to the field.
+    await btn("padding").fill("12px banana");
+    await ui.getByText("Not valid CSS for padding").waitFor();
+    assert.equal(
+      await btn("padding").getAttribute("aria-describedby"),
+      "padding-why",
+    );
+    await btn("padding").fill("");
+    assert.equal(await btn("padding-why").textContent(), "");
+    // Hovering in Inspect mode names the element and its size.
+    const card = p.locator("article").first();
+    await card.scrollIntoViewIfNeeded();
+    const cardBox = await card.boundingBox();
+    await p.mouse.move(cardBox.x + 10, cardBox.y + 10);
+    await p.waitForTimeout(100);
+    assert.equal(
+      await ui.locator(".mark i").last().textContent(),
+      "article · " +
+        Math.round(cardBox.width) +
+        "×" +
+        Math.round(cardBox.height),
+    );
+    // Finished requests carry a time and can be cleared for this tab.
+    assert.equal(await btn("status").getAttribute("title"), "Connected");
+    assert.match(
+      await btn("jobs").locator("time").first().textContent(),
+      /\d:\d\d/,
+    );
+    await btn("clear").click();
+    assert.equal(await btn("jobs").locator("article").count(), 0);
+    assert(await btn("jobs").isHidden());
+    await p.reload();
+    await ui.locator("#status[data-online]").waitFor({ state: "attached" });
+    assert.equal(await btn("jobs").locator("article").count(), 0);
+    assert(await btn("clear").isHidden());
+    console.log(
+      "PASS keyboard selection, grouped undo, invalid reason, hover label, clear finished",
+    );
   }
   assert.deepEqual(errors, []);
   await call("close_design");

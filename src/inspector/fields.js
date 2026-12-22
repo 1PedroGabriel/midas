@@ -56,14 +56,31 @@ export function buildFields($, change) {
       input.autocomplete = "off";
       input.spellcheck = false;
       input.setAttribute("aria-label", t(prop));
+      const why = document.createElement("small");
+      why.className = "why";
+      why.id = prop + "-why";
+      input.setAttribute("aria-describedby", why.id);
+      input.why = why;
+      let late;
       const apply = (v) => {
         // Bare numbers mean pixels where a length is expected, as in design tools.
         if (/^-?\d*\.?\d+$/.test(v) && !CSS.supports(prop, v)) v = v + "px";
-        if (v && (!CSS.supports(prop, v) || /url\s*\(|\\/i.test(v))) {
+        const blocked = /url\s*\(|\\/i.test(v);
+        clearTimeout(late);
+        if (v && (blocked || !CSS.supports(prop, v))) {
           input.setAttribute("aria-invalid", "true");
+          // The reason waits for a pause, so half-typed values do not shift the layout.
+          late = setTimeout(() => {
+            if (input.hasAttribute("aria-invalid"))
+              why.textContent = t(
+                blocked ? "blockedValue" : "invalidValue",
+                prop,
+              );
+          }, 500);
           return;
         }
         input.removeAttribute("aria-invalid");
+        why.textContent = "";
         change(prop, v);
       };
       input.oninput = () => apply(input.value.trim());
@@ -82,6 +99,7 @@ export function buildFields($, change) {
         pair.append(swatch, input);
         label.append(pair);
       } else label.append(input);
+      label.append(why);
       inputs[prop] = input;
       details.append(label);
     }

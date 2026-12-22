@@ -27,18 +27,30 @@ function mount() {
     undo = [],
     redo = [],
     before = false,
-    restore = [];
+    restore = [],
+    typing = false,
+    pause;
+  // One undo step per burst of typing or swatch drag: it ends on a 500 ms pause, blur or Enter.
+  function commit() {
+    typing = false;
+    clearTimeout(pause);
+  }
   function setChange(prop, v) {
+    if ((changes[prop] || "") === v) return;
     const next = { ...changes };
     if (v) next[prop] = v;
     else delete next[prop];
-    undo.push(changes);
+    if (!typing) undo.push(changes);
     redo = [];
+    typing = true;
+    clearTimeout(pause);
+    pause = setTimeout(commit, 500);
     changes = next;
     before = false;
     preview();
   }
   const inputs = buildFields($, setChange);
+  $("fields").addEventListener("change", commit);
   const describe = (el) => describeElement(el, inputs);
   function reconcile() {
     if (!items.length) return false;
@@ -131,6 +143,7 @@ function mount() {
           input.value = changes[k] || "";
           input.placeholder = val;
           input.removeAttribute("aria-invalid");
+          input.why.textContent = "";
         }
         // Swatches follow the live preview, including named and var() colors.
         if (input.swatch) {
@@ -154,7 +167,9 @@ function mount() {
         chip.textContent = k + ": " + v;
         chip.onclick = () => {
           if (inputs[k]) inputs[k].value = "";
+          commit();
           setChange(k, "");
+          commit();
         };
         return chip;
       }),
@@ -168,6 +183,7 @@ function mount() {
     undo = [];
     redo = [];
     before = false;
+    commit();
     $("edit").hidden = !items.length;
     $("parent").disabled = !items.some(
       (n) => n.parentElement && n.parentElement !== document.body,
@@ -209,6 +225,7 @@ function mount() {
     preview();
   };
   function historyStep(from, to) {
+    commit();
     if (from.length) {
       to.push(changes);
       changes = from.pop();
