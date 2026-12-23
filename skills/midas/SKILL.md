@@ -7,10 +7,15 @@ Use the midas MCP tools in this conversation. The user stays on the screen: they
 
 ## Start
 
+Get the browser open fast — the user is waiting. Minimize turns and reads before `open_design`: skip MCP `instructions.md` (this skill replaces it), load only `open_design` first, and do **not** read app source, routes, middleware, CSP, providers or `.env` up front (Midas's proxy already handles cookies, CSP and redirects; investigate only if startup or the opened page actually fails).
+
 1. Resolve the trusted web application folder from the workspace. In a monorepo, use the app folder the user means (the one with its own dev server or `index.html`). When developing Midas itself, start the dev server for `tests/fixture/` (for example `npm run dev`) and pass its local `url`.
-2. Make sure the app serves real pages over local HTTP, whatever the stack. For a standalone `dev`/`start` script or static HTML, call `open_design` with the absolute path and `browser` enabled (Midas creates a draft and starts it), or pass `command` to run a custom start command inside the draft.
-3. When the app runs behind a backend, containers or stopped services (including Docker Desktop), bring it up and resolve any local blockers with your usual tools first (prefer reversible local overrides; check only non-secret env keys), then attach `open_design` with its local `url` (external proxy, no draft — edits go directly to the project).
-4. Ask the user only when a step fails or requires what you cannot do yourself (GUI/elevation, login, VPN, approval), in one short message: the exact blocker, whether edits go to a draft or live files, and the next step.
+2. For a standalone web app (`dev`/`start` script that serves real pages, or static HTML), call `open_design` immediately with the absolute path and `browser` enabled (Midas creates a draft and starts it), or pass `command` to run a custom start command inside the draft.
+3. For apps behind a backend, containers or stopped services, check listening local ports and the startup manifest in one step:
+   - If already serving locally, attach `open_design` with its local `url` right away (external proxy, no draft — edits go directly to the project).
+   - If stopped, tell the user in one line what you are starting and start it immediately. Do not audit the codebase first; only check non-secret env keys or apply reversible local overrides if startup or the page actually breaks.
+   - If a daemon/GUI app (such as Docker Desktop) is stopped, launch it once (locate it from `PATH`/system rather than guessing paths) and wait briefly (~15s max, verifying it is actually running) instead of polling silently.
+4. Ask the user only when a step fails, times out, or needs what you cannot do yourself (GUI/elevation, login, VPN, approval), in one short message: the exact blocker, whether edits go to a draft or live files, and the next step.
 5. Tell the user the browser is ready. With a draft, add that edits stay in preview until they press **Review and apply** in the panel; without a draft, note that edits go directly to the project.
 
 ## Where to edit
