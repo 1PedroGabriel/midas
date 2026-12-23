@@ -68,7 +68,10 @@ export function attachDraft($, selection, changes, select) {
     }
   }
 
-  function saveDraft(leaving) {
+  let saveTimer = 0;
+  function writeDraft(leaving) {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
     if (!token) return;
     const current = selection();
     if (current.length) pendingTargets = null;
@@ -98,8 +101,14 @@ export function attachDraft($, selection, changes, select) {
       );
     } catch {}
   }
+  function saveDraft(leaving, immediate = false) {
+    if (!token) return;
+    if (leaving === true || immediate) return writeDraft(leaving);
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => writeDraft(false), 150);
+  }
   $("prompt").oninput = () => saveDraft();
-  $("scope").addEventListener("change", () => saveDraft());
+  $("scope").addEventListener("change", () => saveDraft(false, true));
   window.addEventListener("pagehide", () => saveDraft(true));
   // An edit above the element moves its line: accept it when nothing else looks the same.
   function moved(target, n) {

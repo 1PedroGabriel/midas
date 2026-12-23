@@ -2,10 +2,12 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.0
 
 ### Added
 
+- Temporary git branch isolation (`midas/preview-*`) in proxy mode for git repo roots: original branches stay untouched until the user incorporates changes from the panel (**Review and incorporate**) or via `apply_design`. Unapplied edits stay saved on the temporary branch on close while restoring the original branch untouched.
+- **Discard changes** button on the review page (with backups saved in `.midas-drafts/cancelled/`) and `discardedByUser` reporting.
 - Requests carry runtime context: page and console errors, failed HTTP requests, and dev server state and output. `get_diagnostics` returns it at any time.
 - **Review and apply** in the panel opens the diff in a new tab, where the user applies the draft without going back to the chat.
 - The agent keeps listening for up to 30 minutes per call in Claude Code, Codex and Antigravity instead of 25 seconds, so it no longer gives up between requests.
@@ -13,6 +15,8 @@ All notable changes to Midas are listed here. Versions follow [semantic versioni
 
 ### Changed
 
+- Fast-path `/midas` startup instructions: reach `open_design` immediately without upfront codebase audits or long blind polling loops.
+- Parallel single-pass async draft creation/resume (`createDraftAsync`), single-process git status/diff in temporary branch mode, pre-gzipped minified `overlay.js` with `ETag`/`304`, adaptive `requestAnimationFrame` in the inspector, and AABB/geometry fast paths across picker and preview.
 - The skill no longer limits the agent to visual edits. It can fix backend, service and configuration problems with its usual tools.
 - Results and questions go to the panel, so the user does not have to switch to the chat.
 - `apply_design` also removes files deleted in the draft, and queued requests no longer block it.
@@ -22,6 +26,8 @@ All notable changes to Midas are listed here. Versions follow [semantic versioni
 
 ### Fixed
 
+- Auto-reload now works reliably in external proxy mode (watches project files while ignoring runtime/cache folders, bumps rev on `finish_request`, forces reload on server-rendered template edits even under partial HMR, and falls back to full reload when an edited CSS file does not match any same-origin `<link>`).
+- Proxy cookie rewriting converts `SameSite=None` to `SameSite=Lax` when `Secure` is stripped over local HTTP, and decompresses gzip/br/deflate HTML asynchronously.
 - Cancelling a request undoes its edits even if the agent never reports back, so they cannot be applied.
 - Letter case differences, interrupted sessions and files that git stopped listing are no longer taken for deletions. A failed apply restores every file.
 - Generated files that git ignores no longer block apply. Case-only renames and swaps between a file and a folder can be applied.

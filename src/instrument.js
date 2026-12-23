@@ -19,8 +19,11 @@ export function instrumentHtml(html, file) {
     /<!--[\s\S]*?-->|<(script|style|textarea|title|xmp|noscript)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([a-z][\w-]*)(?![\w:-])((?:"[^"]*"|'[^']*'|[^>"'])*)(?=\s*\/?>)/gi,
     (m, block, name, rest, at) => {
       if (!name || skip.test(name)) return m;
-      for (; pos < at; pos++)
-        if (html[pos] === "\n") (line++, (lineStart = pos + 1));
+      for (let nl; (nl = html.indexOf("\n", pos)) !== -1 && nl < at;) {
+        line++;
+        lineStart = pos = nl + 1;
+      }
+      pos = at;
       return "<" + name + attr(file, line, at - lineStart + 1) + rest;
     },
   );

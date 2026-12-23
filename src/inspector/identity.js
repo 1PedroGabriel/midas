@@ -1,6 +1,13 @@
 const clip = (s) => (s.length > 240 ? "…" + s.slice(-239) : s);
-const fiber = (el) =>
-  el[Object.keys(el).find((k) => k.startsWith("__reactFiber$"))];
+let fiberKey = null;
+const fiber = (el) => {
+  if (fiberKey && el[fiberKey]) return el[fiberKey];
+  const k = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+  if (k) {
+    fiberKey = k;
+    return el[k];
+  }
+};
 function source(el) {
   const raw = el.dataset?.midasSource;
   if (raw)
@@ -82,33 +89,48 @@ function instance(el) {
   const full = "body > " + parts.join(" > ");
   return parts.length && full.length <= 2000 ? full : "";
 }
+const varValueRe =
+  /^#[\da-f]{3,8}$|^(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^)]+\)$|^-?[\d.]+(px|rem|em|%)$/i;
+function describeGeometry(el, brief = false) {
+  const b = el.getBoundingClientRect(),
+    scroll = [];
+  if (!brief)
+    for (let n = el.parentElement; n && scroll.length < 12; n = n.parentElement)
+      if (n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth)
+        scroll.push({ tag: n.localName, offset: [n.scrollLeft, n.scrollTop] });
+  return {
+    path: instance(el),
+    box: [b.x, b.y, b.width, b.height].map(Math.round),
+    scroll,
+  };
+}
 function describeElement(el, inputs) {
   const s = getComputedStyle(el),
     b = el.getBoundingClientRect(),
     styles = {},
     variables = {},
     parents = [],
-    scroll = [];
+    scroll = [],
+    isSvg = el instanceof SVGElement;
   for (const k in inputs) {
-    if (
-      !(el instanceof SVGElement) &&
-      ["fill", "stroke", "stroke-width"].includes(k)
-    )
+    if (!isSvg && (k === "fill" || k === "stroke" || k === "stroke-width"))
       continue;
-    if (s.getPropertyValue(k) && !s.getPropertyValue(k).includes("url("))
-      styles[k] = s.getPropertyValue(k).slice(0, 240);
+    const v = s.getPropertyValue(k);
+    if (v && !v.includes("url(")) styles[k] = v.slice(0, 240);
   }
-  for (const k of Array.from(s)
-    .filter((k) => k.startsWith("--"))
-    .slice(0, 200)) {
+  for (
+    let i = 0, len = s.length, scanned = 0, found = 0;
+    i < len && scanned < 200 && found < 8;
+    i++
+  ) {
+    const k = s[i];
+    if (!k.startsWith("--")) continue;
+    scanned++;
     const v = s.getPropertyValue(k).trim();
-    if (
-      /^#[\da-f]{3,8}$|^(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^)]+\)$|^-?[\d.]+(px|rem|em|%)$/i.test(
-        v,
-      ) &&
-      Object.keys(variables).length < 8
-    )
+    if (varValueRe.test(v)) {
       variables[k.slice(0, 240)] = v.slice(0, 240);
+      found++;
+    }
   }
   for (let n = el.parentElement; n; n = n.parentElement) {
     if (parents.length < 8)
@@ -137,4 +159,11 @@ function describeElement(el, inputs) {
   };
 }
 
-export { source, record, resolveRecord, instance, describeElement };
+export {
+  source,
+  record,
+  resolveRecord,
+  instance,
+  describeGeometry,
+  describeElement,
+};

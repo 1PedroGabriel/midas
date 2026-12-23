@@ -5,7 +5,12 @@ const en = {
   lang: "en",
   title: "Review and apply",
   intro: "These changes will be written to your project files.",
+  introBranch:
+    "Temporary branch preview — your original branch stays untouched until you incorporate.",
   apply: "Apply to project",
+  applyBranch: "Incorporate into ",
+  discard: "Discard changes",
+  discarded: "Changes discarded",
   empty: "Nothing to apply.",
   applied: "Applied to your project",
   failed: "Nothing was applied",
@@ -23,7 +28,12 @@ const pt = {
   lang: "pt-BR",
   title: "Revisar e aplicar",
   intro: "Estas mudanças serão gravadas nos arquivos do seu projeto.",
+  introBranch:
+    "Preview em branch temporária — sua branch original não foi alterada até você incorporar.",
   apply: "Aplicar no projeto",
+  applyBranch: "Incorporar em ",
+  discard: "Descartar alterações",
+  discarded: "Alterações descartadas",
   empty: "Nada para aplicar.",
   applied: "Aplicado no seu projeto",
   failed: "Nada foi aplicado",
@@ -42,17 +52,17 @@ const list = (files, label = () => "") =>
   `<ul>${files.map((f) => `<li>${esc(f)}${label(f)}</li>`).join("")}</ul>`;
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
-const css = `:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:0 auto;padding:32px 20px 96px}h1{font-size:22px;margin:0 0 4px}pre{font:13px/1.5 ui-monospace,monospace;overflow:auto;border:1px solid #8884;border-radius:8px;padding:12px}pre span{display:block;min-height:1.5em}.add{background:#2da44e2e}.del{background:#cf222e2e}.file{font-weight:600}form{position:fixed;inset:auto 0 0;padding:14px 20px;background:Canvas;border-top:1px solid #8884;text-align:center}button{font:inherit;font-weight:600;padding:10px 22px;border:0;border-radius:8px;background:#1f6feb;color:#fff;cursor:pointer}.wait{opacity:.5;cursor:default}`;
+const css = `:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:0 auto;padding:32px 20px 96px}h1{font-size:22px;margin:0 0 4px}pre{font:13px/1.5 ui-monospace,monospace;overflow:auto;border:1px solid #8884;border-radius:8px;padding:12px}pre span{display:block;min-height:1.5em}.add{background:#2da44e2e}.del{background:#cf222e2e}.file{font-weight:600}.bar{position:fixed;inset:auto 0 0;padding:14px 20px;background:Canvas;border-top:1px solid #8884;display:flex;justify-content:center;gap:10px}.bar form{margin:0}button,input[type=submit]{font:inherit;font-weight:600;padding:10px 22px;border:0;border-radius:8px;background:#1f6feb;color:#fff;cursor:pointer}input.ghost{background:transparent;color:inherit;border:1px solid #8886}.wait{opacity:.5;cursor:default}`;
 // Ignores a click meant for the page this tab just covered: the button needs a calm moment
 // since the page appeared and since the last try, a window large enough to read, and a mouse
 // that came from elsewhere on this page. So clicks aimed at one spot never reach it.
-const js = `const b=document.querySelector("button");let last,t,away,mouse;const ready=()=>!document.hidden&&innerWidth>=360&&innerHeight>=300&&performance.now()-last>=1000&&(away||mouse===false);const show=()=>b.classList.toggle("wait",!ready());const rest=()=>{last=performance.now();show();clearTimeout(t);t=setTimeout(show,1050)};const appear=()=>{away=false;mouse=undefined;rest()};document.addEventListener("visibilitychange",appear);window.addEventListener("focus",appear);document.addEventListener("pointermove",(e)=>{if(e.pointerType==="mouse"&&!b.contains(e.target)){away=true;show()}});document.addEventListener("pointerdown",(e)=>{mouse=e.pointerType==="mouse"},true);document.addEventListener("keydown",()=>{mouse=false;show()},true);b.form.onsubmit=(e)=>{if(!ready())e.preventDefault();rest()};appear()`;
+const js = `const bs=[...document.querySelectorAll(".bar button,.bar input[type=submit]")];let last,t,away,mouse;const ready=()=>!document.hidden&&innerWidth>=360&&innerHeight>=300&&performance.now()-last>=1000&&(away||mouse===false);const show=()=>bs.forEach(b=>b.classList.toggle("wait",!ready()));const rest=()=>{last=performance.now();show();clearTimeout(t);t=setTimeout(show,1050)};const appear=()=>{away=false;mouse=undefined;rest()};document.addEventListener("visibilitychange",appear);window.addEventListener("focus",appear);document.addEventListener("pointermove",(e)=>{if(e.pointerType==="mouse"&&!bs.some(b=>b.contains(e.target))){away=true;show()}});document.addEventListener("pointerdown",(e)=>{mouse=e.pointerType==="mouse"},true);document.addEventListener("keydown",()=>{mouse=false;show()},true);for(const f of document.querySelectorAll(".bar form"))f.onsubmit=(e)=>{if(!ready())e.preventDefault();rest()};appear()`;
 
 // The user's own way to apply, without going back to the chat. It has its own origin,
 // so scripts of the previewed app can neither read it nor press the button.
-export async function createReview({ read, apply }) {
+export async function createReview({ read, apply, discard }) {
   const path = "/" + randomBytes(32).toString("hex");
-  let origin, done;
+  let origin, done, doneKind;
   const server = http.createServer(async (req, res) => {
     const t = /^pt\b/i.test(req.headers["accept-language"] || "") ? pt : en;
     const send = (status, body, script = "") => {
@@ -76,12 +86,21 @@ export async function createReview({ read, apply }) {
       if ("http://" + req.headers.host !== origin || req.url !== path)
         return res.writeHead(404).end();
       if (req.method === "GET") {
-        const { files, deleted, added, revision, diff, busy } = read();
+        const {
+          files,
+          deleted,
+          added,
+          revision,
+          diff,
+          busy,
+          branch,
+          baseBranch,
+        } = read();
         if (!files.length)
           return send(
             200,
             done
-              ? `<h1>${t.applied}</h1>${list(done)}<p>${t.close}</p>`
+              ? `<h1>${doneKind === "discard" ? t.discarded : t.applied}</h1>${list(done)}<p>${t.close}</p>`
               : `<h1>${t.empty}</h1>`,
           );
         const label = (f) =>
@@ -105,9 +124,19 @@ export async function createReview({ read, apply }) {
                   : "";
           return `<span class="${kind}">${esc(line)}</span>`;
         });
+        const branchNote = branch
+          ? `<p><code>${esc(branch)}</code> → <code>${esc(baseBranch || "HEAD")}</code></p>`
+          : "";
+        const intro = branch ? t.introBranch : t.intro;
+        const buttonLabel = branch
+          ? t.applyBranch + esc(baseBranch || "HEAD")
+          : t.apply;
+        const discardForm = discard
+          ? `<form method="post"><input type="hidden" name="revision" value="${revision}"><input type="hidden" name="action" value="discard"><input type="submit" class="ghost wait" value="${t.discard}"></form>`
+          : "";
         return send(
           200,
-          `<h1>${t.title}</h1><p>${busy ? t.busy : t.intro}</p>${list(files, label)}<pre>${lines.join("")}</pre>${busy ? `<meta http-equiv="refresh" content="3">` : `<form method="post"><input type="hidden" name="revision" value="${revision}"><button class="wait">${t.apply}</button></form>`}`,
+          `<h1>${t.title}</h1>${branchNote}<p>${busy ? t.busy : intro}</p>${list(files, label)}<pre>${lines.join("")}</pre>${busy ? `<meta http-equiv="refresh" content="3">` : `<div class="bar"><form method="post"><input type="hidden" name="revision" value="${revision}"><button class="wait">${buttonLabel}</button></form>${discardForm}</div>`}`,
           busy ? "" : js,
         );
       }
@@ -117,7 +146,15 @@ export async function createReview({ read, apply }) {
       for await (const chunk of req)
         if ((body += chunk).length > 1024) return res.writeHead(413).end();
       try {
-        done = apply(new URLSearchParams(body).get("revision"));
+        const params = new URLSearchParams(body);
+        const rev = params.get("revision");
+        if (params.get("action") === "discard" && discard) {
+          done = discard(rev);
+          doneKind = "discard";
+        } else {
+          done = apply(rev);
+          doneKind = "apply";
+        }
         // A reload then shows the result instead of applying again.
         res.writeHead(303, { Location: path }).end();
       } catch (e) {

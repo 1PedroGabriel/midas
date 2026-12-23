@@ -1,15 +1,34 @@
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import fs from "node:fs";
 
 const check = process.argv.includes("--check");
+const minifyAssets = {
+  name: "minify-inspector-assets",
+  setup(b) {
+    b.onLoad({ filter: /\.css$/ }, async ({ path }) => {
+      const raw = fs.readFileSync(path, "utf8");
+      const { code } = await transform(raw, { loader: "css", minify: true });
+      return { contents: code.trim(), loader: "text" };
+    });
+    b.onLoad({ filter: /\.html$/ }, ({ path }) => {
+      const raw = fs.readFileSync(path, "utf8");
+      const compact = raw
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/>\s+</g, "><")
+        .trim();
+      return { contents: compact, loader: "text" };
+    });
+  },
+};
 const result = await build({
   entryPoints: ["src/inspector/main.js"],
   bundle: true,
+  minify: true,
   format: "iife",
   target: "es2022",
   charset: "utf8",
   write: false,
-  loader: { ".css": "text", ".html": "text" },
+  plugins: [minifyAssets],
   banner: {
     js: "// Generated from src/inspector/ with npm run inspector. Edit the source modules.",
   },

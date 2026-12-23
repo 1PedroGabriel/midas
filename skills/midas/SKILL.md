@@ -12,16 +12,17 @@ Get the browser open fast — the user is waiting. Minimize turns and reads befo
 1. Resolve the trusted web application folder from the workspace. In a monorepo, use the app folder the user means (the one with its own dev server or `index.html`). When developing Midas itself, start the dev server for `tests/fixture/` (for example `npm run dev`) and pass its local `url`.
 2. For a standalone web app (`dev`/`start` script that serves real pages, or static HTML), call `open_design` immediately with the absolute path and `browser` enabled (Midas creates a draft and starts it), or pass `command` to run a custom start command inside the draft.
 3. For apps behind a backend, containers or stopped services, check listening local ports and the startup manifest in one step:
-   - If already serving locally, attach `open_design` with its local `url` right away (external proxy, no draft — edits go directly to the project).
+   - If already serving locally, attach `open_design` with its local `url` right away (for git repo roots, Midas automatically isolates edits on a temporary branch `midas/preview-*` so the original branch stays untouched until the user incorporates them).
    - If stopped, tell the user in one line what you are starting and start it immediately. Do not audit the codebase first; only check non-secret env keys or apply reversible local overrides if startup or the page actually breaks.
    - If a daemon/GUI app (such as Docker Desktop) is stopped, launch it once (locate it from `PATH`/system rather than guessing paths) and wait briefly (~15s max, verifying it is actually running) instead of polling silently.
-4. Ask the user only when a step fails, times out, or needs what you cannot do yourself (GUI/elevation, login, VPN, approval), in one short message: the exact blocker, whether edits go to a draft or live files, and the next step.
-5. Tell the user the browser is ready. With a draft, add that edits stay in preview until they press **Review and apply** in the panel; without a draft, note that edits go directly to the project.
+4. Ask the user only when a step fails, times out, or needs what you cannot do yourself (GUI/elevation, login, VPN, approval), in one short message: the exact blocker, whether edits go to a draft/temporary branch or live files, and the next step.
+5. Tell the user the browser is ready. With a draft or temporary `branch`, add that edits stay isolated until they press **Review and apply** in the panel; only when neither `draft` nor `branch` is returned, note that edits go directly to the project.
 
 ## Where to edit
 
 - **Draft returned**: use the draft directory as the application folder, so the user reviews app edits before they reach the originals. `project` is the real folder: services, containers, other packages and tooling run from where they normally live. `notInDraft` lists secret files and build folders the draft does not have.
-- **No draft** (the app runs on its own dev server): that server serves the originals, so edit the project directly. `review_design` and `apply_design` are unavailable.
+- **Temporary `branch` returned**: Midas checked out an isolated temporary git branch (`midas/preview-*`) in `project`, so edit the project files normally — the original branch (`baseBranch`) stays untouched until the user clicks **Review and apply** (incorporate) in the panel.
+- **Neither draft nor branch**: the dev server serves the originals directly; `review_design` and `apply_design` are unavailable.
 - Files you add, change or delete in the draft reach the project on apply, except new files that git ignores (`gitIgnored` in `review_design`): write those to the project yourself.
 
 ## Wait loop

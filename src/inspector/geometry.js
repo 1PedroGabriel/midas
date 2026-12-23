@@ -5,6 +5,7 @@ function visible(n) {
     y = Math.max(0, b.top),
     r = Math.min(innerWidth, b.right),
     d = Math.min(innerHeight, b.bottom);
+  if (r <= x || d <= y) return;
   for (let p = n.parentElement; p && p !== document.body; p = p.parentElement) {
     const s = getComputedStyle(p);
     if (s.overflowX === "visible" && s.overflowY === "visible") continue;
@@ -12,13 +13,15 @@ function visible(n) {
     if (s.overflowX !== "visible") {
       x = Math.max(x, a.left);
       r = Math.min(r, a.right);
+      if (r <= x) return;
     }
     if (s.overflowY !== "visible") {
       y = Math.max(y, a.top);
       d = Math.min(d, a.bottom);
+      if (d <= y) return;
     }
   }
-  if (r > x && d > y) return { x, y, width: r - x, height: d - y };
+  return { x, y, width: r - x, height: d - y };
 }
 function draw(el, b) {
   el.hidden = !b;

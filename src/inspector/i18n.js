@@ -55,7 +55,10 @@ const en = {
   endedHint: "Design mode ended. Ask your agent to open Midas again.",
   draftOne: "1 file changed in the draft",
   draftMany: "{0} files changed in the draft",
+  branchOne: "1 file in {0}",
+  branchMany: "{0} files in {1}",
   reviewApply: "Review and apply",
+  reviewIncorporate: "Review and incorporate",
   agentIdle:
     "Your agent was interrupted, so this request is on hold. Any message in the chat resumes it.",
   copyResume: "Copy resume prompt",
@@ -161,7 +164,10 @@ const pt = {
     "O modo de design terminou. Peça ao agente para abrir o Midas de novo.",
   draftOne: "1 arquivo alterado no rascunho",
   draftMany: "{0} arquivos alterados no rascunho",
+  branchOne: "1 arquivo em {0}",
+  branchMany: "{0} arquivos em {1}",
   reviewApply: "Revisar e aplicar",
+  reviewIncorporate: "Revisar e incorporar",
   agentIdle:
     "Seu agente foi interrompido e este pedido está em espera. Qualquer mensagem no chat retoma.",
   copyResume: "Copiar pedido",

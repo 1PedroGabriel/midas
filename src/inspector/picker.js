@@ -16,11 +16,51 @@ export function attachPicker({
     hover,
     returnTo,
     raf = 0,
+    idleTimer = 0,
+    hoverRaf = 0,
+    pendingHover = null,
+    lastLayout = "",
+    stillFrames = 0,
     activeModal = null,
     savedTouch;
+  const observed = new Set();
+  const resizer =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => schedule())
+      : null;
+  function watchSelection(sel) {
+    if (!resizer) return;
+    let changed = sel.length !== observed.size;
+    if (!changed)
+      for (const n of sel)
+        if (!observed.has(n)) {
+          changed = true;
+          break;
+        }
+    if (!changed) return;
+    resizer.disconnect();
+    observed.clear();
+    for (const n of sel) {
+      observed.add(n);
+      resizer.observe(n);
+    }
+  }
   const active = () => mode !== "browse" && !$("body").hidden && !isClosed?.();
   function schedule() {
+    clearTimeout(idleTimer);
+    idleTimer = 0;
     if (!raf && active()) raf = requestAnimationFrame(paint);
+  }
+  function stopPaint() {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    clearTimeout(idleTimer);
+    idleTimer = 0;
+    cancelAnimationFrame(hoverRaf);
+    hoverRaf = 0;
+    pendingHover = null;
+    lastLayout = "";
+    stillFrames = 0;
   }
   function syncHost() {
     const modals = document.querySelectorAll(
@@ -47,16 +87,16 @@ export function attachPicker({
   function paint() {
     raf = 0;
     if (!active()) {
+      watchSelection([]);
       $("marks").replaceChildren();
       return;
     }
-    syncHost();
-    const nodes = [
-      ...selection(),
-      ...(hover && !selection().includes(hover) ? [hover] : []),
-    ];
+    const sel = selection();
+    watchSelection(sel);
+    const nodes = [...sel, ...(hover && !sel.includes(hover) ? [hover] : [])];
     const marks = $("marks");
     while (marks.children.length > nodes.length) marks.lastChild.remove();
+    let layout = "";
     nodes.forEach((n, i) => {
       let mark = marks.children[i];
       if (!mark) {
@@ -65,19 +105,25 @@ export function attachPicker({
         mark.append(document.createElement("i"));
         marks.append(mark);
       }
-      const box = visible(n),
-        size = n.getBoundingClientRect();
-      const label =
-        i < selection().length
-          ? String(i + 1)
-          : n.localName +
-            " · " +
-            Math.round(size.width) +
-            "×" +
-            Math.round(size.height);
+      const box = visible(n);
+      let label;
+      if (i < sel.length) {
+        label = String(i + 1);
+      } else {
+        const size = n.getBoundingClientRect();
+        label =
+          n.localName +
+          " · " +
+          Math.round(size.width) +
+          "×" +
+          Math.round(size.height);
+      }
       if (mark.firstChild.textContent !== label)
         mark.firstChild.textContent = label;
       draw(mark, box);
+      layout += box
+        ? box.x + "," + box.y + "," + box.width + "," + box.height + ";"
+        : "-;";
       // Labels sit above the box; at the viewport top they go below it, or inside when it fills the screen.
       const top = !!box && box.y < 20;
       mark.toggleAttribute(
@@ -90,7 +136,24 @@ export function attachPicker({
       );
       mark.toggleAttribute("data-end", !!box && box.x + 180 > innerWidth);
     });
-    if (selection().length || start) schedule();
+    if (start) {
+      stillFrames = 0;
+      lastLayout = layout;
+      schedule();
+    } else if (sel.length) {
+      if (layout !== lastLayout) {
+        lastLayout = layout;
+        stillFrames = 0;
+        schedule();
+      } else if (++stillFrames < 2) {
+        schedule();
+      } else {
+        idleTimer = setTimeout(schedule, 250);
+      }
+    } else {
+      lastLayout = "";
+      stillFrames = 0;
+    }
   }
   function setMode(value) {
     if (value === "browse") cancelSync();
@@ -127,10 +190,12 @@ export function attachPicker({
       $(k).setAttribute("aria-pressed", String(k === mode));
     }
     if (mode === "crop") $("info").textContent = t("cropping");
-    if (active()) paint();
-    else {
-      cancelAnimationFrame(raf);
-      raf = 0;
+    if (active()) {
+      syncHost();
+      paint();
+    } else {
+      stopPaint();
+      watchSelection([]);
       $("marks").replaceChildren();
     }
   }
@@ -138,28 +203,24 @@ export function attachPicker({
   $("fold").addEventListener("click", () => {
     if (active()) schedule();
     else {
-      cancelAnimationFrame(raf);
-      raf = 0;
+      stopPaint();
+      watchSelection([]);
       $("marks").replaceChildren();
     }
   });
-  new MutationObserver((list) => {
-    if (
-      !host.isConnected ||
-      list.some(
-        (m) =>
-          m.target.localName === "dialog" ||
-          m.target.hasAttribute?.("popover") ||
-          [...m.addedNodes, ...m.removedNodes].some(
-            (n) =>
-              n.nodeType === 1 &&
-              (n.localName === "dialog" ||
-                n.hasAttribute?.("popover") ||
-                n.querySelector?.("dialog, [popover]")),
-          ),
-      )
-    )
+  let hostSyncQueued = false;
+  function queueSyncHost() {
+    if (hostSyncQueued) return;
+    hostSyncQueued = true;
+    queueMicrotask(() => {
+      hostSyncQueued = false;
       syncHost();
+    });
+  }
+  new MutationObserver(() => {
+    if (isClosed?.()) return;
+    if (!host.isConnected) syncHost();
+    else queueSyncHost();
     if (active() && (selection().length || hover || start)) schedule();
   }).observe(document.documentElement, {
     childList: true,
@@ -213,20 +274,32 @@ export function attachPicker({
         if (type !== "pointermove" && e.button !== 0) return;
         if ((type === "pointerdown" || type === "pointerup") && !e.isPrimary)
           return;
-        const target = hitTarget(e.clientX, e.clientY, host, e.altKey);
         if (type === "pointermove") {
           if (start) {
             draw($("cropBox"), region(e));
             schedule();
-          } else {
-            const nextHover = mode === "pick" ? target : null;
-            if (nextHover !== hover) {
-              hover = nextHover;
-              schedule();
+          } else if (mode === "pick") {
+            pendingHover = { x: e.clientX, y: e.clientY, alt: e.altKey };
+            if (!hoverRaf) {
+              hoverRaf = requestAnimationFrame(() => {
+                hoverRaf = 0;
+                const pt = pendingHover;
+                pendingHover = null;
+                if (!pt || mode !== "pick" || start) return;
+                const nextHover = hitTarget(pt.x, pt.y, host, pt.alt);
+                if (nextHover !== hover) {
+                  hover = nextHover;
+                  schedule();
+                }
+              });
             }
+          } else if (hover) {
+            hover = null;
+            schedule();
           }
           return;
         }
+        const target = hitTarget(e.clientX, e.clientY, host, e.altKey);
         e.preventDefault();
         e.stopImmediatePropagation();
         if (type === "pointerdown" && mode === "crop")
@@ -235,17 +308,30 @@ export function attachPicker({
           const a = region(e);
           setMode("pick");
           // Outermost elements only: a card counts once, not once per nested child.
-          const kept = [];
+          const kept = [],
+            ax2 = a.x + a.width,
+            ay2 = a.y + a.height;
           for (const n of document.querySelectorAll("body *")) {
             if (n === host || kept.some((k) => k.contains(n))) continue;
             if (n.ownerSVGElement && isIcon(n.ownerSVGElement)) continue;
+            // Fast AABB pre-filter skips elements outside the drag region without ancestor getComputedStyle walks.
+            const raw = n.getBoundingClientRect();
+            if (
+              raw.width === 0 ||
+              raw.height === 0 ||
+              raw.right < a.x ||
+              raw.left > ax2 ||
+              raw.bottom < a.y ||
+              raw.top > ay2
+            )
+              continue;
             const b = visible(n);
             if (
               !b ||
               b.x < a.x ||
               b.y < a.y ||
-              b.x + b.width > a.x + a.width ||
-              b.y + b.height > a.y + a.height
+              b.x + b.width > ax2 ||
+              b.y + b.height > ay2
             )
               continue;
             if (
@@ -373,6 +459,7 @@ export function attachPicker({
   try {
     savedMode = sessionStorage.getItem("midas:mode");
   } catch {}
+  syncHost();
   if (savedMode === "browse") setMode("browse");
   else paint();
   return { schedule };

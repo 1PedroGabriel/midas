@@ -16,6 +16,7 @@ export function connect($, token, onClosed, onJobs) {
     reloading = false,
     sseAbort = null,
     sseTimer = 0,
+    pollTimer = 0,
     sseRetry = 500;
   const timers = [],
     rendered = new Map(),
@@ -26,10 +27,13 @@ export function connect($, token, onClosed, onJobs) {
   try {
     thread = { ...thread, ...JSON.parse(sessionStorage.getItem(threadKey)) };
   } catch {}
+  const hiddenSet = new Set(thread.hidden);
   const finished = (j) => ["done", "failed", "cancelled"].includes(j.status);
   function remember() {
     const ids = new Set(last.map((j) => j.id));
     thread.hidden = thread.hidden.filter((id) => ids.has(id));
+    hiddenSet.clear();
+    for (const id of thread.hidden) hiddenSet.add(id);
     for (const id of Object.keys(thread.at))
       if (!ids.has(id)) delete thread.at[id];
     try {
@@ -38,8 +42,9 @@ export function connect($, token, onClosed, onJobs) {
   }
   $("clear").onclick = () => {
     for (const j of last)
-      if (finished(j) && !thread.hidden.includes(j.id)) {
+      if (finished(j) && !hiddenSet.has(j.id)) {
         thread.hidden.push(j.id);
+        hiddenSet.add(j.id);
         rendered.get(j.id)?.item.remove();
         rendered.delete(j.id);
       }
@@ -104,10 +109,15 @@ export function connect($, token, onClosed, onJobs) {
     const next = res.headers.get("x-midas-rev");
     if (next !== null) {
       const nextNum = Number(next);
-      if (Number.isFinite(nextNum))
-        handleRev(nextNum, res.headers.get("x-midas-kind"));
+      if (Number.isFinite(nextNum)) {
+        const rawFiles = res.headers.get("x-midas-files");
+        const files = rawFiles
+          ? rawFiles.split(",").filter(Boolean)
+          : undefined;
+        handleRev(nextNum, res.headers.get("x-midas-kind"), files);
+      }
     }
-    const { jobs, draft, review, agent } = await res.json();
+    const { jobs, draft, review, branch, agent } = await res.json();
     const agentState =
       agent === "waiting" || agent === "busy" || agent === "idle"
         ? agent
@@ -134,7 +144,7 @@ export function connect($, token, onClosed, onJobs) {
     idle(jobs, agentState);
     render(jobs);
     onJobs?.(jobs);
-    drafted(draft, review);
+    drafted(draft, review, branch);
   }
   // The thread follows new replies only while the reader is near its bottom, also when the panel resizes.
   const list = $("jobs");
@@ -156,7 +166,7 @@ export function connect($, token, onClosed, onJobs) {
     }
     let fresh = false;
     for (const j of jobs) {
-      if (thread.hidden.includes(j.id)) continue;
+      if (hiddenSet.has(j.id)) continue;
       let view = rendered.get(j.id);
       if (!view) {
         const item = document.createElement("article"),
@@ -195,9 +205,7 @@ export function connect($, token, onClosed, onJobs) {
         view.text.textContent = j.feedback;
     }
     if (fresh) remember();
-    $("clear").hidden = !jobs.some(
-      (j) => finished(j) && !thread.hidden.includes(j.id),
-    );
+    $("clear").hidden = !jobs.some((j) => finished(j) && !hiddenSet.has(j.id));
     if (pinned) list.scrollTop = list.scrollHeight;
   }
   function makeCopyButton(labelKey, textKey) {
@@ -243,12 +251,17 @@ export function connect($, token, onClosed, onJobs) {
   reviewLink.rel = "noopener";
   reviewLink.textContent = t("reviewApply");
   draftEl.replaceChildren(draftText, reviewLink);
-  function drafted(count, review) {
+  function drafted(count, review, branch) {
     draftEl.hidden = !count;
     reviewLink.hidden = !review;
     if (review && reviewLink.href !== review) reviewLink.href = review;
+    reviewLink.textContent = t(branch ? "reviewIncorporate" : "reviewApply");
     draftText.textContent = count
-      ? t(count === 1 ? "draftOne" : "draftMany", count)
+      ? branch
+        ? count === 1
+          ? t("branchOne", branch)
+          : t("branchMany", count, branch)
+        : t(count === 1 ? "draftOne" : "draftMany", count)
       : "";
   }
   // One calm, actionable hint for the whole queue when nobody claims a request.
@@ -266,7 +279,7 @@ export function connect($, token, onClosed, onJobs) {
     idleEl.hidden = !stale;
     idleText.textContent = stale ? t("agentIdle") : "";
   }
-  function hotSwapCss(nextRev) {
+  function hotSwapCss(nextRev, files) {
     // A <style> can import the edited file, and only a reload refreshes that.
     for (const sheet of document.styleSheets)
       if (
@@ -274,21 +287,36 @@ export function connect($, token, onClosed, onJobs) {
         [...sheet.cssRules].some((r) => r instanceof CSSImportRule)
       )
         return false;
-    let swapped = 0;
+    const links = [];
     for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) {
       const href = link.getAttribute("href");
       if (!href) continue;
       try {
         const url = new URL(href, location.href);
         if (url.origin !== location.origin) continue;
-        url.searchParams.set("_midas", String(nextRev));
-        link.href = url.toString();
-        swapped++;
+        links.push({ link, url });
       } catch {}
     }
-    return swapped > 0;
+    if (!links.length) return false;
+    // When specific CSS source files changed, only hot-swap if at least one same-origin
+    // <link> actually references one of them (compiled/hashed bundles need a full reload).
+    if (Array.isArray(files) && files.length) {
+      const matched = links.some(({ url }) =>
+        files.some((f) => {
+          const low = url.pathname.toLowerCase(),
+            name = String(f).toLowerCase();
+          return low.endsWith("/" + name) || low === name;
+        }),
+      );
+      if (!matched) return false;
+    }
+    for (const { link, url } of links) {
+      url.searchParams.set("_midas", String(nextRev));
+      link.href = url.toString();
+    }
+    return true;
   }
-  function handleRev(nextRev, kind) {
+  function handleRev(nextRev, kind, files) {
     if (lastRev === null) {
       lastRev = nextRev;
       return;
@@ -297,7 +325,7 @@ export function connect($, token, onClosed, onJobs) {
     // A skipped rev may have been a page change, so only the very next one can hot-swap.
     const consecutive = nextRev === lastRev + 1;
     lastRev = nextRev;
-    if (kind === "css" && consecutive && hotSwapCss(nextRev)) return;
+    if (kind === "css" && consecutive && hotSwapCss(nextRev, files)) return;
     reloading = true;
     // Let a sentence being typed end first, but not for long.
     const latest = Date.now() + 5000;
@@ -341,7 +369,11 @@ export function connect($, token, onClosed, onJobs) {
             try {
               const evt = JSON.parse(line.slice(5).trim());
               if (typeof evt?.rev === "number" && Number.isFinite(evt.rev))
-                handleRev(evt.rev, evt.kind === "css" ? "css" : "page");
+                handleRev(
+                  evt.rev,
+                  evt.kind === "css" ? "css" : "page",
+                  evt.files,
+                );
             } catch {}
           }
         }
@@ -357,6 +389,7 @@ export function connect($, token, onClosed, onJobs) {
     closed = true;
     sseAbort?.abort();
     clearTimeout(sseTimer);
+    clearTimeout(pollTimer);
     document.removeEventListener("visibilitychange", stream);
     for (const stop of timers) stop();
     actionError = connError = "";
@@ -390,10 +423,16 @@ export function connect($, token, onClosed, onJobs) {
       busy = false;
     }
   }
-  // Poll fast while a request is in flight, slowly when idle; stream rev updates via SSE.
+  // Poll fast while a request is in flight, slowly when idle or hidden; stream rev updates via SSE.
   function loop() {
     poll().finally(() => {
-      if (!closed) setTimeout(loop, live ? 400 : 2000);
+      if (!closed) {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(
+          loop,
+          live ? 400 : document.hidden ? 5000 : 2000,
+        );
+      }
     });
   }
   // Browsers allow six connections per origin, so only a visible top page holds one.
@@ -402,7 +441,13 @@ export function connect($, token, onClosed, onJobs) {
     if (document.hidden) {
       sseAbort?.abort();
       clearTimeout(sseTimer);
-    } else watchEvents();
+    } else {
+      watchEvents();
+      if (!busy && !closed) {
+        clearTimeout(pollTimer);
+        loop();
+      }
+    }
   }
   function start() {
     if (window.top === window) {

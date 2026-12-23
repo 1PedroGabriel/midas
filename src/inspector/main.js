@@ -5,6 +5,7 @@ import {
   source,
   resolveRecord,
   instance,
+  describeGeometry,
   describeElement,
 } from "./identity.js";
 import { attachPanel } from "./panel.js";
@@ -39,7 +40,8 @@ function mount() {
   ui.innerHTML =
     (hasAdopted ? "" : "<style>" + styles + "</style>") + localize(markup);
   const $ = (id) => ui.getElementById(id),
-    panel = ui.querySelector("section");
+    panel = ui.querySelector("section"),
+    pre = ui.querySelector("pre");
   // The app must not take keys typed or clicks made in the panel for its own.
   for (const type of [
     "keydown",
@@ -128,16 +130,16 @@ function mount() {
   function payload() {
     const seen = new Set();
     const context = original.map((item, i) => {
-      const geometry = describe(items[i]);
       const key = JSON.stringify([item.source, item.styles, item.variables]);
       // Full context for the first items only: big selections stay cheap for the model to read.
       const brief = seen.has(key) || i >= 3;
       seen.add(key);
+      const geometry = describeGeometry(items[i], brief);
       return {
         ...item,
         path: geometry.path,
         box: geometry.box,
-        scroll: brief ? [] : geometry.scroll,
+        scroll: geometry.scroll,
         styles: brief ? {} : item.styles,
         variables: brief ? {} : item.variables,
         parents: brief ? [] : item.parents,
@@ -173,6 +175,11 @@ function mount() {
     unpaint(restore);
     restore = [];
   }
+  let cachedSharedItems = null,
+    cachedSharedScope = null,
+    cachedSharedTargets = null,
+    cachedSharedHasSources = false,
+    lastRenderedChanges = null;
   function preview(refresh = false) {
     reset();
     let base;
@@ -182,37 +189,63 @@ function mount() {
       for (const k of Object.keys(inputs))
         base[k] = s.getPropertyValue(k).trim();
     }
-    const key = (n) => source(n) && n.localName + " " + source(n);
-    const sources = new Set(items.map(key).filter(Boolean));
-    const targets = new Set(items);
-    if ($("scope").value === "shared")
-      for (const tag of new Set(items.map((n) => n.localName)))
-        for (const n of document.getElementsByTagName(tag))
-          if (sources.has(key(n))) targets.add(n);
+    const scope = $("scope").value;
+    let targets, hasSources;
+    if (scope === "shared") {
+      if (
+        cachedSharedItems === items &&
+        cachedSharedScope === scope &&
+        cachedSharedTargets
+      ) {
+        targets = cachedSharedTargets;
+        hasSources = cachedSharedHasSources;
+      } else {
+        const key = (n) => source(n) && n.localName + " " + source(n);
+        const sources = new Set(items.map(key).filter(Boolean));
+        targets = new Set(items);
+        if (sources.size)
+          for (const tag of new Set(items.map((n) => n.localName)))
+            for (const n of document.getElementsByTagName(tag))
+              if (sources.has(key(n))) targets.add(n);
+        hasSources = sources.size > 0;
+        cachedSharedItems = items;
+        cachedSharedScope = scope;
+        cachedSharedTargets = targets;
+        cachedSharedHasSources = hasSources;
+      }
+    } else {
+      targets = items;
+      hasSources = false;
+    }
     const noSourceNotice = t("noSourceShared");
-    if ($("scope").value === "shared" && items.length && !sources.size) {
+    if (scope === "shared" && items.length && !hasSources) {
       $("notice").setAttribute("data-warn", "");
       $("notice").textContent = noSourceNotice;
     } else if ($("notice").textContent === noSourceNotice) {
       $("notice").removeAttribute("data-warn");
       $("notice").textContent = "";
     }
-    if (!before)
-      for (const target of targets)
-        for (const [k, v] of Object.entries(changes))
-          for (const el of paintTargets(target, k)) {
-            const entry = { el, prop: k, value: v };
-            paint([entry]);
-            restore.push(entry);
-          }
+    if (!before) {
+      const entries = Object.entries(changes);
+      if (entries.length) {
+        for (const target of targets)
+          for (const [k, v] of entries)
+            for (const el of paintTargets(target, k))
+              restore.push({ el, prop: k, value: v });
+        paint(restore);
+      }
+    }
     $("compare").title = t(before ? "after" : "before");
     $("compare").setAttribute("aria-label", $("compare").title);
     $("compare").setAttribute("aria-pressed", String(before));
     $("undo").disabled = !undo.length;
     $("redo").disabled = !redo.length;
-    if (items.length)
+    if (items.length) {
+      const computed =
+        refresh && !restore.length ? null : getComputedStyle(items[0]);
       for (const [k, input] of Object.entries(inputs)) {
-        const val = getComputedStyle(items[0]).getPropertyValue(k).trim();
+        if (!refresh && !input.swatch) continue;
+        const val = computed ? computed.getPropertyValue(k).trim() : base[k];
         if (refresh) {
           input.value = changes[k] || "";
           input.placeholder = base[k];
@@ -226,9 +259,13 @@ function mount() {
           input.swatch.toggleAttribute("data-transparent", !hex);
         }
       }
-    renderChanges();
+    }
+    if (changes !== lastRenderedChanges) {
+      lastRenderedChanges = changes;
+      renderChanges();
+    }
     saveDraft();
-    ui.querySelector("pre").textContent = JSON.stringify(payload(), null, 2);
+    pre.textContent = JSON.stringify(payload(), null, 2);
     sync();
   }
   // Pending CSS shows above the prompt, so a request never carries hidden edits.
@@ -433,7 +470,7 @@ function mount() {
         }
         select(items);
       }
-      saveDraft();
+      saveDraft(false, true);
       $("notice").textContent = "";
     } catch (e) {
       error(e);

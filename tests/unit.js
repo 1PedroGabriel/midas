@@ -1167,6 +1167,9 @@ test("host /__midas/events streams css/page SSE bumps, enforces auth and suppres
         .split(":")[1],
     );
     assert.equal(lastRev, revBeforeWs);
+    // Server-rendered template edits (outside JS HMR) still trigger a page reload.
+    fs.writeFileSync(join(root, "home.blade.php"), "<h1>hi</h1>");
+    await readUntil(new RegExp(`"rev":${revBeforeWs + 1}`));
     ac.abort();
   } finally {
     await host.close();
@@ -1829,7 +1832,7 @@ test("the host survives bad requests and leaves the app's own traffic alone", as
             "content-type": "text/html; charset=utf-8",
             "strict-transport-security": "max-age=31536000",
             "set-cookie": [
-              "laravel_session=abc; Domain=localhost; Path=/; Secure; HttpOnly",
+              "laravel_session=abc; Domain=localhost; Path=/; Secure; SameSite=None; HttpOnly",
               "__Host-csrf=xyz; Path=/; Secure",
             ],
             "content-security-policy":
@@ -1887,7 +1890,10 @@ test("the host survives bad requests and leaves the app's own traffic alone", as
         assert.equal(hardened.headers.get("strict-transport-security"), null);
         const cookies = hardened.headers.getSetCookie();
         assert.equal(cookies.length, 2);
-        assert(!/domain=/i.test(cookies[0]) && !/;\s*secure/i.test(cookies[0]));
+        assert(
+          !/domain=|;\s*secure\b|samesite=none/i.test(cookies[0]) &&
+            /samesite=lax/i.test(cookies[0]),
+        );
         assert(/;\s*secure/i.test(cookies[1]));
         const csp = hardened.headers.get("content-security-policy");
         assert(!/upgrade-insecure-requests/i.test(csp));
@@ -2004,4 +2010,129 @@ setTimeout(()=>web.listen(0,"127.0.0.1",()=>console.log("Local: http://127.0.0.1
       }
     },
   );
+});
+
+test("proxy mode isolates git repo edits on a temporary branch, auto-reloads, and incorporates or restores cleanly", async () => {
+  const project = fs.realpathSync.native(
+    fs.mkdtempSync(join(os.tmpdir(), "midas-branch-")),
+  );
+  const gitRun = (...args) =>
+    execFileSync("git", args, {
+      cwd: project,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  fs.writeFileSync(join(project, "index.html"), "<h1>original</h1>");
+  fs.writeFileSync(join(project, "style.css"), "h1{color:black}");
+  gitRun("init", "-q", "-b", "main");
+  gitRun("config", "user.name", "Tester");
+  gitRun("config", "user.email", "tester@example.com");
+  gitRun("add", ".");
+  gitRun("commit", "-q", "-m", "init");
+
+  const upstream = http.createServer((req, res) =>
+    res
+      .writeHead(200, { "content-type": "text/html" })
+      .end(fs.readFileSync(join(project, "index.html"))),
+  );
+  await new Promise((ok) => upstream.listen(0, "127.0.0.1", ok));
+  const upstreamUrl = "http://127.0.0.1:" + upstream.address().port;
+
+  const client = new Client({ name: "midas-branch-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  const call = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    if (r.isError) throw Error(r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  try {
+    // 1. Clean repo: open_design creates temp branch, main stays untouched until apply_design.
+    const opened = await call("open_design", {
+      project,
+      url: upstreamUrl,
+      browser: false,
+    });
+    assert.equal(opened.draft, undefined);
+    assert.match(opened.branch, /^midas\/preview-/);
+    assert.equal(opened.baseBranch, "main");
+    assert.equal(gitRun("symbolic-ref", "--short", "HEAD"), opened.branch);
+
+    const [base, token] = opened.url.split("#midas=");
+    const revBefore = Number((await fetch(base)).headers.get("x-midas-rev"));
+    fs.writeFileSync(join(project, "index.html"), "<h1>updated</h1>");
+    // Proxy watcher bumps rev automatically on edit.
+    await new Promise((r) => setTimeout(r, 350));
+    const revAfter = Number((await fetch(base)).headers.get("x-midas-rev"));
+    assert(revAfter > revBefore, "proxy mode auto-reloads on file edit");
+    // Original main branch still has original content!
+    assert.equal(gitRun("show", "main:index.html"), "<h1>original</h1>");
+
+    const rev = await call("review_design");
+    assert.deepEqual(rev.files, ["index.html"]);
+    assert.match(rev.diff, /\+<h1>updated<\/h1>/);
+
+    // Incorporate into main.
+    const applied = await call("apply_design", { revision: rev.revision });
+    assert.deepEqual(applied.applied, ["index.html"]);
+    assert.equal(gitRun("show", "main:index.html"), "<h1>updated</h1>");
+
+    // Further unapplied edit saved on temp branch, main restored cleanly on close.
+    fs.writeFileSync(join(project, "style.css"), "h1{color:red}");
+    const closed = await call("close_design");
+    assert.equal(closed.branch, opened.branch);
+    assert.equal(gitRun("symbolic-ref", "--short", "HEAD"), "main");
+    assert.equal(
+      fs.readFileSync(join(project, "style.css"), "utf8"),
+      "h1{color:black}",
+    );
+    assert.equal(gitRun("show", opened.branch + ":style.css"), "h1{color:red}");
+
+    // 2. Dirty repo: pre-existing edits stay excluded from Midas diff and restored on close.
+    fs.writeFileSync(join(project, "style.css"), "h1{color:green}");
+    const opened2 = await call("open_design", {
+      project,
+      url: upstreamUrl,
+      browser: false,
+    });
+    assert.deepEqual((await call("review_design")).files, []);
+    fs.writeFileSync(join(project, "index.html"), "<h1>dirty-preview</h1>");
+    const rev2 = await call("review_design");
+    assert.deepEqual(rev2.files, ["index.html"]);
+    // Gzip + ETag served on overlay.js
+    const [base2] = opened2.url.split("#midas=");
+    const gzRes = await fetch(new URL("/__midas/overlay.js", base2), {
+      headers: { "accept-encoding": "gzip" },
+    });
+    assert.equal(gzRes.status, 200);
+    assert(gzRes.headers.get("etag"));
+    const notMod = await fetch(new URL("/__midas/overlay.js", base2), {
+      headers: {
+        "accept-encoding": "gzip",
+        "if-none-match": gzRes.headers.get("etag"),
+      },
+    });
+    assert.equal(notMod.status, 304);
+    const closed2 = await call("close_design");
+    assert.equal(closed2.branch, opened2.branch);
+    assert.equal(gitRun("symbolic-ref", "--short", "HEAD"), "main");
+    assert.equal(
+      fs.readFileSync(join(project, "index.html"), "utf8"),
+      "<h1>updated</h1>",
+    );
+    assert.equal(
+      fs.readFileSync(join(project, "style.css"), "utf8"),
+      "h1{color:green}",
+    );
+  } finally {
+    await call("close_design").catch(() => {});
+    await client.close();
+    upstream.closeAllConnections();
+    upstream.close();
+    fs.rmSync(project, { recursive: true, force: true });
+  }
 });

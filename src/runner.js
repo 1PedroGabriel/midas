@@ -45,14 +45,22 @@ export function localUrls(text) {
 function servesPage(url) {
   return new Promise((ok) => {
     http
-      .get(url, { headers: { Accept: "text/html" }, agent: false }, (r) => {
-        r.destroy();
-        ok(
-          r.statusCode < 400 &&
-            (r.statusCode >= 300 ||
-              /text\/html/i.test(r.headers["content-type"] || "")),
-        );
-      })
+      .get(
+        url,
+        {
+          headers: { Accept: "text/html" },
+          agent: false,
+          autoSelectFamilyAttemptTimeout: 50,
+        },
+        (r) => {
+          r.destroy();
+          ok(
+            r.statusCode < 400 &&
+              (r.statusCode >= 300 ||
+                /text\/html/i.test(r.headers["content-type"] || "")),
+          );
+        },
+      )
       .on("error", () => ok(false));
   });
 }
@@ -209,9 +217,36 @@ export async function startDevServer(
       };
       // The output may also name an API or a proxy target, and an API may take PORT first.
       const candidates = new Map();
+      const probe = async () => {
+        if (probing || settled) return;
+        probing = true;
+        try {
+          await Promise.all(
+            [...candidates.values()].map(async (c) => {
+              if (c.up || !(await reachable(c.url))) return;
+              c.up = true;
+              firstUp ||= Date.now();
+              servesPage(c.url).then((page) => {
+                c.page = page;
+                if (page) done(resolveReady, c.url);
+              });
+            }),
+          );
+        } finally {
+          probing = false;
+        }
+        // No page yet: a slow first compile beats an address that already said no.
+        if (firstUp && Date.now() - firstUp > 3000) {
+          const up = [...candidates.values()].filter((c) => c.up);
+          const best = up.findLast((c) => c.page === undefined) ?? up.at(-1);
+          done(resolveReady, best.url);
+        }
+      };
       const consider = (url) => {
-        if (!settled && !candidates.has(url.origin))
+        if (!settled && !candidates.has(url.origin)) {
           candidates.set(url.origin, { url, up: false, page: undefined });
+          probe();
+        }
       };
       const onData = (chunk) => {
         append(chunk);
@@ -240,31 +275,7 @@ export async function startDevServer(
       );
       signal?.addEventListener("abort", onAbort, { once: true });
       consider(new URL("http://127.0.0.1:" + port));
-      const poller = setInterval(async () => {
-        if (probing || settled) return;
-        probing = true;
-        try {
-          await Promise.all(
-            [...candidates.values()].map(async (c) => {
-              if (c.up || !(await reachable(c.url))) return;
-              c.up = true;
-              firstUp ||= Date.now();
-              servesPage(c.url).then((page) => {
-                c.page = page;
-                if (page) done(resolveReady, c.url);
-              });
-            }),
-          );
-        } finally {
-          probing = false;
-        }
-        // No page yet: a slow first compile beats an address that already said no.
-        if (firstUp && Date.now() - firstUp > 3000) {
-          const up = [...candidates.values()].filter((c) => c.up);
-          const best = up.findLast((c) => c.page === undefined) ?? up.at(-1);
-          done(resolveReady, best.url);
-        }
-      }, 250);
+      const poller = setInterval(probe, 80);
       poller.unref?.();
       const timer = setTimeout(
         () =>

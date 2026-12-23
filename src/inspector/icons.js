@@ -23,7 +23,7 @@ export function hitTarget(x, y, host, precise = false) {
     return null;
   const svg = hit.closest("svg");
   if (svg) return !precise && isIcon(svg) ? svg : hit;
-  if (precise || isIcon(hit)) return hit;
+  if (precise || isIcon(hit) || !hit.childElementCount) return hit;
   // Only inspect the hit control's descendants. Never pick through a covering sibling.
   const box = hit.getBoundingClientRect();
   if (
@@ -32,7 +32,19 @@ export function hitTarget(x, y, host, precise = false) {
   )
     return hit;
   for (const icon of hit.querySelectorAll(candidates)) {
-    if (!isIcon(icon) || getComputedStyle(icon).opacity === "0") continue;
+    const rect = icon.getBoundingClientRect();
+    if (
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      rect.width > 96 ||
+      rect.height > 96 ||
+      x < rect.left ||
+      x > rect.right ||
+      y < rect.top ||
+      y > rect.bottom
+    )
+      continue;
+    if (getComputedStyle(icon).opacity === "0") continue;
     const b = visible(icon);
     if (b && x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
       return icon;

@@ -4,12 +4,19 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { Queue } from "./queue.js";
-import { createDraft, omittedFiles } from "./draft.js";
+import { createDraftAsync, omittedFiles } from "./draft.js";
+import { createBranchDraft } from "./branch.js";
 import { Diagnostics } from "./diagnostics.js";
 import { createReview } from "./review.js";
 import { maxWait, waitSeconds } from "./wait.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { createHost, loopback, openBrowser, reachable } from "./host.js";
+import {
+  createHost,
+  isServerTemplate,
+  loopback,
+  openBrowser,
+  reachable,
+} from "./host.js";
 import { hasDevScript, startDevServer } from "./runner.js";
 import pkg from "../package.json" with { type: "json" };
 // Agents without the Midas skill operate from these instructions and the tool descriptions.
@@ -137,9 +144,13 @@ function applyDraft({ queue, draft }, revision) {
 const readOnly = { readOnlyHint: true };
 // Where things really are, for work that reaches beyond the preview copy.
 function workspace(root, draft) {
-  const omitted = draft ? omittedFiles(root) : [];
+  const omitted = draft && !draft.isBranch ? omittedFiles(root) : [];
   return {
     project: root,
+    ...(draft?.isBranch && {
+      branch: draft.branch,
+      ...(draft.baseBranch && { baseBranch: draft.baseBranch }),
+    }),
     ...(omitted.length && {
       notInDraft: omitted,
       notInDraftNote:
@@ -150,9 +161,17 @@ function workspace(root, draft) {
 const draftless =
   "No draft: the app runs on its own dev server, so edits already go to the project and there is nothing to review or apply.";
 function next(draft) {
-  return draft
+  if (draft?.isBranch)
+    return (
+      "Edits are isolated on temporary git branch " +
+      draft.branch +
+      " (" +
+      (draft.baseBranch || "HEAD") +
+      " stays untouched): edit the project files normally. Tell the user the browser is ready and that edits stay on the temporary branch until they press Review and apply to incorporate them. Then call wait_for_request in a loop."
+    );
+  return draft?.root
     ? "The preview runs from " +
-        draft +
+        draft.root +
         ": edit the app's files there, not the originals. Services, other folders and tooling are used where they normally live. Tell the user the browser is ready and that edits stay in preview until they press Review and apply in the panel. Then call wait_for_request in a loop."
     : "The dev server serves the project files, so edit the project directly. Tell the user the browser is ready, then call wait_for_request in a loop.";
 }
@@ -222,9 +241,12 @@ tool(
       return {
         status: "open",
         url: browser ? session.url : link,
-        draft: session.draft?.root,
+        ...(session.draft &&
+          !session.draft.isBranch && {
+            draft: session.draft.root,
+          }),
         ...workspace(root, session.draft),
-        next: next(session.draft?.root),
+        next: next(session.draft),
       };
     }
     const ac = new AbortController();
@@ -254,10 +276,15 @@ tool(
           );
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
-        if (mode !== "proxy") draft = createDraft(root);
-        const pending = draft?.review().files ?? [];
+        if (mode !== "proxy") draft = await createDraftAsync(root);
+        else draft = createBranchDraft(root);
+        const pending = draft?.resumed ? draft.review().files : [];
         for (const j of unfinished.get(root) ?? []) queue.jobs.set(j.id, j);
         queue.draft = draft ? pending.length : null;
+        if (draft?.isBranch) {
+          queue.branch = draft.branch;
+          queue.baseBranch = draft.baseBranch;
+        }
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
         let proxyUpstream = upstream;
@@ -276,7 +303,8 @@ tool(
           queue,
           token,
           upstream: proxyUpstream,
-          root: draft?.root,
+          root: mode === "static" ? draft?.root : undefined,
+          watchRoot: draft?.root || root,
           onResponse: (...args) => diagnostics.http(...args),
         });
         if (ac.signal.aborted)
@@ -285,14 +313,19 @@ tool(
           review = await createReview({
             read: () => {
               undoCancelled(true);
-              const { files, deleted, added, revision } = draft.review();
+              const plan = draft.review();
+              const { files, deleted, added, revision } = plan;
               return {
                 files: slash(files),
                 deleted: slash(deleted),
                 added: slash(added),
                 busy: working(queue),
                 revision,
-                diff: draft.diff(1 << 20),
+                diff: draft.diff(1 << 20, plan),
+                ...(draft.isBranch && {
+                  branch: draft.branch,
+                  baseBranch: draft.baseBranch,
+                }),
               };
             },
             apply: (revision) => {
@@ -301,6 +334,24 @@ tool(
                 ...new Set([...(session.appliedByUser ?? []), ...applied]),
               ];
               return applied;
+            },
+            discard: (revision) => {
+              if (working(queue))
+                throw Object.assign(
+                  Error(
+                    "Finish pending edits first: a request is still in progress.",
+                  ),
+                  { code: "busy" },
+                );
+              undoCancelled(true);
+              const { discarded } = draft.discard(revision);
+              queue.draft = 0;
+              const list = slash(discarded);
+              session.discardedByUser = [
+                ...new Set([...(session.discardedByUser ?? []), ...list]),
+              ];
+              session.bumpRev?.("page", true);
+              return list;
             },
           });
           queue.review = review.url;
@@ -335,12 +386,12 @@ tool(
         if (browser) openBrowser(url + "#midas=" + token);
         return {
           status: "open",
-          draft: draft?.root,
+          ...(draft && !draft.isBranch && { draft: draft.root }),
           ...workspace(root, draft),
           url: browser ? url : url + "#midas=" + token,
           // A resumed draft carries edits from an earlier session that are not applied yet.
           ...(draft?.resumed && pending.length && { resumed: slash(pending) }),
-          next: next(draft?.root),
+          next: next(draft),
         };
       } catch (e) {
         session = null;
@@ -350,7 +401,7 @@ tool(
         try {
           draft?.close();
         } catch {}
-        const omitted = draft ? omittedFiles(root) : [];
+        const omitted = draft && !draft.isBranch ? omittedFiles(root) : [];
         if (omitted.length && !ac.signal.aborted)
           e.message +=
             "\nNot copied to the draft: " +
@@ -476,15 +527,18 @@ tool(
           session.claim = {
             id: queue.pending()[0].id,
             revision: plan.revision,
+            hashes: new Map(plan.changes.map(([k, , after]) => [k, after])),
             before: session.draft.snapshot(plan),
           };
         } catch {}
     }
-    const { appliedByUser } = session;
+    const { appliedByUser, discardedByUser } = session;
     session.appliedByUser = undefined;
+    session.discardedByUser = undefined;
     return {
       ...queue.next(),
       ...(appliedByUser && { appliedByUser }),
+      ...(discardedByUser && { discardedByUser }),
       ...diagnostics.fresh(),
     };
   },
@@ -544,15 +598,26 @@ tool(
     const { claim, draft, queue, diagnostics } = session;
     report(id, feedback, success ? "done" : "failed");
     if (draft) {
-      let revision;
+      let revision,
+        forceReload = false;
       // The request is already finished, so a failed count must not fail the call.
       try {
         const plan = draft.review(true);
         queue.draft = plan.files.length;
         revision = plan.revision;
+        // Only force full reload for server templates modified in THIS request, not earlier ones.
+        const beforeHashes = claim?.hashes;
+        forceReload = plan.changes.some(
+          ([key, , after]) =>
+            isServerTemplate(key) &&
+            (!beforeHashes || beforeHashes.get(key) !== after),
+        );
       } catch {}
       // An answer without edits must not reload the page under the user.
-      if (!revision || revision !== claim?.revision) session.bumpRev?.();
+      if (!revision || revision !== claim?.revision)
+        session.bumpRev?.(forceReload ? "page" : undefined, forceReload);
+    } else if (success) {
+      session.bumpRev?.();
     }
     const context = diagnostics.fresh();
     diagnostics.settle();
@@ -576,8 +641,9 @@ tool(
   readOnly,
   () => {
     if (!session.draft) throw Error(draftless);
-    const { files, deleted, ignored, revision } = session.draft.review();
-    const diff = session.draft.diff();
+    const plan = session.draft.review();
+    const { files, deleted, ignored, revision } = plan;
+    const diff = session.draft.diff(49152, plan);
     return {
       files: slash(files),
       ...(deleted.length && { deleted: slash(deleted) }),

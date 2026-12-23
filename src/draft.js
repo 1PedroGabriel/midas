@@ -1,8 +1,11 @@
 import fs from "node:fs";
+import { promisify } from "node:util";
 import { join, dirname, relative, resolve, sep } from "node:path";
+const realpathNative = promisify(fs.realpath.native);
 import { uptime } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+const execFileAsync = promisify(execFile);
 
 const ignoredAnywhere = new Set([
   ".git",
@@ -47,9 +50,12 @@ const skipped = (key) => {
   return parts.some((n) => ignoredAnywhere.has(n) || secretFile(n));
 };
 const hash = (data) => createHash("sha256").update(data).digest("hex");
+const smallLimit = 1 << 20;
 // In chunks: readFileSync refuses files over 2 GiB.
-const chunk = Buffer.allocUnsafe(1 << 20);
-function hashFile(path) {
+const chunk = Buffer.allocUnsafe(smallLimit);
+function hashFile(path, size) {
+  if (size !== undefined && size <= smallLimit)
+    return hash(fs.readFileSync(path));
   const sum = createHash("sha256"),
     fd = fs.openSync(path, "r");
   try {
@@ -59,6 +65,72 @@ function hashFile(path) {
     fs.closeSync(fd);
   }
   return sum.digest("hex");
+}
+// Reads once to both SHA-256 hash and copy into the draft.
+function hashAndCopyFile(srcPath, dstPath, st) {
+  const mode = st ? (st.mode & 0o777) | 0o200 : undefined;
+  if (!st || st.size <= smallLimit) {
+    const buf = fs.readFileSync(srcPath);
+    fs.writeFileSync(dstPath, buf, mode !== undefined ? { mode } : undefined);
+    return hash(buf);
+  }
+  const sum = createHash("sha256"),
+    srcFd = fs.openSync(srcPath, "r"),
+    dstFd = fs.openSync(dstPath, "w", mode);
+  try {
+    for (let n; (n = fs.readSync(srcFd, chunk, 0, chunk.length, null));) {
+      const view = chunk.subarray(0, n);
+      sum.update(view);
+      fs.writeSync(dstFd, view);
+    }
+  } finally {
+    try {
+      fs.closeSync(srcFd);
+    } finally {
+      fs.closeSync(dstFd);
+    }
+  }
+  return sum.digest("hex");
+}
+async function hashAndCopyFileAsync(srcPath, dstPath, st) {
+  const mode = st ? (st.mode & 0o777) | 0o200 : undefined;
+  if (!st || st.size <= smallLimit) {
+    const buf = await fs.promises.readFile(srcPath);
+    if (dstPath)
+      await fs.promises.writeFile(
+        dstPath,
+        buf,
+        mode !== undefined ? { mode } : undefined,
+      );
+    return hash(buf);
+  }
+  const sum = createHash("sha256"),
+    buf = Buffer.allocUnsafe(smallLimit),
+    srcFh = await fs.promises.open(srcPath, "r"),
+    dstFh = dstPath ? await fs.promises.open(dstPath, "w", mode) : null;
+  try {
+    for (;;) {
+      const { bytesRead } = await srcFh.read(buf, 0, buf.length, null);
+      if (!bytesRead) break;
+      const view = buf.subarray(0, bytesRead);
+      sum.update(view);
+      if (dstFh) await dstFh.write(view);
+    }
+  } finally {
+    await srcFh.close();
+    if (dstFh) await dstFh.close();
+  }
+  return sum.digest("hex");
+}
+async function runPool(items, concurrency, fn) {
+  let i = 0;
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (i < items.length) await fn(items[i++]);
+    },
+  );
+  await Promise.all(workers);
 }
 // A missing file, also when a parent folder became a file.
 function lstat(path) {
@@ -73,11 +145,14 @@ const fail = (code, message, file) =>
 
 // What the draft lacks: secrets, which the app may need, and build folders kept in git.
 export function omittedFiles(project) {
-  const committed = new Set(
-    (gitFiles(project, [...ignoredRootDirs]) ?? []).map(
-      (f) => f.split("/")[0] + "/",
-    ),
+  const present = [...ignoredRootDirs].filter((d) =>
+    fs.existsSync(join(project, d)),
   );
+  const committed = present.length
+    ? new Set(
+        (gitFiles(project, present) ?? []).map((f) => f.split("/")[0] + "/"),
+      )
+    : new Set();
   return fs
     .readdirSync(project, { withFileTypes: true })
     .filter((e) => e.isFile() && secretFile(e.name))
@@ -205,6 +280,27 @@ function gitFiles(root, paths = []) {
   }
 }
 
+async function gitFilesAsync(root, paths = []) {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      [
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+        ...paths,
+      ],
+      { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 },
+    );
+    return stdout.split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 // Which of these files git ignores in the project.
 function gitIgnored(root, keys) {
   try {
@@ -240,26 +336,86 @@ function copyProject(root, copyTo) {
     if (skipped(rel)) continue;
     const path = join(root, rel);
     // Deleted-but-tracked entries and symlinks are left out, as in a walk.
-    if (!fs.lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+    const st = fs.lstatSync(path, { throwIfNoEntry: false });
+    if (!st?.isFile()) continue;
     // Git can list one file under two spellings; only the name on disk counts.
     let key = relative(realRoot, fs.realpathSync.native(path));
     if (key.startsWith("..")) key = relative(root, path);
     if (files.has(key)) continue;
-    files.set(key, hashFile(path));
-    if (!copyTo) continue;
-    const target = join(copyTo, key);
-    if (!made.has(dirname(target))) {
-      fs.mkdirSync(dirname(target), { recursive: true });
-      made.add(dirname(target));
+    if (!copyTo) {
+      files.set(key, hashFile(path, st.size));
+      continue;
     }
-    fs.copyFileSync(path, target);
+    const target = join(copyTo, key);
+    const dir = dirname(target);
+    if (!made.has(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+      made.add(dir);
+    }
+    files.set(key, hashAndCopyFile(path, target, st));
   }
   return files;
 }
 
+async function copyProjectAsync(root, copyTo) {
+  const list = await gitFilesAsync(root);
+  if (!list?.length) return scanAsync(root, copyTo, true);
+  const files = new Map(),
+    made = new Set(),
+    realRoot = fs.realpathSync.native(root),
+    work = [];
+  files.git = true;
+  const candidates = list.filter((rel) => !skipped(rel));
+  const resolved = new Array(candidates.length);
+  await runPool(
+    candidates.map((rel, idx) => ({ rel, idx })),
+    16,
+    async ({ rel, idx }) => {
+      const path = join(root, rel);
+      let st;
+      try {
+        st = await fs.promises.lstat(path);
+      } catch {
+        return;
+      }
+      if (!st.isFile()) return;
+      let key = relative(realRoot, await realpathNative(path));
+      if (key.startsWith("..")) key = relative(root, path);
+      resolved[idx] = { path, key, st };
+    },
+  );
+  const seen = new Set();
+  for (const item of resolved) {
+    if (!item || seen.has(item.key)) continue;
+    seen.add(item.key);
+    if (copyTo) {
+      const target = join(copyTo, item.key);
+      const dir = dirname(target);
+      if (!made.has(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+        made.add(dir);
+      }
+      work.push({ ...item, target });
+    } else {
+      work.push({ ...item, target: null });
+    }
+  }
+  await runPool(work, 16, async ({ path, key, st, target }) => {
+    files.set(key, await hashAndCopyFileAsync(path, target, st));
+  });
+  return files;
+}
+
 // Originals may contain links (skipped); a draft must not (refused).
-function scan(root, copyTo, skipLinks = false, cache = null) {
-  const files = new Map();
+function scan(
+  root,
+  copyTo,
+  skipLinks = false,
+  cache = null,
+  trustCache = true,
+) {
+  const files = new Map(),
+    made = copyTo ? new Set() : null;
   function visit(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const name = entry.name,
@@ -272,25 +428,31 @@ function scan(root, copyTo, skipLinks = false, cache = null) {
       }
       if (entry.isDirectory()) visit(path);
       if (!entry.isFile()) continue;
-      let digest;
-      if (cache && !copyTo) {
+      if (copyTo) {
         const st = fs.lstatSync(path);
-        const hit = cache.get(key);
+        const target = join(copyTo, key);
+        const parent = dirname(target);
+        if (!made.has(parent)) {
+          fs.mkdirSync(parent, { recursive: true });
+          made.add(parent);
+        }
+        files.set(key, hashAndCopyFile(path, target, st));
+        continue;
+      }
+      let digest;
+      if (cache) {
+        const st = fs.lstatSync(path);
+        const hit = trustCache ? cache.get(key) : null;
         if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
           digest = hit.hash;
         } else {
-          digest = hashFile(path);
+          digest = hashFile(path, st.size);
           cache.set(key, { size: st.size, mtimeMs: st.mtimeMs, hash: digest });
         }
       } else {
         digest = hashFile(path);
       }
       files.set(key, digest);
-      if (copyTo) {
-        const target = join(copyTo, key);
-        fs.mkdirSync(dirname(target), { recursive: true });
-        fs.copyFileSync(path, target);
-      }
     }
   }
   visit(root);
@@ -300,7 +462,42 @@ function scan(root, copyTo, skipLinks = false, cache = null) {
   return files;
 }
 
-export function createDraft(project) {
+async function scanAsync(root, copyTo, skipLinks = false) {
+  const files = new Map(),
+    made = copyTo ? new Set() : null,
+    work = [];
+  function collect(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name),
+        key = relative(root, path);
+      if (skipped(key)) continue;
+      if (entry.isSymbolicLink()) {
+        if (!skipLinks) throw Error("Unsupported draft link: " + key);
+        continue;
+      }
+      if (entry.isDirectory()) collect(path);
+      if (!entry.isFile()) continue;
+      let target = null;
+      if (copyTo) {
+        target = join(copyTo, key);
+        const parent = dirname(target);
+        if (!made.has(parent)) {
+          fs.mkdirSync(parent, { recursive: true });
+          made.add(parent);
+        }
+      }
+      work.push({ path, key, target });
+    }
+  }
+  collect(root);
+  await runPool(work, 16, async ({ path, key, target }) => {
+    const st = await fs.promises.lstat(path);
+    files.set(key, await hashAndCopyFileAsync(path, target, st));
+  });
+  return files;
+}
+
+function initDraftBase(project) {
   const base = join(project, ".midas-drafts");
   fs.mkdirSync(base, { recursive: true });
   if (fs.lstatSync(base).isSymbolicLink())
@@ -317,7 +514,6 @@ export function createDraft(project) {
       fs.unlinkSync(lockPath);
     } catch {}
   };
-  let root, saved, baseline, resumed, usesGit;
   try {
     // A stable path keeps drafts clean across sessions, and its saved baseline
     // (or a fallback session-* baseline) lets a closed or killed session resume pending edits.
@@ -328,7 +524,10 @@ export function createDraft(project) {
       if (entry.isDirectory() && entry.name.startsWith("session-"))
         candidates.push(join(base, entry.name));
     }
-    resumed = false;
+    let root,
+      saved,
+      baseline,
+      resumed = false;
     for (const dir of candidates) {
       const bf = baselinePath(dir);
       if (!fs.existsSync(dir) || !fs.existsSync(bf)) continue;
@@ -340,9 +539,7 @@ export function createDraft(project) {
         break;
       } catch {}
     }
-    if (resumed) {
-      refresh();
-    } else {
+    if (!resumed) {
       if (fs.existsSync(stable)) {
         try {
           fs.rmSync(stable, {
@@ -362,79 +559,135 @@ export function createDraft(project) {
         ? fs.mkdtempSync(join(base, "session-"))
         : (fs.mkdirSync(stable), stable);
       saved = baselinePath(root);
-      baseline = copyProject(project, root);
-      usesGit = baseline.git;
     }
-    writeAtomic(saved, JSON.stringify([...baseline]));
+    return { base, root, saved, baseline, resumed, unlock };
   } catch (e) {
     unlock();
     throw e;
   }
+}
+
+// Files left untouched in the draft follow the original, so a resumed preview is never stale.
+function reconcileRefresh(project, root, draft, listed, baseline) {
+  const spelling = new Map([...draft.keys()].map((k) => [k.toLowerCase(), k]));
+  // Where names ignore case, "Src/a.js" and "src/a.js" are one file: use the draft's name,
+  // or the other one would look deleted.
+  const align = (files) =>
+    new Map(
+      [...files].map(([key, value]) => {
+        const same = spelling.get(key.toLowerCase());
+        return same && !draft.has(key) && lstat(join(root, key))
+          ? [same, value]
+          : [key, value];
+      }),
+    );
+  const current = align(listed);
+  const nextBaseline = align(baseline);
+  // A file git stopped listing is still there: it was not deleted.
+  for (const key of nextBaseline.keys())
+    if (!current.has(key) && lstat(join(project, key))?.isFile())
+      current.set(key, hashFile(join(project, key)));
+  const stale = [
+    ...new Set([...nextBaseline.keys(), ...current.keys()]),
+  ].filter(
+    (key) =>
+      draft.get(key) === nextBaseline.get(key) &&
+      current.get(key) !== nextBaseline.get(key),
+  );
+  // Removals first, so a folder can become a file and the reverse.
+  for (const key of stale.filter((k) => !current.has(k))) {
+    const target = join(root, key);
+    nextBaseline.delete(key);
+    fs.rmSync(target, { force: true });
+    try {
+      for (let p = dirname(target); p !== root; p = dirname(p)) fs.rmdirSync(p);
+    } catch {}
+  }
+  for (const key of stale.filter((k) => current.has(k)))
+    try {
+      const target = join(root, key),
+        st = lstat(target);
+      fs.mkdirSync(dirname(target), { recursive: true });
+      // A failed copy must leave the old file: a missing one would look deleted.
+      const tmp = join(dirname(target), ".midas-tmp-" + process.pid);
+      try {
+        fs.copyFileSync(join(project, key), tmp);
+        if (st) fs.chmodSync(target, st.mode | 0o200);
+        fs.renameSync(tmp, target);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+      nextBaseline.set(key, current.get(key));
+    } catch {}
+  return nextBaseline;
+}
+
+export function createDraft(project) {
+  const init = initDraftBase(project);
+  let { baseline } = init,
+    usesGit;
+  try {
+    if (init.resumed) {
+      const draft = scan(init.root),
+        listed = copyProject(project);
+      usesGit = listed.git;
+      baseline = reconcileRefresh(project, init.root, draft, listed, baseline);
+    } else {
+      baseline = copyProject(project, init.root);
+      usesGit = baseline.git;
+    }
+    writeAtomic(init.saved, JSON.stringify([...baseline]));
+  } catch (e) {
+    init.unlock();
+    throw e;
+  }
+  return buildDraftHandle({ ...init, project, baseline, usesGit });
+}
+
+export async function createDraftAsync(project) {
+  const init = initDraftBase(project);
+  let { baseline } = init,
+    usesGit;
+  try {
+    if (init.resumed) {
+      const [draft, listed] = await Promise.all([
+        scanAsync(init.root),
+        copyProjectAsync(project),
+      ]);
+      usesGit = listed.git;
+      baseline = reconcileRefresh(project, init.root, draft, listed, baseline);
+    } else {
+      baseline = await copyProjectAsync(project, init.root);
+      usesGit = baseline.git;
+    }
+    writeAtomic(init.saved, JSON.stringify([...baseline]));
+  } catch (e) {
+    init.unlock();
+    throw e;
+  }
+  return buildDraftHandle({ ...init, project, baseline, usesGit });
+}
+
+function buildDraftHandle({
+  project,
+  base,
+  root,
+  saved,
+  baseline,
+  resumed,
+  usesGit,
+  unlock,
+}) {
   const statCache = new Map();
   let checked = new Set(),
     ignored = new Set();
   const persist = () => writeAtomic(saved, JSON.stringify([...baseline]));
-  // Files left untouched in the draft follow the original, so a resumed preview is never stale.
-  function refresh() {
-    const draft = scan(root),
-      spelling = new Map([...draft.keys()].map((k) => [k.toLowerCase(), k]));
-    // Where names ignore case, "Src/a.js" and "src/a.js" are one file: use the draft's name,
-    // or the other one would look deleted.
-    const align = (files) =>
-      new Map(
-        [...files].map(([key, value]) => {
-          const same = spelling.get(key.toLowerCase());
-          return same && !draft.has(key) && lstat(join(root, key))
-            ? [same, value]
-            : [key, value];
-        }),
-      );
-    const listed = copyProject(project);
-    usesGit = listed.git;
-    const current = align(listed);
-    baseline = align(baseline);
-    // A file git stopped listing is still there: it was not deleted.
-    for (const key of baseline.keys())
-      if (!current.has(key) && lstat(join(project, key))?.isFile())
-        current.set(key, hashFile(join(project, key)));
-    const stale = [...new Set([...baseline.keys(), ...current.keys()])].filter(
-      (key) =>
-        draft.get(key) === baseline.get(key) &&
-        current.get(key) !== baseline.get(key),
-    );
-    // Removals first, so a folder can become a file and the reverse.
-    for (const key of stale.filter((k) => !current.has(k))) {
-      const target = join(root, key);
-      baseline.delete(key);
-      fs.rmSync(target, { force: true });
-      try {
-        for (let p = dirname(target); p !== root; p = dirname(p))
-          fs.rmdirSync(p);
-      } catch {}
-    }
-    for (const key of stale.filter((k) => current.has(k)))
-      try {
-        const target = join(root, key),
-          st = lstat(target);
-        fs.mkdirSync(dirname(target), { recursive: true });
-        // A failed copy must leave the old file: a missing one would look deleted.
-        const tmp = join(dirname(target), ".midas-tmp-" + process.pid);
-        try {
-          fs.copyFileSync(join(project, key), tmp);
-          if (st) fs.chmodSync(target, st.mode | 0o200);
-          fs.renameSync(tmp, target);
-        } finally {
-          fs.rmSync(tmp, { force: true });
-        }
-        baseline.set(key, current.get(key));
-      } catch {}
-  }
   // Cached hashes can miss a same-size edit within one mtime tick: use them only for the panel's count.
   function review(useCache = false) {
     for (const dir of [base, root])
       if (fs.lstatSync(dir).isSymbolicLink())
         throw Error("Invalid draft directory");
-    const now = scan(root, undefined, false, useCache ? statCache : null);
+    const now = scan(root, undefined, false, statCache, useCache);
     // Files the dev server generates and git ignores are not edits to apply.
     const added = usesGit
       ? [...now.keys()].filter((k) => !baseline.has(k))
@@ -803,19 +1056,21 @@ export function createDraft(project) {
       );
     }
   }
-  function diff(maxBytes = 49152) {
-    const plan = review();
+  function diff(maxBytes = 49152, plan = review()) {
     if (!plan.changes.length) return "";
-    let out = "";
+    let out = "",
+      outBytes = 0;
     for (const [key, before, after] of plan.changes) {
-      const chunk = diffFile(key, before, after);
-      if (Buffer.byteLength(out + chunk, "utf8") <= maxBytes) {
-        out += chunk;
+      const piece = diffFile(key, before, after);
+      const pieceBytes = Buffer.byteLength(piece, "utf8");
+      if (outBytes + pieceBytes <= maxBytes) {
+        out += piece;
+        outBytes += pieceBytes;
         continue;
       }
-      const room = maxBytes - Buffer.byteLength(out, "utf8");
+      const room = maxBytes - outBytes;
       if (room > 0) {
-        let slice = Buffer.from(chunk, "utf8")
+        let slice = Buffer.from(piece, "utf8")
           .subarray(0, room)
           .toString("utf8");
         const nl = slice.lastIndexOf("\n");
@@ -827,5 +1082,25 @@ export function createDraft(project) {
     }
     return out;
   }
-  return { root, resumed, review, diff, snapshot, restore, apply, close };
+  function discard(revision) {
+    const plan = review();
+    if (revision !== plan.revision)
+      throw fail("changed", "Draft changed. Review again.");
+    if (!plan.files.length) return { discarded: [] };
+    const { restored, kept } = restore(new Map());
+    if (kept.length)
+      throw fail("conflict", "Could not restore: " + kept.join(", "), kept[0]);
+    return { discarded: restored };
+  }
+  return {
+    root,
+    resumed,
+    review,
+    diff,
+    snapshot,
+    restore,
+    apply,
+    discard,
+    close,
+  };
 }

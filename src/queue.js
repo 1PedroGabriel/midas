@@ -73,6 +73,9 @@ export class Queue {
   onProblem = null;
   // Where the user reviews and applies the draft; null when there is no draft.
   review = null;
+  // Temporary git branch name when proxy mode isolates edits on a branch.
+  branch = null;
+  baseBranch = null;
   wake() {
     for (const f of [...this.listeners]) f();
   }
@@ -119,6 +122,25 @@ export class Queue {
     if (status) j.status = status;
   }
   receive(body) {
+    // Fast path for heartbeat polls (99% of /__midas traffic): skips Zod union parsing.
+    if (
+      body &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      body.action === "poll" &&
+      body.problems === undefined
+    ) {
+      return {
+        jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
+        draft: this.draft,
+        review: this.review,
+        ...(this.branch && {
+          branch: this.branch,
+          ...(this.baseBranch && { baseBranch: this.baseBranch }),
+        }),
+        agent: this.agentState(),
+      };
+    }
     const m = message.parse(body);
     for (const p of problems.parse(body.problems) ?? [])
       this.onProblem?.(p.kind, p.message);
@@ -149,6 +171,10 @@ export class Queue {
       jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
       draft: this.draft,
       review: this.review,
+      ...(this.branch && {
+        branch: this.branch,
+        ...(this.baseBranch && { baseBranch: this.baseBranch }),
+      }),
       agent: this.agentState(),
     };
   }

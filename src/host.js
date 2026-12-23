@@ -2,11 +2,17 @@ import http from "node:http";
 import { Transform } from "node:stream";
 import net from "node:net";
 import zlib from "node:zlib";
+import { promisify } from "node:util";
 import fs from "node:fs";
+const decoders = {
+  gzip: promisify(zlib.gunzip),
+  br: promisify(zlib.brotliDecompress),
+  deflate: promisify(zlib.inflate),
+};
 import { spawn } from "node:child_process";
 import { isUtf8 } from "node:buffer";
-import { timingSafeEqual } from "node:crypto";
-import { resolve, sep, extname, relative } from "node:path";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { basename, resolve, sep, extname, relative } from "node:path";
 import { instrumentHtml } from "./instrument.js";
 
 const overlayPath = "/__midas/overlay.js";
@@ -27,15 +33,37 @@ const ignoredWatchDirs = new Set([
   ".cache",
   ".astro",
   ".angular",
+  "__pycache__",
+  ".venv",
+  "venv",
 ]);
-const ignoredWatchRootDirs = new Set(["dist", "coverage", "build", "out"]);
+const ignoredWatchRootDirs = new Set([
+  "dist",
+  "coverage",
+  "build",
+  "out",
+  "storage",
+  "tmp",
+  "logs",
+  "var",
+]);
+// Server-rendered template/backend files that JS HMR bundlers do not hot-reload.
+export const isServerTemplate = (file) =>
+  /\.(php|erb|py|rb|go|rs|java|cs|twig|jinja2?|hbs|ejs|pug|liquid|cshtml|razor|jsp)$/i.test(
+    String(file || ""),
+  );
 const shouldIgnoreWatch = (filename) => {
   if (!filename) return false;
   const parts = String(filename).split(/[\\/]/).filter(Boolean);
   if (!parts.length) return true;
   if (ignoredWatchRootDirs.has(parts[0])) return true;
+  if (parts[0] === "bootstrap" && parts[1] === "cache") return true;
   // Written by the running app: reloading for them would make it write again.
-  if (/\.(log|db|sqlite3?|tmp)$|-(wal|shm|journal)$/i.test(parts.at(-1)))
+  if (
+    /\.(log|db|sqlite3?|tmp|pid|lock|cache)$|-(wal|shm|journal)$/i.test(
+      parts.at(-1),
+    )
+  )
     return true;
   return parts.some((p) => ignoredWatchDirs.has(p));
 };
@@ -59,14 +87,30 @@ const overlayTag = (nonce) => scriptTag(overlayPath, nonce, true);
 function rewriteCookie(value) {
   const name = String(value).split("=", 1)[0].trim();
   const keepSecure = /^__(?:host|secure)-/i.test(name);
-  return String(value)
+  let strippedSecure = false;
+  const parts = String(value)
     .split(";")
     .filter((part, i) => {
       if (i === 0) return true;
       const attr = part.trim().toLowerCase();
-      return !attr.startsWith("domain=") && (keepSecure || attr !== "secure");
-    })
-    .join(";");
+      if (attr.startsWith("domain=")) return false;
+      if (!keepSecure && attr === "secure") {
+        strippedSecure = true;
+        return false;
+      }
+      return true;
+    });
+  // Browsers silently reject SameSite=None cookies over plain HTTP once Secure is stripped.
+  if (strippedSecure) {
+    return parts
+      .map((part, i) =>
+        i > 0 && /^samesite\s*=\s*none$/i.test(part.trim())
+          ? " SameSite=Lax"
+          : part,
+      )
+      .join(";");
+  }
+  return parts.join(";");
 }
 // Keep the app's CSP intact while allowing Midas's own same-origin overlay on http://127.0.0.1.
 function adaptCspPolicy(policy) {
@@ -209,11 +253,12 @@ function injectStream(nonce = "") {
   let text = "",
     started = false;
   // What may be the page's last "</body>" is held back, but not one inside a script.
+  const tailRe =
+    /<(?:\/(?:b(?:o(?:d(?:y\s*(?:>\s*(?:<[^>]*>?\s*)?)?)?)?)?)?)?$/i;
   const release = () => {
-    const at = text.search(
-      /<(?:\/(?:b(?:o(?:d(?:y\s*(?:>\s*(?:<[^>]*>?\s*)?)?)?)?)?)?)?$/i,
-    );
-    const upTo = at < 0 ? text.length : at;
+    const start = Math.max(0, text.length - 512);
+    const rel = text.slice(start).search(tailRe);
+    const upTo = rel < 0 ? text.length : start + rel;
     const out = text.slice(0, upTo);
     text = text.slice(upTo);
     return Buffer.from(out, "latin1");
@@ -265,7 +310,11 @@ const bare = (u) => u.hostname.replace(/^\[|\]$/g, "");
 // A TCP connect is enough: an HTTP probe could time out on a dev server's first compile.
 export function reachable(u) {
   return new Promise((ok) => {
-    const s = net.connect(u.port || 80, bare(u));
+    const s = net.connect({
+      port: u.port || 80,
+      host: bare(u),
+      autoSelectFamilyAttemptTimeout: 50,
+    });
     const done = (up) => {
       s.destroy();
       ok(up);
@@ -278,7 +327,14 @@ export function reachable(u) {
 }
 
 // One local origin for overlay, bridge and app: either a reverse proxy in front of any dev server or a static file server.
-export async function createHost({ queue, token, upstream, root, onResponse }) {
+export async function createHost({
+  queue,
+  token,
+  upstream,
+  root,
+  watchRoot = root,
+  onResponse,
+}) {
   const bridge = queue.middleware(token);
   let rev = 0,
     revTimer,
@@ -288,18 +344,25 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
     hmrSockets = 0,
     sawUpgrade = false,
     lastEmitKind = null,
+    lastEmitFiles = null,
     lastEmitAt = 0,
     sinceFinish = null;
   const pendingWatch = new Set();
   const sseClients = new Set();
+  const htmlCache = new Map();
   const suppressReload = () =>
     Boolean(upstream && (hmrSockets > 0 || sawUpgrade));
-  const emitRev = (kind) => {
-    if (suppressReload()) return;
+  const emitRev = (kind, files, force = false) => {
+    htmlCache.clear();
+    if (!force && suppressReload()) return;
     rev++;
     lastEmitKind = kind;
+    lastEmitFiles = files?.length ? files : null;
     lastEmitAt = Date.now();
-    const payload = "data: " + JSON.stringify({ rev, kind }) + "\n\n";
+    const payload =
+      "data: " +
+      JSON.stringify({ rev, kind, ...(files?.length && { files }) }) +
+      "\n\n";
     for (const client of sseClients) {
       try {
         client.write(payload);
@@ -315,7 +378,7 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
     // Saving a file also reports its folder and any temp file already renamed away.
     const names = [...pendingWatch].filter((name) => {
       try {
-        return !name || fs.statSync(resolve(root, name)).isFile();
+        return !name || fs.statSync(resolve(watchRoot, name)).isFile();
       } catch {}
     });
     pendingWatch.clear();
@@ -324,12 +387,17 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
     const cssOnly = names.every(
       (name) => extname(name).toLowerCase() === ".css",
     );
+    const hasServerTemplate =
+      !cssOnly && names.some((name) => isServerTemplate(name));
     if (sinceFinish !== "page") sinceFinish = cssOnly ? "css" : "page";
-    emitRev(cssOnly ? "css" : "page");
+    const files = cssOnly
+      ? [...new Set(names.filter(Boolean).map((n) => basename(n)))]
+      : undefined;
+    emitRev(cssOnly ? "css" : "page", files, hasServerTemplate);
     return true;
   };
-  const bumpRev = (kind) => {
-    if (suppressReload()) return;
+  const bumpRev = (kind, force = false) => {
+    if (!force && suppressReload()) return;
     if (!kind) {
       const flushed = flushWatch(),
         seen = sinceFinish;
@@ -338,13 +406,13 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
       // Files served from disk already reached the browser; a dev server may still have been rebuilding.
       if (seen && !upstream) return;
       if (seen === "css" && Date.now() - lastEmitAt < 2000) return;
-      emitRev("page");
+      emitRev("page", undefined, force);
       return;
     }
     clearTimeout(revTimer);
     revTimer = null;
     pendingWatch.clear();
-    emitRev(kind);
+    emitRev(kind, undefined, force);
   };
   const heartbeat = setInterval(() => {
     for (const client of sseClients) {
@@ -356,10 +424,11 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
     }
   }, 15000);
   heartbeat.unref?.();
-  if (root)
+  if (watchRoot)
     watcher = fs
-      .watch(root, { recursive: true }, (_, filename) => {
+      .watch(watchRoot, { recursive: true }, (_, filename) => {
         if (shouldIgnoreWatch(filename)) return;
+        htmlCache.clear();
         // The app may store data in these. An agent's edit to one shows at finish_request.
         if (upstream && /\.(json|jsonl|ndjson|csv|txt)$/i.test(filename ?? ""))
           return;
@@ -375,10 +444,30 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
     if (origin === undefined) return !requireOrigin;
     return origin === expectedOrigin;
   };
-  const scripts = {
-    [overlayPath]: fs.readFileSync(new URL("./overlay.js", import.meta.url)),
-    [earlyPath]: fs.readFileSync(new URL("./early.js", import.meta.url)),
+  const scriptEntry = (url) => {
+    const body = fs.readFileSync(new URL(url, import.meta.url));
+    const gz = zlib.gzipSync(body, { level: 6 });
+    const hash = createHash("sha256")
+      .update(body)
+      .digest("base64url")
+      .slice(0, 16);
+    return { body, gz, etag: `"${hash}"`, gzEtag: `"${hash}-gz"` };
   };
+  const scripts = {
+    [overlayPath]: scriptEntry("./overlay.js"),
+    [earlyPath]: scriptEntry("./early.js"),
+  };
+  const proxyAgent = upstream
+    ? new http.Agent({
+        keepAlive: true,
+        maxSockets: 64,
+        keepAliveMsecs: 1000,
+        autoSelectFamilyAttemptTimeout: 50,
+      })
+    : null;
+  const realRoot = root ? fs.realpathSync(root) : null;
+  const rootPrefix =
+    realRoot && (realRoot.endsWith(sep) ? realRoot : realRoot + sep);
   // A failing request must never take down the MCP process that owns the host.
   const server = http.createServer((req, res) => {
     try {
@@ -386,12 +475,27 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
       if (Object.hasOwn(scripts, req.url)) {
         if (req.method !== "GET" && req.method !== "HEAD")
           return res.writeHead(405, { Allow: "GET, HEAD" }).end();
+        const entry = scripts[req.url];
+        const useGz = /\bgzip\b/i.test(req.headers["accept-encoding"] || "");
+        const etag = useGz ? entry.gzEtag : entry.etag;
+        if (req.headers["if-none-match"] === etag)
+          return res
+            .writeHead(304, {
+              ETag: etag,
+              "Cache-Control": "no-cache",
+              Vary: "Accept-Encoding",
+            })
+            .end();
+        const payload = useGz ? entry.gz : entry.body;
         return res
           .writeHead(200, {
             "Content-Type": "text/javascript; charset=utf-8",
-            "Cache-Control": "no-store",
+            "Cache-Control": "no-cache",
+            ETag: etag,
+            Vary: "Accept-Encoding",
+            ...(useGz && { "Content-Encoding": "gzip" }),
           })
-          .end(req.method === "HEAD" ? undefined : scripts[req.url]);
+          .end(req.method === "HEAD" ? undefined : payload);
       }
       if (req.url === eventsPath) {
         if (req.method !== "GET")
@@ -409,17 +513,20 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
         });
         res.flushHeaders?.();
         res.write(": connected\n\n");
-        if (!suppressReload())
-          res.write("data: " + JSON.stringify({ rev, kind: "page" }) + "\n\n");
+        // Always send baseline rev so the client initializes lastRev even when HMR is active
+        // (otherwise the first forced server-template reload would be swallowed as initial rev).
+        res.write("data: " + JSON.stringify({ rev, kind: "page" }) + "\n\n");
         sseClients.add(res);
         const drop = () => sseClients.delete(res);
         req.once("close", drop);
         res.once("close", drop);
         return;
       }
-      if (!suppressReload()) {
+      if (!suppressReload() || rev > 0) {
         res.setHeader("X-Midas-Rev", String(rev));
         res.setHeader("X-Midas-Kind", lastEmitKind || "page");
+        if (lastEmitFiles?.length)
+          res.setHeader("X-Midas-Files", lastEmitFiles.join(","));
       }
       bridge(req, res, () => {
         res.once("finish", () =>
@@ -464,6 +571,7 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
       upstream.origin + req.url,
       {
         method: req.method,
+        agent: proxyAgent,
         headers: { ...headers(req), "accept-encoding": "identity" },
       },
       (r) => {
@@ -540,24 +648,25 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
           }
           chunks.push(c);
         });
-        r.on("end", () => {
+        r.on("end", async () => {
           if (res.writableEnded) return;
-          let body = Buffer.concat(chunks);
+          const raw = Buffer.concat(chunks);
+          let body = raw;
           const encoding = (h["content-encoding"] || "").trim().toLowerCase();
-          const decode = {
-            gzip: zlib.gunzipSync,
-            br: zlib.brotliDecompressSync,
-            deflate: zlib.inflateSync,
-          }[encoding];
+          const decode = decoders[encoding];
           try {
-            if (decode) body = decode(body);
+            if (decode) body = await decode(raw);
           } catch {
             delete h["content-encoding"];
             delete h["content-length"];
             delete h["transfer-encoding"];
-            res.writeHead(r.statusCode, h);
-            return res.end(Buffer.concat(chunks));
+            if (!res.writableEnded) {
+              res.writeHead(r.statusCode, h);
+              res.end(raw);
+            }
+            return;
           }
+          if (res.writableEnded) return;
           delete h["content-encoding"];
           delete h["content-length"];
           delete h["transfer-encoding"];
@@ -603,46 +712,80 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
       )
     )
       return res.writeHead(404).end();
-    if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
+    let st = fs.statSync(file, { throwIfNoEntry: false });
+    if (st?.isDirectory()) {
       // Without the slash, the page's relative links would miss the folder.
       if (!path.endsWith("/")) {
         const { pathname, search } = new URL(req.url, "http://x");
         return res.writeHead(302, { Location: pathname + "/" + search }).end();
       }
       const htmlIndex = resolve(file, "index.html");
-      file = fs.statSync(htmlIndex, { throwIfNoEntry: false })?.isFile()
-        ? htmlIndex
-        : resolve(file, "index.htm");
+      const htmlSt = fs.statSync(htmlIndex, { throwIfNoEntry: false });
+      if (htmlSt?.isFile()) {
+        file = htmlIndex;
+        st = htmlSt;
+      } else {
+        file = resolve(file, "index.htm");
+        st = fs.statSync(file, { throwIfNoEntry: false });
+      }
     }
-    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile())
-      return res.writeHead(404).end("Not found");
-    const realRoot = fs.realpathSync(root),
-      realFile = fs.realpathSync(file),
-      rootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+    if (!st?.isFile()) return res.writeHead(404).end("Not found");
+    const realFile = fs.realpathSync(file);
     if (realFile !== realRoot && !realFile.startsWith(rootPrefix))
       return res.writeHead(404).end();
     const ext = extname(realFile).toLowerCase();
-    let type = types[ext],
-      body = fs.readFileSync(realFile);
+    let type = types[ext];
     if (ext === ".html" || ext === ".htm") {
-      const encoding = encodingOf(body);
-      if (encoding !== "utf8") type = "text/html";
-      body = Buffer.from(
-        inject(
-          instrumentHtml(
-            body.toString(encoding),
-            relative(realRoot, realFile).replaceAll("\\", "/"),
+      let body;
+      const hit = htmlCache.get(realFile);
+      if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+        type = hit.type;
+        body = hit.body;
+      } else {
+        const raw = fs.readFileSync(realFile);
+        const encoding = encodingOf(raw);
+        if (encoding !== "utf8") type = "text/html";
+        body = Buffer.from(
+          inject(
+            instrumentHtml(
+              raw.toString(encoding),
+              relative(realRoot, realFile).replaceAll("\\", "/"),
+            ),
           ),
-        ),
-        encoding,
-      );
+          encoding,
+        );
+        htmlCache.delete(realFile);
+        htmlCache.set(realFile, {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          type,
+          body,
+        });
+        if (htmlCache.size > 32)
+          htmlCache.delete(htmlCache.keys().next().value);
+      }
+      return res
+        .writeHead(200, {
+          "Content-Type": type || "text/html; charset=utf-8",
+          "Content-Length": body.length,
+          "Cache-Control": "no-store",
+        })
+        .end(req.method === "HEAD" ? undefined : body);
     }
-    res
-      .writeHead(200, {
-        "Content-Type": type || "application/octet-stream",
-        "Cache-Control": "no-store",
-      })
-      .end(req.method === "HEAD" ? undefined : body);
+    const headers = {
+      "Content-Type": type || "application/octet-stream",
+      "Content-Length": st.size,
+      "Cache-Control": "no-store",
+    };
+    if (req.method === "HEAD") return res.writeHead(200, headers).end();
+    if (st.size > 262144) {
+      res.writeHead(200, headers);
+      const stream = fs.createReadStream(realFile);
+      stream.on("error", () => res.destroy());
+      res.on("close", () => stream.destroy());
+      return stream.pipe(res);
+    }
+    res.writeHead(200, headers).end(fs.readFileSync(realFile));
   }
   const sockets = new Set();
   server.on("upgrade", (req, socket, head) => {
@@ -655,11 +798,14 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
     // Only a live reload socket replaces ours; an app's chat or socket.io does not.
     const hmr =
       /^vite-/.test(req.headers["sec-websocket-protocol"] || "") ||
-      /hmr|\bhot\b|webpack|sockjs-node|livereload|^\/ws\b|^\/__/i.test(req.url);
+      /hmr|\bhot\b|webpack|sockjs-node|livereload|^\/__vite\b/i.test(req.url);
     let counted = false;
     const up = net.connect(
-      upstream.port || 80,
-      upstream.hostname.replace(/^\[|\]$/g, ""),
+      {
+        port: upstream.port || 80,
+        host: bare(upstream),
+        autoSelectFamilyAttemptTimeout: 50,
+      },
       () => {
         if (socket.destroyed) return up.destroy();
         const lines = Object.entries(headers(req)).flatMap(([k, v]) =>
@@ -718,6 +864,7 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
         }
         sseClients.clear();
         watcher?.close();
+        proxyAgent?.destroy();
         for (const s of sockets) s.destroy();
         server.closeAllConnections();
         server.close(() => ok());
