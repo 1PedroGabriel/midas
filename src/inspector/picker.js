@@ -7,6 +7,7 @@ export function attachPicker({
   $,
   selection,
   select,
+  renderInfo,
   reconcile,
   cancelSync,
   isClosed,
@@ -106,8 +107,10 @@ export function attachPicker({
         marks.append(mark);
       }
       const box = visible(n);
+      const isHover = i >= sel.length;
+      mark.toggleAttribute("data-hover", isHover);
       let label;
-      if (i < sel.length) {
+      if (!isHover) {
         label = String(i + 1);
       } else {
         const size = n.getBoundingClientRect();
@@ -125,14 +128,14 @@ export function attachPicker({
         ? box.x + "," + box.y + "," + box.width + "," + box.height + ";"
         : "-;";
       // Labels sit above the box; at the viewport top they go below it, or inside when it fills the screen.
-      const top = !!box && box.y < 20;
+      const top = !!box && box.y < 24;
       mark.toggleAttribute(
         "data-below",
-        top && box.y + box.height < innerHeight - 20,
+        top && box.y + box.height < innerHeight - 24,
       );
       mark.toggleAttribute(
         "data-inside",
-        top && box.y + box.height >= innerHeight - 20,
+        top && box.y + box.height >= innerHeight - 24,
       );
       mark.toggleAttribute("data-end", !!box && box.x + 180 > innerWidth);
     });
@@ -156,6 +159,7 @@ export function attachPicker({
     }
   }
   function setMode(value) {
+    if (isClosed?.() && value !== "browse") return;
     if (value === "browse") cancelSync();
     if (value === "pick" && mode === "browse") reconcile();
     if (mode === "crop" && value !== "crop" && savedTouch) {
@@ -174,10 +178,7 @@ export function attachPicker({
       s.setProperty("touch-action", "none", "important");
     }
     panel.toggleAttribute("data-browse", value === "browse");
-    if (mode === "crop" && value !== "crop")
-      $("info").textContent = selection().length
-        ? t("selected", selection().length)
-        : t("idle");
+    const leavingCrop = mode === "crop" && value !== "crop";
     mode = value;
     if (mode !== "crop")
       try {
@@ -190,6 +191,7 @@ export function attachPicker({
       $(k).setAttribute("aria-pressed", String(k === mode));
     }
     if (mode === "crop") $("info").textContent = t("cropping");
+    else if (leavingCrop) renderInfo?.();
     if (active()) {
       syncHost();
       paint();
@@ -260,7 +262,12 @@ export function attachPicker({
     window.addEventListener(
       type,
       (e) => {
-        if (mode === "browse" || (!start && e.composedPath().includes(host))) {
+        if (
+          isClosed?.() ||
+          mode === "browse" ||
+          ($("body").hidden && !start) ||
+          (!start && e.composedPath().includes(host))
+        ) {
           if (hover) {
             hover = null;
             schedule();
@@ -285,7 +292,7 @@ export function attachPicker({
                 hoverRaf = 0;
                 const pt = pendingHover;
                 pendingHover = null;
-                if (!pt || mode !== "pick" || start) return;
+                if (!pt || mode !== "pick" || start || !active()) return;
                 const nextHover = hitTarget(pt.x, pt.y, host, pt.alt);
                 if (nextHover !== hover) {
                   hover = nextHover;
@@ -357,6 +364,7 @@ export function attachPicker({
   window.addEventListener(
     "keydown",
     (e) => {
+      if (isClosed?.()) return;
       // Keys typed into the page belong to the app; only the panel owns Esc and Ctrl+Enter.
       const path = e.composedPath();
       const inPanel = path.includes(host);
@@ -443,7 +451,7 @@ export function attachPicker({
       }
       if (
         mode !== "browse" &&
-        !inPanel &&
+        (!inPanel || !inEditable) &&
         !e.altKey &&
         (e.ctrlKey || e.metaKey) &&
         e.code === "KeyZ"

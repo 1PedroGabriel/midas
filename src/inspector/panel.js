@@ -3,6 +3,7 @@ export function attachPanel(ui, $, panel) {
   let drag;
   $("fold").onclick = () => {
     const folded = ($("body").hidden = !$("body").hidden);
+    panel.toggleAttribute("data-folded", folded);
     $("fold").setAttribute("aria-expanded", String(!folded));
     $("fold").title = t(folded ? "unfold" : "fold");
     $("fold").setAttribute("aria-label", $("fold").title);
@@ -24,11 +25,14 @@ export function attachPanel(ui, $, panel) {
       panel.style.removeProperty("inset");
       return;
     }
+    const vp = window.visualViewport;
+    const vw = vp ? Math.min(innerWidth, vp.width) : innerWidth;
+    const vh = vp ? Math.min(innerHeight, vp.height) : innerHeight;
     const [x, y] = position;
     panel.style.inset =
-      Math.max(4, Math.min(y, innerHeight - panel.offsetHeight - 4)) +
+      Math.max(4, Math.min(y, vh - panel.offsetHeight - 4)) +
       "px auto auto " +
-      Math.max(4, Math.min(x, innerWidth - panel.offsetWidth - 4)) +
+      Math.max(4, Math.min(x, vw - panel.offsetWidth - 4)) +
       "px";
   }
   function remember() {
@@ -51,6 +55,7 @@ export function attachPanel(ui, $, panel) {
   };
   new ResizeObserver(() => clamp()).observe(panel);
   window.addEventListener("resize", () => clamp());
+  window.visualViewport?.addEventListener("resize", () => clamp());
   const header = ui.querySelector("header");
   header.ondblclick = (e) => {
     if (e.target.closest("button")) return;
@@ -59,6 +64,13 @@ export function attachPanel(ui, $, panel) {
     clamp();
   };
   $("grip").onkeydown = (e) => {
+    if (e.key === "Home") {
+      e.preventDefault();
+      position = undefined;
+      remember();
+      clamp();
+      return;
+    }
     const step = e.shiftKey ? 40 : 10;
     const delta = {
       ArrowLeft: [-step, 0],
@@ -75,6 +87,7 @@ export function attachPanel(ui, $, panel) {
   header.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || e.target.closest("button")) return;
     header.setAttribute("data-moving", "");
+    panel.setAttribute("data-moving", "");
     drag = [e.clientX - panel.offsetLeft, e.clientY - panel.offsetTop];
     try {
       header.setPointerCapture(e.pointerId);
@@ -89,6 +102,7 @@ export function attachPanel(ui, $, panel) {
   header.onlostpointercapture = () => {
     drag = null;
     header.removeAttribute("data-moving");
+    panel.removeAttribute("data-moving");
     if (position) position = [panel.offsetLeft, panel.offsetTop];
     remember();
   };

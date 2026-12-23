@@ -76,7 +76,9 @@ function mount() {
     before = false,
     restore = [],
     typing = false,
-    pause;
+    pause,
+    nextChipFocus = -1,
+    wasLimited = false;
   // One undo step per burst of typing or swatch drag: it ends on a 500 ms pause, blur or Enter.
   function commit() {
     typing = false;
@@ -225,16 +227,17 @@ function mount() {
       $("notice").removeAttribute("data-warn");
       $("notice").textContent = "";
     }
-    if (!before) {
+    const hasChanges = Object.keys(changes).length > 0;
+    if (!hasChanges) before = false;
+    if (!before && hasChanges) {
       const entries = Object.entries(changes);
-      if (entries.length) {
-        for (const target of targets)
-          for (const [k, v] of entries)
-            for (const el of paintTargets(target, k))
-              restore.push({ el, prop: k, value: v });
-        paint(restore);
-      }
+      for (const target of targets)
+        for (const [k, v] of entries)
+          for (const el of paintTargets(target, k))
+            restore.push({ el, prop: k, value: v });
+      paint(restore);
     }
+    $("compare").disabled = !hasChanges;
     $("compare").title = t(before ? "after" : "before");
     $("compare").setAttribute("aria-label", $("compare").title);
     $("compare").setAttribute("aria-pressed", String(before));
@@ -262,33 +265,73 @@ function mount() {
     }
     if (changes !== lastRenderedChanges) {
       lastRenderedChanges = changes;
-      renderChanges();
+      const focusIdx = nextChipFocus;
+      nextChipFocus = -1;
+      renderChanges(focusIdx);
     }
     saveDraft();
     pre.textContent = JSON.stringify(payload(), null, 2);
     sync();
   }
   // Pending CSS shows above the prompt, so a request never carries hidden edits.
-  function renderChanges() {
-    $("changes").replaceChildren(
-      ...Object.entries(changes).map(([k, v]) => {
-        const chip = document.createElement("button");
-        chip.className = "chip";
-        chip.title = t("removeChange", k);
-        chip.setAttribute("aria-label", chip.title);
-        chip.textContent = k + ": " + v;
-        chip.onclick = () => {
-          if (inputs[k]) inputs[k].value = "";
-          commit();
-          setChange(k, "");
-          commit();
-        };
-        return chip;
-      }),
-    );
+  function renderChanges(focusIndex = -1) {
+    const chips = Object.entries(changes).map(([k, v], idx) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.title = t("removeChange", k);
+      chip.setAttribute("aria-label", chip.title);
+      chip.textContent = k + ": " + v;
+      chip.onclick = () => {
+        const wasFocused = ui.activeElement === chip;
+        if (inputs[k]) inputs[k].value = "";
+        commit();
+        nextChipFocus = wasFocused ? idx : -1;
+        setChange(k, "");
+        commit();
+      };
+      return chip;
+    });
+    $("changes").replaceChildren(...chips);
+    if (focusIndex >= 0) {
+      const next = chips[Math.min(focusIndex, chips.length - 1)] || $("prompt");
+      next?.focus();
+    }
+  }
+  function renderInfo() {
+    if (!items.length) {
+      $("info").textContent = t("idle");
+      return;
+    }
+    const title = document.createElement("strong");
+    const detail = document.createElement("small");
+    const clearBtn = document.createElement("button");
+    const { component, tag } = original[0];
+    title.textContent =
+      items.length > 1
+        ? t("elements", items.length)
+        : isIcon(items[0])
+          ? t("icon")
+          : component
+            ? component + " · " + tag
+            : tag;
+    detail.textContent = wasLimited ? t("limit") : source(items[0]) || "";
+    detail.title = detail.textContent;
+    clearBtn.id = "deselect";
+    clearBtn.type = "button";
+    clearBtn.title = t("deselect");
+    clearBtn.setAttribute("aria-label", t("deselect"));
+    clearBtn.innerHTML =
+      '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>';
+    clearBtn.onclick = () => {
+      select([]);
+      $("prompt").focus();
+    };
+    $("info").replaceChildren(title, detail, clearBtn);
   }
   function select(list) {
     reset();
+    wasLimited = list.length > 40;
     items = [...new Set(list)].slice(0, 40);
     if (items.length) blockedByMissing = false;
     original = items.map(describe);
@@ -307,24 +350,7 @@ function mount() {
     $("prompt").placeholder = t(
       items.length ? "placeholder" : "placeholderPage",
     );
-    $("info").textContent = t("idle");
-    if (items.length) {
-      const title = document.createElement("strong");
-      const detail = document.createElement("small");
-      const { component, tag } = original[0];
-      title.textContent =
-        items.length > 1
-          ? t("elements", items.length)
-          : isIcon(items[0])
-            ? t("icon")
-            : component
-              ? component + " · " + tag
-              : tag;
-      detail.textContent =
-        list.length > 40 ? t("limit") : source(items[0]) || "";
-      detail.title = detail.textContent;
-      $("info").replaceChildren(title, detail);
-    }
+    renderInfo();
     preview(true);
     picker?.schedule();
   }
@@ -357,6 +383,7 @@ function mount() {
     $,
     selection: () => items,
     select,
+    renderInfo,
     reconcile,
     cancelSync: () => clearTimeout(timer),
     isClosed: () => closed,
@@ -416,6 +443,7 @@ function mount() {
       closed = $("send").disabled = true;
       releasePending([...pendingPreviews.keys()]);
       $("browse").click();
+      for (const id of ["browse", "pick", "crop"]) $(id).disabled = true;
     },
     onJobs,
   );

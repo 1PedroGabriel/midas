@@ -20,7 +20,8 @@ export function connect($, token, onClosed, onJobs) {
     sseRetry = 500;
   const timers = [],
     rendered = new Map(),
-    threadKey = "midas:thread";
+    threadKey = "midas:thread",
+    panel = $("body")?.closest("section");
   // shortcut: jobs carry no timestamp, so the time is when this tab first saw the request; add one to the queue if tabs must agree.
   let thread = { at: {}, hidden: [] },
     last = [];
@@ -56,8 +57,20 @@ export function connect($, token, onClosed, onJobs) {
     const el = $("status");
     el.dataset.state = state;
     el.toggleAttribute("data-online", state === "online");
-    el.textContent = state === "online" ? "" : t(state);
+    if (panel) {
+      panel.dataset.state = state;
+      if (state === "online" && agent) panel.dataset.agent = agent;
+      else delete panel.dataset.agent;
+    }
     if (state === "online") {
+      if (agent) el.dataset.agent = agent;
+      else delete el.dataset.agent;
+      el.textContent =
+        agent === "busy"
+          ? t("statusBusy")
+          : agent === "idle"
+            ? t("statusIdle")
+            : "";
       const key =
         agent === "waiting"
           ? "onlineWaiting"
@@ -67,7 +80,12 @@ export function connect($, token, onClosed, onJobs) {
               ? "onlineIdle"
               : "online";
       el.title = t(key);
-    } else el.title = t(state === "ended" ? "endedHint" : state);
+    } else {
+      delete el.dataset.agent;
+      el.textContent = t(state);
+      el.title = t(state === "ended" ? "endedHint" : state);
+    }
+    el.setAttribute("aria-label", el.title);
   }
   async function rpc(message) {
     let res;
@@ -187,10 +205,10 @@ export function connect($, token, onClosed, onJobs) {
           minute: "2-digit",
         });
         prompt.textContent = j.prompt;
+        cancel.type = "button";
         cancel.textContent = t("cancel");
         cancel.onclick = () => rpc({ action: "cancel", id: j.id }).catch(error);
-        reply.setAttribute("role", "status");
-        reply.append(state, time, text, cancel);
+        reply.append(state, time, cancel, text);
         item.append(prompt, reply);
         list.append(item);
         view = { item, state, text, cancel };
@@ -213,6 +231,7 @@ export function connect($, token, onClosed, onJobs) {
     let copiedTimer = 0;
     btn.type = "button";
     btn.textContent = t(labelKey);
+    btn.title = t(textKey);
     btn.onclick = async () => {
       const text = t(textKey);
       let ok = false;
@@ -263,6 +282,7 @@ export function connect($, token, onClosed, onJobs) {
           : t("branchMany", count, branch)
         : t(count === 1 ? "draftOne" : "draftMany", count)
       : "";
+    draftText.title = draftText.textContent;
   }
   // One calm, actionable hint for the whole queue when nobody claims a request.
   const idleEl = $("idle");

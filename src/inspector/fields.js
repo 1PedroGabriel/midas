@@ -86,15 +86,16 @@ export function buildFields($, change) {
       details.hidden = true;
     }
     for (const prop of props) {
-      const label = document.createElement("label"),
+      const field = document.createElement("div"),
+        label = document.createElement("label"),
         input = document.createElement("input");
+      field.className = "field";
       label.htmlFor = prop;
-      label.append(t(prop));
+      label.textContent = t(prop);
       input.id = prop;
       input.maxLength = 240;
       input.autocomplete = "off";
       input.spellcheck = false;
-      input.setAttribute("aria-label", t(prop));
       const why = document.createElement("small");
       why.className = "why";
       why.id = prop + "-why";
@@ -138,11 +139,10 @@ export function buildFields($, change) {
         const pair = document.createElement("span");
         pair.className = "pair";
         pair.append(swatch, input);
-        label.append(pair);
-      } else label.append(input);
-      label.append(why);
+        field.append(label, pair, why);
+      } else field.append(label, input, why);
       inputs[prop] = input;
-      details.append(label);
+      details.append(field);
     }
     $("fields").append(details);
   }
