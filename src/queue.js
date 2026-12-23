@@ -55,12 +55,24 @@ const message = z.discriminatedUnion("action", [
     id: z.string().uuid(),
   }),
 ]);
+const problems = z
+  .array(
+    z.object({
+      kind: z.enum(["page", "console", "http"]),
+      message: z.string().max(600),
+    }),
+  )
+  .max(10)
+  .optional();
 export class Queue {
   jobs = new Map();
   listeners = new Set();
   selection = null;
   // Files changed in the draft, shown in the panel; null when there is no draft.
   draft = null;
+  onProblem = null;
+  // Where the user reviews and applies the draft; null when there is no draft.
+  review = null;
   wake() {
     for (const f of [...this.listeners]) f();
   }
@@ -108,6 +120,8 @@ export class Queue {
   }
   receive(body) {
     const m = message.parse(body);
+    for (const p of problems.parse(body.problems) ?? [])
+      this.onProblem?.(p.kind, p.message);
     if (m.selection) this.selection = m.selection;
     if (m.action === "submit" && !this.jobs.has(m.id)) {
       if (this.jobs.size >= 100) {
@@ -134,6 +148,7 @@ export class Queue {
     return {
       jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
       draft: this.draft,
+      review: this.review,
       agent: this.agentState(),
     };
   }

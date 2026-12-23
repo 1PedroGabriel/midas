@@ -56,6 +56,7 @@ try {
   assert(!fs.existsSync(join(home, ".claude.json")));
   const codexCfg = fs.readFileSync(join(home, ".codex/config.toml"), "utf8");
   assert.match(codexCfg, /mcp_servers\.midas/);
+  assert.match(codexCfg, /^tool_timeout_sec = 3600$/m);
   assert.match(codexCfg, /tools\.open_design\.approval_mode = "approve"/);
   assert.match(codexCfg, /tools\.apply_design\.approval_mode = "prompt"/);
   fs.writeFileSync(
@@ -167,7 +168,7 @@ try {
         env: isolated({ ...env, HOME: bare, USERPROFILE: bare }),
       }),
     );
-    assert.equal((await mcp.listTools()).tools.length, 9);
+    assert.equal((await mcp.listTools()).tools.length, 10);
     await mcp.close();
     assert.deepEqual(fs.readdirSync(bare), []);
   } finally {
@@ -401,6 +402,30 @@ try {
     fs.rmSync(outsideSkill, { recursive: true, force: true });
   }
   user("install", "cursor");
+  // An update keeps the comments after the block, a longer timeout and the user's own keys.
+  const codexFile = at(".codex/config.toml");
+  const codexNow = fs.readFileSync(codexFile, "utf8");
+  fs.writeFileSync(
+    codexFile,
+    codexNow
+      .replace("tool_timeout_sec = 3600", "tool_timeout_sec = 7200")
+      .replace("# End Midas\n", "startup_timeout_sec = 30\n# End Midas\n") +
+      '# my profiles\n[profiles.work]\nmodel = "y"\n',
+  );
+  assert.equal(capture(["doctor", "codex"]).status, 0);
+  fs.writeFileSync(
+    codexFile,
+    fs
+      .readFileSync(codexFile, "utf8")
+      .replace(/runtime([\\/]+)\w{20}/, "runtime$1" + "0".repeat(20)),
+  );
+  user("update", "codex");
+  const codexKept = fs.readFileSync(codexFile, "utf8");
+  assert.match(codexKept, /^tool_timeout_sec = 7200$/m);
+  assert.match(codexKept, /^startup_timeout_sec = 30$/m);
+  assert.match(codexKept, /# my profiles\n\[profiles\.work\]/);
+  assert.equal(capture(["doctor", "codex"]).status, 0);
+  fs.writeFileSync(codexFile, codexNow);
   // Inline TOML [mcp_servers]\nmidas = {...} and single-quoted [mcp_servers.'midas'] with # End Midas are stripped cleanly.
   const codexBefore = fs.readFileSync(at(".codex/config.toml"), "utf8");
   fs.writeFileSync(

@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { takeProblems, returnProblems } from "./problems.js";
 
 const IDLE_MS = 15000,
   CLOSED_AFTER = 3;
@@ -65,6 +66,7 @@ export function connect($, token, onClosed, onJobs) {
   }
   async function rpc(message) {
     let res;
+    const problems = takeProblems();
     try {
       res = await fetch("/__midas", {
         method: "POST",
@@ -72,10 +74,13 @@ export function connect($, token, onClosed, onJobs) {
           "Content-Type": "application/json",
           Authorization: "Bearer " + token,
         },
-        body: JSON.stringify(message),
+        body: JSON.stringify(
+          problems.length ? { ...message, problems } : message,
+        ),
         signal: AbortSignal.timeout(4000),
       });
     } catch {
+      returnProblems(problems);
       const err = Error(t("unreachable"));
       err.isConnectivity = true;
       throw err;
@@ -86,6 +91,7 @@ export function connect($, token, onClosed, onJobs) {
       throw Error(t("endedHint"));
     }
     if (!res.ok) {
+      if (res.status === 413 || res.status === 429) returnProblems(problems);
       let msg;
       try {
         const body = await res.json();
@@ -101,7 +107,7 @@ export function connect($, token, onClosed, onJobs) {
       if (Number.isFinite(nextNum))
         handleRev(nextNum, res.headers.get("x-midas-kind"));
     }
-    const { jobs, draft, agent } = await res.json();
+    const { jobs, draft, review, agent } = await res.json();
     const agentState =
       agent === "waiting" || agent === "busy" || agent === "idle"
         ? agent
@@ -128,7 +134,7 @@ export function connect($, token, onClosed, onJobs) {
     idle(jobs, agentState);
     render(jobs);
     onJobs?.(jobs);
-    drafted(draft);
+    drafted(draft, review);
   }
   // The thread follows new replies only while the reader is near its bottom, also when the panel resizes.
   const list = $("jobs");
@@ -229,15 +235,18 @@ export function connect($, token, onClosed, onJobs) {
     timers.push(() => clearTimeout(copiedTimer));
     return btn;
   }
-  // Agent replies happen in a draft: say so, with a 1-click button to copy "apply".
+  // Agent replies happen in a draft: say so, with a link to review and apply it.
   const draftEl = $("draft");
   const draftText = document.createElement("span");
-  draftEl.replaceChildren(
-    draftText,
-    makeCopyButton("copyApply", "applyPrompt"),
-  );
-  function drafted(count) {
+  const reviewLink = document.createElement("a");
+  reviewLink.target = "_blank";
+  reviewLink.rel = "noopener";
+  reviewLink.textContent = t("reviewApply");
+  draftEl.replaceChildren(draftText, reviewLink);
+  function drafted(count, review) {
     draftEl.hidden = !count;
+    reviewLink.hidden = !review;
+    if (review && reviewLink.href !== review) reviewLink.href = review;
     draftText.textContent = count
       ? t(count === 1 ? "draftOne" : "draftMany", count)
       : "";
@@ -258,6 +267,13 @@ export function connect($, token, onClosed, onJobs) {
     idleText.textContent = stale ? t("agentIdle") : "";
   }
   function hotSwapCss(nextRev) {
+    // A <style> can import the edited file, and only a reload refreshes that.
+    for (const sheet of document.styleSheets)
+      if (
+        sheet.ownerNode?.localName === "style" &&
+        [...sheet.cssRules].some((r) => r instanceof CSSImportRule)
+      )
+        return false;
     let swapped = 0;
     for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) {
       const href = link.getAttribute("href");
@@ -283,8 +299,16 @@ export function connect($, token, onClosed, onJobs) {
     lastRev = nextRev;
     if (kind === "css" && consecutive && hotSwapCss(nextRev)) return;
     reloading = true;
-    location.reload();
+    // Let a sentence being typed end first, but not for long.
+    const latest = Date.now() + 5000;
+    (function reload() {
+      const wait = Math.min(typedAt + 1000, latest) - Date.now();
+      if (wait > 0) setTimeout(reload, wait);
+      else location.reload();
+    })();
   }
+  let typedAt = 0;
+  $("prompt").addEventListener("input", () => (typedAt = Date.now()));
   async function watchEvents() {
     if (closed || reloading) return;
     sseAbort?.abort();
@@ -333,6 +357,7 @@ export function connect($, token, onClosed, onJobs) {
     closed = true;
     sseAbort?.abort();
     clearTimeout(sseTimer);
+    document.removeEventListener("visibilitychange", stream);
     for (const stop of timers) stop();
     actionError = connError = "";
     status("ended");
@@ -371,8 +396,19 @@ export function connect($, token, onClosed, onJobs) {
       if (!closed) setTimeout(loop, live ? 400 : 2000);
     });
   }
+  // Browsers allow six connections per origin, so only a visible top page holds one.
+  // The others learn of new revisions from the poll.
+  function stream() {
+    if (document.hidden) {
+      sseAbort?.abort();
+      clearTimeout(sseTimer);
+    } else watchEvents();
+  }
   function start() {
-    watchEvents();
+    if (window.top === window) {
+      stream();
+      document.addEventListener("visibilitychange", stream);
+    }
     loop();
   }
   return { rpc, error, start };

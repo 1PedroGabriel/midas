@@ -116,6 +116,10 @@ export function attachPicker({
         ? t("selected", selection().length)
         : t("idle");
     mode = value;
+    if (mode !== "crop")
+      try {
+        sessionStorage.setItem("midas:mode", mode);
+      } catch {}
     start = hover = null;
     $("cropBox").hidden = true;
     for (const k of ["pick", "browse", "crop"]) {
@@ -283,7 +287,8 @@ export function attachPicker({
           ));
       if (e.key === "Escape" && !inPanel) {
         if (mode === "crop") setMode("pick");
-        else if (selection().length) select([]);
+        else if (mode !== "browse" && !inEditable && selection().length)
+          select([]);
         return;
       }
       // e.code, because Option+letter on macOS changes e.key.
@@ -364,6 +369,11 @@ export function attachPicker({
     true,
   );
 
-  paint();
+  let savedMode;
+  try {
+    savedMode = sessionStorage.getItem("midas:mode");
+  } catch {}
+  if (savedMode === "browse") setMode("browse");
+  else paint();
   return { schedule };
 }

@@ -85,16 +85,11 @@ function runtime(src) {
     "package.json",
     lock,
     // Runtime modules only: the inspector ships prebuilt in src/overlay.js.
-    ...[
-      "server",
-      "host",
-      "runner",
-      "instrument",
-      "queue",
-      "draft",
-      "setup",
-      "overlay",
-    ].map((m) => "src/" + m + ".js"),
+    ...fs
+      .readdirSync(join(src, "src"))
+      .filter((f) => f.endsWith(".js"))
+      .sort()
+      .map((f) => "src/" + f),
     "skills/midas/SKILL.md",
   ];
   const hash = createHash("sha256");

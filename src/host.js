@@ -1,13 +1,16 @@
 import http from "node:http";
+import { Transform } from "node:stream";
 import net from "node:net";
 import zlib from "node:zlib";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
+import { isUtf8 } from "node:buffer";
 import { timingSafeEqual } from "node:crypto";
 import { resolve, sep, extname, relative } from "node:path";
 import { instrumentHtml } from "./instrument.js";
 
 const overlayPath = "/__midas/overlay.js";
+const earlyPath = "/__midas/early.js";
 const eventsPath = "/__midas/events";
 const ignoredWatchDirs = new Set([
   ".git",
@@ -30,6 +33,9 @@ const shouldIgnoreWatch = (filename) => {
   const parts = String(filename).split(/[\\/]/).filter(Boolean);
   if (!parts.length) return true;
   if (ignoredWatchRootDirs.has(parts[0])) return true;
+  // Written by the running app: reloading for them would make it write again.
+  if (/\.(log|db|sqlite3?|tmp)$|-(wal|shm|journal)$/i.test(parts.at(-1)))
+    return true;
   return parts.some((p) => ignoredWatchDirs.has(p));
 };
 function sameToken(header, token) {
@@ -38,6 +44,7 @@ function sameToken(header, token) {
   const b = Buffer.from("Bearer " + token);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+const earlyTag = '<script src="' + earlyPath + '"></script>';
 const tag = '<script type="module" src="' + overlayPath + '"></script>';
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -80,15 +87,75 @@ export function inject(html) {
     /<!--[\s\S]*?-->|<(script|style|textarea)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/\1\s*>|<\/body(?=\s*>)/gi,
   ))
     if (m[0][1] === "/") at = m.index;
-  return at < 0 ? html + tag : html.slice(0, at) + tag + html.slice(at);
+  if (at < 0) at = html.length;
+  const start = Math.min(headStart(html), at);
+  return (
+    html.slice(0, start) +
+    earlyTag +
+    html.slice(start, at) +
+    tag +
+    html.slice(at)
+  );
 }
+// Right after <head>, or after the doctype and <html> of a page without one.
+function headStart(html) {
+  let at = 0;
+  for (const m of html.matchAll(docPattern)) {
+    if (!m[2]) continue;
+    const end = /(?:"[^"]*"|'[^']*'|[^"'>])*>/y;
+    end.lastIndex = m.index;
+    if (/^<body/i.test(m[2]) || !end.test(html)) break;
+    at = end.lastIndex;
+    if (/^<head/i.test(m[2])) break;
+  }
+  return at;
+}
+// Adds the scripts to a page while it streams, so the app's loading states still show.
+// Works on latin1 text, which keeps every byte whatever the page's encoding.
+function injectStream() {
+  let text = "",
+    started = false;
+  // What may be the page's last "</body>" is held back, but not one inside a script.
+  const release = () => {
+    const at = text.search(
+      /<(?:\/(?:b(?:o(?:d(?:y\s*(?:>\s*(?:<[^>]*>?\s*)?)?)?)?)?)?)?$/i,
+    );
+    const upTo = at < 0 ? text.length : at;
+    const out = text.slice(0, upTo);
+    text = text.slice(upTo);
+    return Buffer.from(out, "latin1");
+  };
+  return new Transform({
+    transform(chunk, _, done) {
+      text += chunk.toString("latin1");
+      if (!started) {
+        const at = headStart(text),
+          rest = text.slice(at).replace(/^(?:\s|<!--[\s\S]*?-->)+/, "");
+        // Known once <head> has passed, or another tag shows that there is none.
+        started =
+          isFullDocument(text) &&
+          (/<head(?:\s[^>]*)?>$/i.test(text.slice(0, at)) ||
+            /^<(?!html|head)[a-z][^>]*>/i.test(rest));
+        if (!started) return done();
+        text = text.slice(0, at) + earlyTag + text.slice(at);
+      }
+      done(null, release());
+    },
+    flush(done) {
+      if (!started) text = isFullDocument(text) ? inject(text) : text;
+      else if (/^<\/body\s*>\s*(?:<\/html\s*>\s*)?$/i.test(text))
+        text = tag + text;
+      else text += tag;
+      done(null, Buffer.from(text, "latin1"));
+    },
+  });
+}
+// Pages in another encoding pass through byte by byte.
+const encodingOf = (body) => (isUtf8(body) ? "utf8" : "latin1");
 
 export function loopback(url) {
   const u = new URL(url);
-  if (
-    u.protocol !== "http:" ||
-    !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)
-  )
+  if (u.protocol !== "http:" || !loopbackNames.includes(u.hostname))
     throw Error("Pass a local http dev server URL (localhost or 127.0.0.1)");
   if (u.pathname !== "/" || u.search || u.hash || u.username || u.password)
     throw Error(
@@ -97,6 +164,7 @@ export function loopback(url) {
   return u;
 }
 
+const loopbackNames = ["localhost", "127.0.0.1", "[::1]"];
 const bare = (u) => u.hostname.replace(/^\[|\]$/g, "");
 
 // A TCP connect is enough: an HTTP probe could time out on a dev server's first compile.
@@ -115,7 +183,7 @@ export function reachable(u) {
 }
 
 // One local origin for overlay, bridge and app: either a reverse proxy in front of any dev server or a static file server.
-export async function createHost({ queue, token, upstream, root }) {
+export async function createHost({ queue, token, upstream, root, onResponse }) {
   const bridge = queue.middleware(token);
   let rev = 0,
     revTimer,
@@ -150,11 +218,11 @@ export async function createHost({ queue, token, upstream, root }) {
     revTimer = null;
     if (!pendingWatch.size) return false;
     // Saving a file also reports its folder and any temp file already renamed away.
-    const names = [...pendingWatch].filter(
-      (name) =>
-        !name ||
-        fs.statSync(resolve(root, name), { throwIfNoEntry: false })?.isFile(),
-    );
+    const names = [...pendingWatch].filter((name) => {
+      try {
+        return !name || fs.statSync(resolve(root, name)).isFile();
+      } catch {}
+    });
     pendingWatch.clear();
     // macOS can report those alone. A real deletion shows on the reload at finish_request.
     if (!names.length) return false;
@@ -197,6 +265,9 @@ export async function createHost({ queue, token, upstream, root }) {
     watcher = fs
       .watch(root, { recursive: true }, (_, filename) => {
         if (shouldIgnoreWatch(filename)) return;
+        // The app may store data in these. An agent's edit to one shows at finish_request.
+        if (upstream && /\.(json|jsonl|ndjson|csv|txt)$/i.test(filename ?? ""))
+          return;
         pendingWatch.add(filename ? String(filename) : "");
         clearTimeout(revTimer);
         revTimer = setTimeout(flushWatch, 100);
@@ -209,12 +280,15 @@ export async function createHost({ queue, token, upstream, root }) {
     if (origin === undefined) return !requireOrigin;
     return origin === expectedOrigin;
   };
-  const overlay = fs.readFileSync(new URL("./overlay.js", import.meta.url));
+  const scripts = {
+    [overlayPath]: fs.readFileSync(new URL("./overlay.js", import.meta.url)),
+    [earlyPath]: fs.readFileSync(new URL("./early.js", import.meta.url)),
+  };
   // A failing request must never take down the MCP process that owns the host.
   const server = http.createServer((req, res) => {
     try {
       if (!allowedHost(req)) return res.writeHead(403).end("Forbidden");
-      if (req.url === overlayPath) {
+      if (Object.hasOwn(scripts, req.url)) {
         if (req.method !== "GET" && req.method !== "HEAD")
           return res.writeHead(405, { Allow: "GET, HEAD" }).end();
         return res
@@ -222,7 +296,7 @@ export async function createHost({ queue, token, upstream, root }) {
             "Content-Type": "text/javascript; charset=utf-8",
             "Cache-Control": "no-store",
           })
-          .end(req.method === "HEAD" ? undefined : overlay);
+          .end(req.method === "HEAD" ? undefined : scripts[req.url]);
       }
       if (req.url === eventsPath) {
         if (req.method !== "GET")
@@ -252,7 +326,19 @@ export async function createHost({ queue, token, upstream, root }) {
         res.setHeader("X-Midas-Rev", String(rev));
         res.setHeader("X-Midas-Kind", lastEmitKind || "page");
       }
-      bridge(req, res, () => (upstream ? forward(req, res) : serve(req, res)));
+      bridge(req, res, () => {
+        res.once("finish", () =>
+          onResponse?.(req.method, req.url, res.statusCode, res.problem),
+        );
+        // The bridge is async, so the catch below does not see these.
+        try {
+          if (upstream) forward(req, res);
+          else serve(req, res);
+        } catch {
+          if (!res.headersSent) res.writeHead(500);
+          res.end();
+        }
+      });
     } catch {
       if (!res.headersSent) res.writeHead(500);
       res.end();
@@ -260,7 +346,7 @@ export async function createHost({ queue, token, upstream, root }) {
   });
   function headers(req) {
     const h = { ...req.headers, host: upstream.host };
-    if (h.origin) h.origin = upstream.origin;
+    if (h.origin && h.origin !== "null") h.origin = upstream.origin;
     if (h.referer)
       try {
         const ref = new URL(h.referer);
@@ -272,7 +358,11 @@ export async function createHost({ queue, token, upstream, root }) {
   }
   function forward(req, res) {
     const safe = req.method === "GET" || req.method === "HEAD";
-    if (!allowedHost(req) || !allowedOrigin(req, !safe))
+    // Under "Referrer-Policy: no-referrer" the app's own forms send Origin: null.
+    const ownForm =
+      req.headers.origin === "null" &&
+      req.headers["sec-fetch-site"] === "same-origin";
+    if (!allowedHost(req) || !(ownForm || allowedOrigin(req, !safe)))
       return res.writeHead(403).end("Forbidden");
     const maxHtml = 16 * 1024 * 1024;
     const up = http.request(
@@ -286,10 +376,24 @@ export async function createHost({ queue, token, upstream, root }) {
         if (h.location && /^(?:https?:)?\/\//i.test(h.location))
           try {
             const loc = new URL(h.location, upstream);
-            if (loc.origin === upstream.origin)
+            if (
+              loc.protocol === "http:" &&
+              loc.port === upstream.port &&
+              loopbackNames.includes(loc.hostname)
+            )
               h.location = loc.pathname + loc.search + loc.hash;
           } catch {}
         const ct = h["content-type"] || "";
+        // Cut off by the dev server: end the browser's request too.
+        r.on("error", () => res.destroy());
+        // The start of a failed response usually names the cause.
+        if (r.statusCode >= 500 && /json|text\/plain/i.test(ct)) {
+          res.problem = "";
+          r.on("data", (c) => {
+            if (res.problem.length < 400)
+              res.problem = (res.problem + c.toString("utf8")).slice(0, 400);
+          });
+        }
         const charset = ct
           .match(/;\s*charset\s*=\s*"?([^";\s]+)"?/i)?.[1]
           ?.toLowerCase();
@@ -306,7 +410,15 @@ export async function createHost({ queue, token, upstream, root }) {
           !injectableCharset
         ) {
           res.writeHead(r.statusCode, h);
+          // An event stream may stay quiet for long after its headers.
+          res.flushHeaders();
           return r.pipe(res);
+        }
+        if (!h["content-encoding"]) {
+          delete h["content-length"];
+          delete h["transfer-encoding"];
+          res.writeHead(r.statusCode, h);
+          return r.pipe(injectStream()).pipe(res);
         }
         const chunks = [];
         let size = 0;
@@ -340,15 +452,20 @@ export async function createHost({ queue, token, upstream, root }) {
           delete h["content-encoding"];
           delete h["content-length"];
           delete h["transfer-encoding"];
-          const text = body.toString("utf8");
+          const encoding8 = encodingOf(body),
+            text = body.toString(encoding8);
           res
             .writeHead(r.statusCode, h)
-            .end(isFullDocument(text) ? inject(text) : body);
+            .end(
+              isFullDocument(text)
+                ? Buffer.from(inject(text), encoding8)
+                : body,
+            );
         });
-        r.on("error", () => res.destroy());
       },
     );
     up.on("error", () => {
+      res.problem = "dev server unavailable at " + upstream.origin;
       if (!res.headersSent) res.writeHead(502);
       res.end("Dev server unavailable at " + upstream.origin);
     });
@@ -378,6 +495,11 @@ export async function createHost({ queue, token, upstream, root }) {
     )
       return res.writeHead(404).end();
     if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
+      // Without the slash, the page's relative links would miss the folder.
+      if (!path.endsWith("/")) {
+        const { pathname, search } = new URL(req.url, "http://x");
+        return res.writeHead(302, { Location: pathname + "/" + search }).end();
+      }
       const htmlIndex = resolve(file, "index.html");
       file = fs.statSync(htmlIndex, { throwIfNoEntry: false })?.isFile()
         ? htmlIndex
@@ -391,15 +513,21 @@ export async function createHost({ queue, token, upstream, root }) {
     if (realFile !== realRoot && !realFile.startsWith(rootPrefix))
       return res.writeHead(404).end();
     const ext = extname(realFile).toLowerCase();
-    const type = types[ext];
-    let body = fs.readFileSync(realFile);
-    if (ext === ".html" || ext === ".htm")
-      body = inject(
-        instrumentHtml(
-          body.toString(),
-          relative(realRoot, realFile).replaceAll("\\", "/"),
+    let type = types[ext],
+      body = fs.readFileSync(realFile);
+    if (ext === ".html" || ext === ".htm") {
+      const encoding = encodingOf(body);
+      if (encoding !== "utf8") type = "text/html";
+      body = Buffer.from(
+        inject(
+          instrumentHtml(
+            body.toString(encoding),
+            relative(realRoot, realFile).replaceAll("\\", "/"),
+          ),
         ),
+        encoding,
       );
+    }
     res
       .writeHead(200, {
         "Content-Type": type || "application/octet-stream",
@@ -415,8 +543,11 @@ export async function createHost({ queue, token, upstream, root }) {
       return;
     }
     sockets.add(socket);
-    hmrSockets++;
-    sawUpgrade = true;
+    // Only a live reload socket replaces ours; an app's chat or socket.io does not.
+    const hmr =
+      /^vite-/.test(req.headers["sec-websocket-protocol"] || "") ||
+      /hmr|\bhot\b|webpack|sockjs-node|livereload|^\/ws\b|^\/__/i.test(req.url);
+    let counted = false;
     const up = net.connect(
       upstream.port || 80,
       upstream.hostname.replace(/^\[|\]$/g, ""),
@@ -434,6 +565,12 @@ export async function createHost({ queue, token, upstream, root }) {
             "\r\n\r\n",
         );
         up.write(head);
+        if (hmr)
+          up.once("data", (c) => {
+            if (!/^HTTP\/1\.\d 101/.test(c.toString("latin1", 0, 16))) return;
+            counted = sawUpgrade = true;
+            hmrSockets++;
+          });
         socket.pipe(up).pipe(socket);
       },
     );
@@ -444,7 +581,7 @@ export async function createHost({ queue, token, upstream, root }) {
     socket.on("end", () => up.destroy());
     socket.on("close", () => {
       sockets.delete(socket);
-      hmrSockets = Math.max(0, hmrSockets - 1);
+      if (counted) hmrSockets--;
       up.destroy();
     });
   });

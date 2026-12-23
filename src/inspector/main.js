@@ -13,6 +13,7 @@ import { buildFields, toHex } from "./fields.js";
 import { connect } from "./connection.js";
 import { isIcon, paintTargets } from "./icons.js";
 import { t, localize } from "./i18n.js";
+import { watchProblems } from "./problems.js";
 if (!document.querySelector("midas-panel")) {
   if (document.body) mount();
   else
@@ -39,6 +40,32 @@ function mount() {
     (hasAdopted ? "" : "<style>" + styles + "</style>") + localize(markup);
   const $ = (id) => ui.getElementById(id),
     panel = ui.querySelector("section");
+  // The app must not take keys typed or clicks made in the panel for its own.
+  for (const type of [
+    "keydown",
+    "keyup",
+    "keypress",
+    "beforeinput",
+    "input",
+    "change",
+    "paste",
+    "copy",
+    "cut",
+    "pointerdown",
+    "pointerup",
+    "pointermove",
+    "mousedown",
+    "mouseup",
+    "mousemove",
+    "click",
+    "dblclick",
+    "contextmenu",
+    "touchstart",
+    "touchend",
+    "focusin",
+    "focusout",
+  ])
+    host.addEventListener(type, (e) => e.stopPropagation());
   let items = [],
     original = [],
     changes = {},
@@ -416,6 +443,7 @@ function mount() {
     }
   };
   if (token) {
+    watchProblems();
     $("send").disabled = false;
     if (document.readyState === "complete") restoreDraft();
     else window.addEventListener("load", () => restoreDraft(), { once: true });

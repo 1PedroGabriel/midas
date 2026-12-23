@@ -2,6 +2,42 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Requests carry runtime context: page and console errors, failed HTTP requests, and dev server state and output. `get_diagnostics` returns it at any time.
+- **Review and apply** in the panel opens the diff in a new tab, where the user applies the draft without going back to the chat.
+- The agent keeps listening for up to 30 minutes per call in Claude Code, Codex and Antigravity instead of 25 seconds, so it no longer gives up between requests.
+- `open_design` returns the real project folder and the secret files the draft does not have.
+
+### Changed
+
+- The skill no longer limits the agent to visual edits. It can fix backend, service and configuration problems with its usual tools.
+- Results and questions go to the panel, so the user does not have to switch to the chat.
+- `apply_design` also removes files deleted in the draft, and queued requests no longer block it.
+- A wait returns early when the page breaks right after an edit, and hands back a request whose result was lost.
+- Unfinished requests come back when the project is opened again.
+- An answer without edits no longer reloads the page.
+
+### Fixed
+
+- Cancelling a request undoes its edits even if the agent never reports back, so they cannot be applied.
+- Letter case differences, interrupted sessions and files that git stopped listing are no longer taken for deletions. A failed apply restores every file.
+- Generated files that git ignores no longer block apply. Case-only renames and swaps between a file and a folder can be applied.
+- `close_design` no longer locks the project when a terminal is open in the draft.
+- The dev server shown is the one that serves the page, not an API or a proxy target.
+- A bad request or an unreadable file no longer stops Midas. Responses cut by the dev server end instead of hanging.
+- Forms work under `Referrer-Policy: no-referrer`, event streams open at once, redirects between `localhost` and `127.0.0.1` stay in Midas, and pages in other encodings keep their accents.
+- Live reload keeps working in apps with their own WebSocket, and logs, databases or data files written by the app no longer reload the page.
+- Pages that stream show their first part at once.
+- Each version undone by a cancel is kept, not only the last one.
+- Panel keys and clicks no longer reach the app. Several tabs or iframes no longer block its requests.
+- Text being typed, Browse mode and unsent CSS survive a reload.
+- `update` keeps comments, longer timeouts and your own keys in the Midas entry, honors `CLAUDE_CONFIG_DIR`, and can be repeated after a failure.
+
+To go back to 0.2.0, run `npx -y midas-ui uninstall` with this version first.
+
 ## 0.2.0
 
 ### Added

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import { chromium } from "playwright";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -47,7 +48,7 @@ try {
       args: [process.env.MIDAS_SERVER || "src/server.js"],
     }),
   );
-  assert.equal((await client.listTools()).tools.length, 9);
+  assert.equal((await client.listTools()).tools.length, 10);
   await assert.rejects(
     call("open_design", {
       project: fixture,
@@ -341,7 +342,10 @@ try {
       await btn("background-color").fill(value);
       await btn("send").click();
       await waitUntil(async () => (await ui.locator(".chip").count()) === 0);
-      return (await call("wait_for_request", { seconds: 3 })).id;
+      const job = await call("wait_for_request", { seconds: 3 });
+      // A request that is still open comes back once before the next one.
+      return (job.note ? await call("wait_for_request", { seconds: 3 }) : job)
+        .id;
     };
     const older = await sendColor("#0000ff");
     const newer = await sendColor("#ff00ff");
@@ -437,6 +441,32 @@ try {
       .waitFor();
     assert.equal(await color(), "rgb(255, 0, 255)");
     await p.unroute("**/__midas");
+    // Page errors and dead local APIs travel with the next request, once.
+    const deadPort = await new Promise((ok) => {
+      const s = net.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = s.address();
+        s.close(() => ok(port));
+      });
+    });
+    await p.evaluate(async (port) => {
+      console.error("Broken %s", "widget");
+      await fetch("http://127.0.0.1:" + port + "/api?token=secret").catch(
+        () => {},
+      );
+      await fetch("/__missing?token=secret");
+    }, deadPort);
+    let seen;
+    await waitUntil(async () => {
+      seen = JSON.stringify(await call("get_diagnostics"));
+      return (
+        seen.includes("Broken widget") &&
+        seen.includes("nothing answers at http://127.0.0.1:" + deadPort)
+      );
+    });
+    assert(!seen.includes("secret"));
+    const told = await call("wait_for_request", { seconds: 1 });
+    assert.equal(told.status, "idle");
+    assert(told.context.problems.some((x) => x.message === "Broken widget"));
     // Unsent CSS survives a reload.
     await p.reload();
     await waitUntil(
@@ -815,7 +845,10 @@ try {
       await p.evaluate(() => (window.__nowShift = 40000));
       await waitPoll(polls + 1);
       await waitUntil(async () => await btn("idle").isVisible(), 6000);
-      assert.match(await btn("idle").textContent(), /Waiting for your agent/);
+      assert.match(
+        await btn("idle").textContent(),
+        /Your agent was interrupted/,
+      );
       assert(
         await btn("idle")
           .getByRole("button", { name: "Copy resume prompt" })
@@ -905,6 +938,20 @@ try {
         1,
         "CSS edit must hot-swap without full page reload",
       );
+      // Keys typed in the panel are not the app's; Escape in Browse mode is.
+      await p.evaluate(() => {
+        window.__keys = 0;
+        document.addEventListener("keydown", () => window.__keys++);
+      });
+      await btn("prompt").press("End");
+      assert.equal(await p.evaluate(() => window.__keys), 0);
+      await btn("browse").click();
+      await p
+        .locator("h1")
+        .press("Escape")
+        .catch(() => {});
+      assert.match(await ui.locator("pre").textContent(), /"tag": "span"/);
+      await btn("pick").click();
       const draftWait = call("wait_for_request", { seconds: 5 });
       await btn("send").click();
       const draftJob = await draftWait;
@@ -917,7 +964,7 @@ try {
         .waitFor();
       assert(
         await btn("draft")
-          .getByRole("button", { name: "Copy 'apply'" })
+          .getByRole("link", { name: "Review and apply" })
           .isVisible(),
       );
       const stale = await call("review_design");
@@ -953,6 +1000,77 @@ try {
       );
       assert.equal(fs.readFileSync(css, "utf8"), "h1{color:blue}");
       assert.deepEqual((await call("review_design")).files, []);
+      // The user applies from the browser, on a page the app's scripts cannot reach.
+      const again = call("wait_for_request", { seconds: 5 });
+      await btn("prompt").fill("Rename");
+      await btn("send").click();
+      const lastJob = await again;
+      fs.writeFileSync(
+        resolve(draft, "index.html"),
+        "<head><meta charset=utf-8></head><h1>&lt;Final&gt;</h1>",
+      );
+      await call("finish_request", { id: lastJob.id, feedback: "Renamed" });
+      await waitUntil(
+        async () => (await p.locator("h1").textContent()) === "<Final>",
+      );
+      const link = btn("draft").getByRole("link", { name: "Review and apply" });
+      await link.waitFor();
+      const reviewUrl = await link.getAttribute("href");
+      assert.equal(
+        await p.evaluate(
+          (u) =>
+            fetch(u).then(
+              () => "read",
+              () => "blocked",
+            ),
+          reviewUrl,
+        ),
+        "blocked",
+      );
+      const { revision: finalRevision } = await call("review_design");
+      for (const origin of [new URL(p.url()).origin, "null"])
+        assert.equal(
+          (
+            await fetch(reviewUrl, {
+              method: "POST",
+              headers: { origin },
+              body: new URLSearchParams({ revision: finalRevision }),
+            })
+          ).status,
+          403,
+        );
+      assert.equal((await fetch(new URL("/", reviewUrl))).status, 404);
+      const [reviewPage] = await Promise.all([
+        p.waitForEvent("popup"),
+        link.click(),
+      ]);
+      assert.match(
+        await reviewPage.locator("pre").textContent(),
+        /<Final>|&lt;Final/,
+      );
+      assert.match(fs.readFileSync(html, "utf8"), /Preview/);
+      // Clicks in a hurry were meant for the page this tab covered.
+      const applyButton = reviewPage.getByRole("button", {
+        name: "Apply to project",
+      });
+      for (let i = 0; i < 8; i++) {
+        await applyButton.click();
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      assert.match(fs.readFileSync(html, "utf8"), /Preview/);
+      // Nor does patience help while the mouse never left the button.
+      await new Promise((r) => setTimeout(r, 1300));
+      await applyButton.click();
+      assert.match(fs.readFileSync(html, "utf8"), /Preview/);
+      await reviewPage.mouse.move(5, 5);
+      await reviewPage.locator("button:not(.wait)").click();
+      await reviewPage.getByText("Applied to your project").waitFor();
+      assert.match(fs.readFileSync(html, "utf8"), /Final/);
+      assert.deepEqual(
+        (await call("wait_for_request", { seconds: 1 })).appliedByUser,
+        ["index.html"],
+      );
+      await reviewPage.close();
       await call("close_design");
       assert(!fs.existsSync(draft));
       assert.deepEqual(errors, []);

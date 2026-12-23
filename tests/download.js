@@ -98,7 +98,7 @@ try {
       env,
     }),
   );
-  assert.equal((await mcp.listTools()).tools.length, 9);
+  assert.equal((await mcp.listTools()).tools.length, 10);
   await mcp.close();
   assert(fs.existsSync(join(home, ".agents/skills/midas/SKILL.md")));
   console.log("PASS one-command install from URL in empty workspace");
@@ -114,7 +114,7 @@ try {
       env: isolated({ ...env, HOME: fresh, USERPROFILE: fresh }),
     }),
   );
-  assert.equal((await served.listTools()).tools.length, 9);
+  assert.equal((await served.listTools()).tools.length, 10);
   await served.close();
   assert.deepEqual(fs.readdirSync(fresh), []);
   console.log("PASS npx serve without runtime copy");
@@ -135,7 +135,7 @@ try {
       env: isolated({ ...env, HOME: bareHome, USERPROFILE: bareHome }),
     }),
   );
-  assert.equal((await bareClient.listTools()).tools.length, 9);
+  assert.equal((await bareClient.listTools()).tools.length, 10);
   await bareClient.close();
   assert(fs.existsSync(join(bareHome, ".midas", "runtime")));
   console.log("PASS bare cli.js serve builds runtime");

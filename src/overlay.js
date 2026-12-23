@@ -56,11 +56,10 @@
     unreachable: "Design mode is not reachable.",
     ended: "Closed",
     endedHint: "Design mode ended. Ask your agent to open Midas again.",
-    draftOne: "1 file changed in the draft · ask your agent to apply it",
-    draftMany: "{0} files changed in the draft · ask your agent to apply them",
-    copyApply: "Copy 'apply'",
-    applyPrompt: "apply",
-    agentIdle: "Waiting for your agent. Paste this in the chat to resume Midas.",
+    draftOne: "1 file changed in the draft",
+    draftMany: "{0} files changed in the draft",
+    reviewApply: "Review and apply",
+    agentIdle: "Your agent was interrupted, so this request is on hold. Any message in the chat resumes it.",
     copyResume: "Copy resume prompt",
     resumePrompt: "Resume Midas",
     copied: "Copied",
@@ -160,11 +159,10 @@
     unreachable: "O modo de design não está acessível.",
     ended: "Encerrado",
     endedHint: "O modo de design terminou. Peça ao agente para abrir o Midas de novo.",
-    draftOne: "1 arquivo alterado no rascunho · peça ao agente para aplicar",
-    draftMany: "{0} arquivos alterados no rascunho · peça ao agente para aplicar",
-    copyApply: "Copiar 'aplicar'",
-    applyPrompt: "aplicar",
-    agentIdle: "Aguardando seu agente. Cole isto no chat para retomar o Midas.",
+    draftOne: "1 arquivo alterado no rascunho",
+    draftMany: "{0} arquivos alterados no rascunho",
+    reviewApply: "Revisar e aplicar",
+    agentIdle: "Seu agente foi interrompido e este pedido está em espera. Qualquer mensagem no chat retoma.",
     copyResume: "Copiar pedido",
     resumePrompt: "Retome o Midas",
     copied: "Copiado",
@@ -345,6 +343,7 @@
       token = location.hash.slice("#midas=".length);
       try {
         sessionStorage.setItem(key, token);
+        sessionStorage.removeItem("midas:mode");
       } catch {
       }
       try {
@@ -361,24 +360,44 @@
         token = sessionStorage.getItem(key);
       } catch {
       }
-    const hash = /^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash;
-    const draftKey = "midas:draft:" + location.pathname + location.search + hash;
-    let pendingTargets = null, pendingChanges = {};
-    function saveDraft() {
+    const draftKey = () => "midas:draft:" + location.pathname + location.search + (/^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash);
+    let pendingTargets = null, pendingChanges = {}, stored;
+    try {
+      stored = JSON.parse(sessionStorage.getItem(draftKey()));
+    } catch {
+    }
+    if (token && stored) {
+      if (Array.isArray(stored.targets) && stored.targets.length) {
+        pendingTargets = stored.targets;
+        pendingChanges = stored.changes;
+      }
+      if (typeof stored.prompt === "string") $("prompt").value = stored.prompt;
+      if (stored.scope === "instance" || stored.scope === "shared")
+        $("scope").value = stored.scope;
+      if (Array.isArray(stored.caret)) {
+        $("prompt").focus({ preventScroll: true });
+        $("prompt").setSelectionRange(...stored.caret);
+      }
+    }
+    function saveDraft(leaving) {
       if (!token) return;
       const current = selection();
       if (current.length) pendingTargets = null;
-      const targets = current.length ? current.map(({ path, source: source2, tag, record: record2 }) => ({
+      const targets = current.length ? current.map(({ path, source: source2, tag, record: record2, classes }) => ({
         record: record2,
         path,
         source: source2,
-        tag
+        tag,
+        classes
       })) : pendingTargets || [];
       try {
         sessionStorage.setItem(
-          draftKey,
+          draftKey(),
           JSON.stringify({
             prompt: $("prompt").value,
+            ...leaving === true && $("prompt").matches(":focus") && {
+              caret: [$("prompt").selectionStart, $("prompt").selectionEnd]
+            },
             scope: $("scope").value,
             targets,
             changes: current.length || !pendingTargets ? changes() : pendingChanges
@@ -387,54 +406,39 @@
       } catch {
       }
     }
-    $("prompt").oninput = saveDraft;
-    $("scope").addEventListener("change", saveDraft);
+    $("prompt").oninput = () => saveDraft();
+    $("scope").addEventListener("change", () => saveDraft());
+    window.addEventListener("pagehide", () => saveDraft(true));
+    function moved(target, n) {
+      const place = (s) => s && s.replace(/:\d+(:\d+)$/, "$1");
+      const like = (el) => place(source(el)) === place(target.source) && [...el.classList].join(" ") === String(target.classes ?? "").split(/\s+/).filter(Boolean).join(" ");
+      return Boolean(target.source) && like(n) && [...document.getElementsByTagName(target.tag)].filter(like).length === 1;
+    }
     function restoreDraft(attempt = 0) {
-      if (!token || selection().length) return;
-      let raw;
+      if (!token || !pendingTargets || selection().length) return;
+      const targets = pendingTargets, css = pendingChanges;
       try {
-        raw = sessionStorage.getItem(draftKey);
-      } catch {
-      }
-      if (!raw) return;
-      try {
-        const { prompt, scope, targets, changes: css } = JSON.parse(raw);
-        if (attempt === 0) {
-          if (typeof prompt === "string") $("prompt").value = prompt;
-          if (scope === "instance" || scope === "shared")
-            $("scope").value = scope;
-        }
-        if (!Array.isArray(targets) || !targets.length) return;
         const nodes = targets.map(
           (t2) => t2.record ? resolveRecord(t2) : typeof t2.path === "string" && t2.path.startsWith("body > ") && t2.path !== "body > " ? document.querySelector(t2.path) : null
         );
         if (nodes.every(
-          (n, i) => n && n.localName === targets[i].tag && source(n) === (targets[i].source ?? null)
+          (n, i) => n && n.localName === targets[i].tag && (source(n) === (targets[i].source ?? null) || moved(targets[i], n))
         )) {
           pendingTargets = null;
           select(nodes, css);
           $("info").title = t("restored");
-        } else if (attempt < 20) {
-          pendingTargets = targets;
-          pendingChanges = css;
-          setTimeout(() => restoreDraft(attempt + 1), 100);
-        } else {
-          pendingTargets = null;
-          $("info").textContent = t("pageChanged");
-        }
+        } else if (attempt < 20) setTimeout(() => restoreDraft(attempt + 1), 100);
+        else $("info").textContent = t("pageChanged");
       } catch {
         pendingTargets = null;
-        try {
-          sessionStorage.removeItem(draftKey);
-        } catch {
-        }
+        saveDraft();
       }
     }
     return { token, saveDraft, restoreDraft };
   }
 
   // src/inspector/panel.css
-  var panel_default = ':host {\n  all: initial;\n  direction: ltr;\n  --bg: #fff;\n  --fg: #202331;\n  --muted: #62677b;\n  --soft: #f3f4f8;\n  --line: #e6e8f0;\n  --accent: #6447e8;\n  --accent-fg: #fff;\n  --field-line: #b4b8c6;\n  --accent-soft: #f1eeff;\n  --ok: #137551;\n  --bad: #c12e41;\n  --warn: #a15c00;\n  --shadow: 0 18px 60px #14163729, 0 3px 12px #10112312;\n  color-scheme: light;\n}\n@media (prefers-color-scheme: dark) {\n  :host {\n    --bg: #1b1c27;\n    --fg: #ecedf4;\n    --muted: #a3a7ba;\n    --soft: #262838;\n    --line: #33364a;\n    --accent: #8d76ff;\n    --accent-soft: #2c2847;\n    --accent-fg: #14102b;\n    --field-line: #5a5e76;\n    --ok: #4fd1a1;\n    --bad: #ff7a8c;\n    --warn: #f0b45a;\n    --shadow: 0 18px 60px #0008, 0 3px 12px #0006;\n    color-scheme: dark;\n  }\n}\n* {\n  box-sizing: border-box;\n}\n[hidden] {\n  display: none !important;\n}\n\n/* Overlay layers */\nsection,\n.mark,\n#cropBox {\n  position: fixed;\n  z-index: 2147483647;\n}\n.mark,\n#cropBox {\n  pointer-events: none;\n  outline: 2px solid #7355ff;\n  background: #7258ff14;\n}\n#cropBox {\n  outline-style: dashed;\n}\n.mark i {\n  position: absolute;\n  top: 0;\n  transform: translateY(-100%);\n  left: 0;\n  font: 600 11px system-ui;\n  color: #fff;\n  background: #7258fa;\n  padding: 2px 5px;\n  border-radius: 4px;\n  white-space: nowrap;\n}\n.mark[data-below] i {\n  top: 100%;\n  transform: none;\n}\n.mark[data-inside] i {\n  transform: none;\n}\n.mark[data-end] i {\n  left: auto;\n  right: 0;\n}\n\n/* Panel shell */\nsection {\n  right: min(18px, 3vw);\n  bottom: 16px;\n  width: min(var(--panel-width, 396px), 94vw);\n  max-height: min(640px, calc(100dvh - 32px));\n  display: flex;\n  flex-direction: column;\n  font:\n    14px/1.4 Inter,\n    "Segoe UI",\n    system-ui,\n    sans-serif;\n  color: var(--fg);\n  background: var(--bg);\n  border: 1px solid var(--line);\n  border-radius: 18px;\n  box-shadow: var(--shadow);\n  overflow: hidden;\n}\nsection[data-browse] #body > :not(#notice) {\n  display: none;\n}\nsection[data-browse] #notice {\n  margin: 0 16px 12px;\n}\nsvg {\n  width: 17px;\n  height: 17px;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 1.8;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n  flex: none;\n}\nheader,\nnav,\nfooter,\n.row,\nbutton,\nb {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n\n/* Controls */\nbutton,\ninput,\ntextarea,\nselect {\n  font: inherit;\n  color: inherit;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  padding: 8px 9px;\n  min-width: 0;\n}\nbutton,\nsummary,\nselect {\n  cursor: pointer;\n}\nbutton {\n  justify-content: center;\n  font-weight: 550;\n  white-space: nowrap;\n  transition:\n    background 0.15s,\n    color 0.15s;\n}\nbutton:hover:enabled {\n  background: var(--soft);\n}\nbutton:disabled {\n  opacity: 0.45;\n  cursor: default;\n}\n:focus-visible {\n  outline: 2px solid var(--accent);\n  outline-offset: 1px;\n}\ninput,\nselect,\n.row button {\n  background: var(--soft);\n  border: 1px solid var(--field-line);\n}\ninput::placeholder,\ntextarea::placeholder {\n  color: var(--muted);\n}\ninput[aria-invalid="true"] {\n  border-color: var(--bad);\n}\n.why {\n  grid-column: 2;\n  margin-top: 3px;\n  font-size: 12px;\n  color: var(--bad);\n}\n.why:empty {\n  display: none;\n}\n\n/* Header */\nheader {\n  padding: 12px 14px 10px;\n  cursor: grab;\n  touch-action: none;\n  user-select: none;\n}\nheader[data-moving] {\n  background: var(--accent-soft);\n  cursor: grabbing;\n}\n#grip {\n  width: 16px;\n  height: 24px;\n  flex: none;\n  background: radial-gradient(circle, var(--muted) 1.6px, transparent 2px)\n    center/8px 8px;\n  cursor: grab;\n}\nb {\n  margin-right: auto;\n  font-size: 16px;\n  font-weight: 650;\n  letter-spacing: -0.4px;\n  gap: 9px;\n}\nb svg {\n  width: 28px;\n  height: 28px;\n  padding: 6px;\n  color: #fff;\n  fill: #fff;\n  background: linear-gradient(140deg, #947bff, #5c43e6);\n  border-radius: 8px;\n}\n#status {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  font-size: 12px;\n  color: var(--muted);\n  background: var(--soft);\n  padding: 3px 8px;\n  border-radius: 20px;\n}\n#status::before {\n  content: "";\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n  background: var(--warn);\n}\n#status[data-online] {\n  background: none;\n  padding: 4px;\n}\n#status[data-online]::before {\n  background: var(--ok);\n}\n#status[data-state="ended"]::before {\n  background: var(--bad);\n}\n#status:not([data-state]) {\n  display: none;\n}\nheader button {\n  color: var(--muted);\n  padding: 6px;\n}\n#fold[aria-expanded="true"] .plus {\n  display: none;\n}\n\n/* Mode switch */\nnav {\n  margin: 0 14px 12px;\n  background: var(--soft);\n  padding: 4px;\n  border-radius: 12px;\n  gap: 2px;\n}\nnav button {\n  flex: 1;\n  padding: 8px 4px;\n  color: var(--muted);\n}\nnav button.on {\n  background: var(--bg);\n  box-shadow: 0 1px 4px #181a3720;\n  color: var(--accent);\n}\n\n/* Body */\n#body {\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n}\n#scroll {\n  flex: 0 1 auto;\n  overflow: auto;\n  scrollbar-width: thin;\n  min-height: 0;\n  max-height: 34dvh;\n  padding: 0 16px;\n}\n#info {\n  display: flex;\n  gap: 9px;\n  align-items: baseline;\n  margin: 0;\n  padding-bottom: 12px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n}\n#info strong {\n  font-size: 15px;\n  color: var(--fg);\n  white-space: nowrap;\n}\n#info small {\n  font:\n    12px ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  margin-left: auto;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.row {\n  gap: 6px;\n  margin-bottom: 10px;\n  color: var(--muted);\n}\n.row button {\n  padding: 8px 9px;\n}\nselect {\n  flex: 1;\n}\n#compare {\n  margin-left: auto;\n}\n#compare[aria-pressed="true"] {\n  background: var(--accent-soft);\n  color: var(--accent);\n}\n\n/* Style fields */\ndetails {\n  border-top: 1px solid var(--line);\n}\nsummary {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  font-weight: 600;\n  padding: 9px 1px;\n  list-style: none;\n}\nsummary::-webkit-details-marker {\n  display: none;\n}\nsummary::after {\n  content: "";\n  width: 6px;\n  height: 6px;\n  border: solid var(--muted);\n  border-width: 0 1.5px 1.5px 0;\n  transform: rotate(45deg);\n  margin-right: 5px;\n}\ndetails[open] > summary::after {\n  transform: rotate(225deg);\n}\nlabel {\n  display: grid;\n  grid-template-columns: 38% 1fr;\n  align-items: center;\n  margin-bottom: 7px;\n  color: var(--muted);\n}\n.pair {\n  display: flex;\n  gap: 6px;\n  min-width: 0;\n}\n.pair input:last-child {\n  flex: 1;\n}\ninput[type="color"] {\n  outline: 1px solid var(--field-line);\n  outline-offset: -1px;\n  width: 38px;\n  height: 36px;\n  flex: none;\n  padding: 3px;\n  cursor: pointer;\n}\ninput::-webkit-color-swatch-wrapper {\n  padding: 0;\n}\ninput::-webkit-color-swatch {\n  border: 0;\n  border-radius: 5px;\n}\ninput[type="color"][data-transparent]::-webkit-color-swatch {\n  background: repeating-conic-gradient(#c9ccd6 0 25%, #fff 0 50%) 0 0/10px 10px !important;\n}\ninput[type="color"][data-transparent]::-moz-color-swatch {\n  background: repeating-conic-gradient(#c9ccd6 0 25%, #fff 0 50%) 0 0/10px 10px !important;\n}\n#context {\n  border-top: 0;\n  color: var(--muted);\n}\n#context summary {\n  font-weight: 450;\n  font-size: 13px;\n}\n#save {\n  padding: 7px;\n}\npre {\n  font:\n    11px/1.45 ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n/* Conversation */\n#jobs {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  max-height: 180px;\n  overflow: auto;\n  scrollbar-width: thin;\n  padding: 10px 14px 2px;\n  border-top: 1px solid var(--line);\n  flex: 0 1 auto;\n  min-height: 72px;\n}\n#jobs:empty {\n  display: none;\n}\n#jobs article {\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n  font-size: 13px;\n}\n#jobs article > p {\n  align-self: flex-end;\n  max-width: 88%;\n  margin: 0;\n  padding: 7px 11px;\n  color: var(--accent-fg);\n  background: var(--accent);\n  border-radius: 12px 12px 3px 12px;\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n#jobs article > div {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: baseline;\n  gap: 2px 8px;\n  max-width: 92%;\n  padding: 7px 11px;\n  background: var(--soft);\n  border-radius: 12px 12px 12px 3px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n#jobs strong {\n  font-size: 12px;\n  color: var(--fg);\n}\n#jobs span:empty {\n  display: none;\n}\n#jobs time {\n  font-size: 11px;\n  color: var(--muted);\n}\n#clear {\n  align-self: flex-end;\n  min-height: 24px;\n  margin: 4px 14px 0;\n  padding: 2px 8px;\n  font-size: 12px;\n  color: var(--muted);\n}\n#jobs button {\n  min-height: 24px;\n  margin-left: auto;\n  padding: 1px 6px;\n  font-size: 12px;\n  color: var(--accent);\n}\n#jobs [data-state="queued"] strong,\n#jobs [data-state="active"] strong {\n  color: var(--accent);\n}\n#jobs [data-state="done"] strong {\n  color: var(--ok);\n}\n#jobs [data-state="failed"] strong {\n  color: var(--bad);\n}\n#notice,\n#idle {\n  margin: 8px 16px 0;\n  font-size: 13px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n}\n#idle {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 6px 8px;\n  margin: 8px 14px 0;\n  padding: 7px 10px;\n  font-size: 12px;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 10%, transparent);\n  border-radius: 8px;\n}\n#idle button {\n  flex: none;\n  min-height: 24px;\n  padding: 2px 8px;\n  font-size: 12px;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 14%, transparent);\n}\n#idle button:hover:enabled {\n  background: color-mix(in srgb, var(--warn) 22%, transparent);\n}\n#notice:empty {\n  display: none;\n}\n#notice[data-warn] {\n  color: var(--bad);\n}\n#draft {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 6px 8px;\n  margin: 8px 14px 0;\n  padding: 7px 10px;\n  font-size: 12px;\n  color: var(--accent);\n  background: var(--accent-soft);\n  border-radius: 8px;\n  overflow-wrap: anywhere;\n}\n#draft button {\n  flex: none;\n  min-height: 24px;\n  padding: 2px 8px;\n  font-size: 12px;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 14%, transparent);\n}\n#draft button:hover:enabled {\n  background: color-mix(in srgb, var(--accent) 22%, transparent);\n}\n#info {\n  position: sticky;\n  top: 0;\n  z-index: 1;\n  padding-top: 2px;\n  background: var(--bg);\n}\n\n/* Composer */\n#composer {\n  flex: none;\n  margin: 10px 14px 13px;\n  padding: 9px;\n  border: 1px solid var(--line);\n  background: var(--soft);\n  border-radius: 14px;\n}\n#composer:focus-within {\n  border-color: var(--accent);\n  box-shadow: 0 0 0 3px #7355ff1a;\n}\n#changes {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 5px;\n  margin-bottom: 6px;\n}\n#changes:empty {\n  display: none;\n}\n.chip {\n  min-height: 24px;\n  max-width: 100%;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  padding: 3px 8px;\n  font:\n    12px ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  color: var(--accent);\n  background: var(--accent-soft);\n  border-radius: 6px;\n}\n.chip::after {\n  content: "×";\n  margin-left: 6px;\n  font-family: system-ui;\n}\ntextarea {\n  width: 100%;\n  display: block;\n  resize: none;\n  font-size: 15px;\n  padding: 4px 6px;\n  field-sizing: content;\n  min-height: 48px;\n  max-height: 160px;\n  outline: none;\n}\ntextarea:focus-visible {\n  outline: 1px solid transparent;\n}\n@media (forced-colors: active) {\n  textarea:focus-visible {\n    outline: 2px solid Highlight;\n  }\n}\nfooter {\n  margin-top: 5px;\n  color: var(--muted);\n}\nfooter small {\n  padding-left: 6px;\n  font-size: 12px;\n}\n#send {\n  margin-left: auto;\n  background: var(--accent);\n  color: var(--accent-fg);\n  padding: 9px 13px;\n  border-radius: 9px;\n}\n#send:hover:enabled {\n  background: var(--accent);\n  filter: brightness(0.92);\n}\n\n@media (max-width: 495px) {\n  section {\n    max-height: 60dvh;\n  }\n  header {\n    padding: 12px;\n  }\n  nav {\n    margin: 0 10px 12px;\n  }\n  nav button {\n    font-size: 13px;\n  }\n  #scroll {\n    padding: 0 12px;\n  }\n  .row {\n    flex-wrap: wrap;\n  }\n  #composer {\n    margin: 8px 10px 10px;\n  }\n  footer small,\n  #expand {\n    display: none;\n  }\n  #info {\n    flex-wrap: wrap;\n  }\n}\n@media (max-width: 365px) {\n  nav svg {\n    display: none;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  * {\n    transition: none !important;\n  }\n}\n#scroll:has(#edit:not([hidden])) {\n  min-height: 112px;\n}\n';
+  var panel_default = ':host {\n  all: initial;\n  direction: ltr;\n  --bg: #fff;\n  --fg: #202331;\n  --muted: #62677b;\n  --soft: #f3f4f8;\n  --line: #e6e8f0;\n  --accent: #6447e8;\n  --accent-fg: #fff;\n  --field-line: #b4b8c6;\n  --accent-soft: #f1eeff;\n  --ok: #137551;\n  --bad: #c12e41;\n  --warn: #a15c00;\n  --shadow: 0 18px 60px #14163729, 0 3px 12px #10112312;\n  color-scheme: light;\n}\n@media (prefers-color-scheme: dark) {\n  :host {\n    --bg: #1b1c27;\n    --fg: #ecedf4;\n    --muted: #a3a7ba;\n    --soft: #262838;\n    --line: #33364a;\n    --accent: #8d76ff;\n    --accent-soft: #2c2847;\n    --accent-fg: #14102b;\n    --field-line: #5a5e76;\n    --ok: #4fd1a1;\n    --bad: #ff7a8c;\n    --warn: #f0b45a;\n    --shadow: 0 18px 60px #0008, 0 3px 12px #0006;\n    color-scheme: dark;\n  }\n}\n* {\n  box-sizing: border-box;\n}\n[hidden] {\n  display: none !important;\n}\n\n/* Overlay layers */\nsection,\n.mark,\n#cropBox {\n  position: fixed;\n  z-index: 2147483647;\n}\n.mark,\n#cropBox {\n  pointer-events: none;\n  outline: 2px solid #7355ff;\n  background: #7258ff14;\n}\n#cropBox {\n  outline-style: dashed;\n}\n.mark i {\n  position: absolute;\n  top: 0;\n  transform: translateY(-100%);\n  left: 0;\n  font: 600 11px system-ui;\n  color: #fff;\n  background: #7258fa;\n  padding: 2px 5px;\n  border-radius: 4px;\n  white-space: nowrap;\n}\n.mark[data-below] i {\n  top: 100%;\n  transform: none;\n}\n.mark[data-inside] i {\n  transform: none;\n}\n.mark[data-end] i {\n  left: auto;\n  right: 0;\n}\n\n/* Panel shell */\nsection {\n  right: min(18px, 3vw);\n  bottom: 16px;\n  width: min(var(--panel-width, 396px), 94vw);\n  max-height: min(640px, calc(100dvh - 32px));\n  display: flex;\n  flex-direction: column;\n  font:\n    14px/1.4 Inter,\n    "Segoe UI",\n    system-ui,\n    sans-serif;\n  color: var(--fg);\n  background: var(--bg);\n  border: 1px solid var(--line);\n  border-radius: 18px;\n  box-shadow: var(--shadow);\n  overflow: hidden;\n}\nsection[data-browse] #body > :not(#notice) {\n  display: none;\n}\nsection[data-browse] #notice {\n  margin: 0 16px 12px;\n}\nsvg {\n  width: 17px;\n  height: 17px;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 1.8;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n  flex: none;\n}\nheader,\nnav,\nfooter,\n.row,\nbutton,\nb {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n\n/* Controls */\nbutton,\ninput,\ntextarea,\nselect {\n  font: inherit;\n  color: inherit;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  padding: 8px 9px;\n  min-width: 0;\n}\nbutton,\nsummary,\nselect {\n  cursor: pointer;\n}\nbutton {\n  justify-content: center;\n  font-weight: 550;\n  white-space: nowrap;\n  transition:\n    background 0.15s,\n    color 0.15s;\n}\nbutton:hover:enabled {\n  background: var(--soft);\n}\nbutton:disabled {\n  opacity: 0.45;\n  cursor: default;\n}\n:focus-visible {\n  outline: 2px solid var(--accent);\n  outline-offset: 1px;\n}\ninput,\nselect,\n.row button {\n  background: var(--soft);\n  border: 1px solid var(--field-line);\n}\ninput::placeholder,\ntextarea::placeholder {\n  color: var(--muted);\n}\ninput[aria-invalid="true"] {\n  border-color: var(--bad);\n}\n.why {\n  grid-column: 2;\n  margin-top: 3px;\n  font-size: 12px;\n  color: var(--bad);\n}\n.why:empty {\n  display: none;\n}\n\n/* Header */\nheader {\n  padding: 12px 14px 10px;\n  cursor: grab;\n  touch-action: none;\n  user-select: none;\n}\nheader[data-moving] {\n  background: var(--accent-soft);\n  cursor: grabbing;\n}\n#grip {\n  width: 16px;\n  height: 24px;\n  flex: none;\n  background: radial-gradient(circle, var(--muted) 1.6px, transparent 2px)\n    center/8px 8px;\n  cursor: grab;\n}\nb {\n  margin-right: auto;\n  font-size: 16px;\n  font-weight: 650;\n  letter-spacing: -0.4px;\n  gap: 9px;\n}\nb svg {\n  width: 28px;\n  height: 28px;\n  padding: 6px;\n  color: #fff;\n  fill: #fff;\n  background: linear-gradient(140deg, #947bff, #5c43e6);\n  border-radius: 8px;\n}\n#status {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  font-size: 12px;\n  color: var(--muted);\n  background: var(--soft);\n  padding: 3px 8px;\n  border-radius: 20px;\n}\n#status::before {\n  content: "";\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n  background: var(--warn);\n}\n#status[data-online] {\n  background: none;\n  padding: 4px;\n}\n#status[data-online]::before {\n  background: var(--ok);\n}\n#status[data-state="ended"]::before {\n  background: var(--bad);\n}\n#status:not([data-state]) {\n  display: none;\n}\nheader button {\n  color: var(--muted);\n  padding: 6px;\n}\n#fold[aria-expanded="true"] .plus {\n  display: none;\n}\n\n/* Mode switch */\nnav {\n  margin: 0 14px 12px;\n  background: var(--soft);\n  padding: 4px;\n  border-radius: 12px;\n  gap: 2px;\n}\nnav button {\n  flex: 1;\n  padding: 8px 4px;\n  color: var(--muted);\n}\nnav button.on {\n  background: var(--bg);\n  box-shadow: 0 1px 4px #181a3720;\n  color: var(--accent);\n}\n\n/* Body */\n#body {\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n}\n#scroll {\n  flex: 0 1 auto;\n  overflow: auto;\n  scrollbar-width: thin;\n  min-height: 0;\n  max-height: 34dvh;\n  padding: 0 16px;\n}\n#info {\n  display: flex;\n  gap: 9px;\n  align-items: baseline;\n  margin: 0;\n  padding-bottom: 12px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n}\n#info strong {\n  font-size: 15px;\n  color: var(--fg);\n  white-space: nowrap;\n}\n#info small {\n  font:\n    12px ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  margin-left: auto;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.row {\n  gap: 6px;\n  margin-bottom: 10px;\n  color: var(--muted);\n}\n.row button {\n  padding: 8px 9px;\n}\nselect {\n  flex: 1;\n}\n#compare {\n  margin-left: auto;\n}\n#compare[aria-pressed="true"] {\n  background: var(--accent-soft);\n  color: var(--accent);\n}\n\n/* Style fields */\ndetails {\n  border-top: 1px solid var(--line);\n}\nsummary {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  font-weight: 600;\n  padding: 9px 1px;\n  list-style: none;\n}\nsummary::-webkit-details-marker {\n  display: none;\n}\nsummary::after {\n  content: "";\n  width: 6px;\n  height: 6px;\n  border: solid var(--muted);\n  border-width: 0 1.5px 1.5px 0;\n  transform: rotate(45deg);\n  margin-right: 5px;\n}\ndetails[open] > summary::after {\n  transform: rotate(225deg);\n}\nlabel {\n  display: grid;\n  grid-template-columns: 38% 1fr;\n  align-items: center;\n  margin-bottom: 7px;\n  color: var(--muted);\n}\n.pair {\n  display: flex;\n  gap: 6px;\n  min-width: 0;\n}\n.pair input:last-child {\n  flex: 1;\n}\ninput[type="color"] {\n  outline: 1px solid var(--field-line);\n  outline-offset: -1px;\n  width: 38px;\n  height: 36px;\n  flex: none;\n  padding: 3px;\n  cursor: pointer;\n}\ninput::-webkit-color-swatch-wrapper {\n  padding: 0;\n}\ninput::-webkit-color-swatch {\n  border: 0;\n  border-radius: 5px;\n}\ninput[type="color"][data-transparent]::-webkit-color-swatch {\n  background: repeating-conic-gradient(#c9ccd6 0 25%, #fff 0 50%) 0 0/10px 10px !important;\n}\ninput[type="color"][data-transparent]::-moz-color-swatch {\n  background: repeating-conic-gradient(#c9ccd6 0 25%, #fff 0 50%) 0 0/10px 10px !important;\n}\n#context {\n  border-top: 0;\n  color: var(--muted);\n}\n#context summary {\n  font-weight: 450;\n  font-size: 13px;\n}\n#save {\n  padding: 7px;\n}\npre {\n  font:\n    11px/1.45 ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n/* Conversation */\n#jobs {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  max-height: 180px;\n  overflow: auto;\n  scrollbar-width: thin;\n  padding: 10px 14px 2px;\n  border-top: 1px solid var(--line);\n  flex: 0 1 auto;\n  min-height: 72px;\n}\n#jobs:empty {\n  display: none;\n}\n#jobs article {\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n  font-size: 13px;\n}\n#jobs article > p {\n  align-self: flex-end;\n  max-width: 88%;\n  margin: 0;\n  padding: 7px 11px;\n  color: var(--accent-fg);\n  background: var(--accent);\n  border-radius: 12px 12px 3px 12px;\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n#jobs article > div {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: baseline;\n  gap: 2px 8px;\n  max-width: 92%;\n  padding: 7px 11px;\n  background: var(--soft);\n  border-radius: 12px 12px 12px 3px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n#jobs strong {\n  font-size: 12px;\n  color: var(--fg);\n}\n#jobs span:empty {\n  display: none;\n}\n#jobs time {\n  font-size: 11px;\n  color: var(--muted);\n}\n#clear {\n  align-self: flex-end;\n  min-height: 24px;\n  margin: 4px 14px 0;\n  padding: 2px 8px;\n  font-size: 12px;\n  color: var(--muted);\n}\n#jobs button {\n  min-height: 24px;\n  margin-left: auto;\n  padding: 1px 6px;\n  font-size: 12px;\n  color: var(--accent);\n}\n#jobs [data-state="queued"] strong,\n#jobs [data-state="active"] strong {\n  color: var(--accent);\n}\n#jobs [data-state="done"] strong {\n  color: var(--ok);\n}\n#jobs [data-state="failed"] strong {\n  color: var(--bad);\n}\n#notice,\n#idle {\n  margin: 8px 16px 0;\n  font-size: 13px;\n  color: var(--muted);\n  overflow-wrap: anywhere;\n}\n#idle {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 6px 8px;\n  margin: 8px 14px 0;\n  padding: 7px 10px;\n  font-size: 12px;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 10%, transparent);\n  border-radius: 8px;\n}\n#idle button {\n  flex: none;\n  min-height: 24px;\n  padding: 2px 8px;\n  font-size: 12px;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 14%, transparent);\n}\n#idle button:hover:enabled {\n  background: color-mix(in srgb, var(--warn) 22%, transparent);\n}\n#notice:empty {\n  display: none;\n}\n#notice[data-warn] {\n  color: var(--bad);\n}\n#draft {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 6px 8px;\n  margin: 8px 14px 0;\n  padding: 7px 10px;\n  font-size: 12px;\n  color: var(--accent);\n  background: var(--accent-soft);\n  border-radius: 8px;\n  overflow-wrap: anywhere;\n}\n#draft a {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  border-radius: 6px;\n  text-decoration: none;\n  min-height: 24px;\n  padding: 2px 8px;\n  font-size: 12px;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 14%, transparent);\n}\n#draft a[hidden] {\n  display: none;\n}\n#draft a:hover {\n  background: color-mix(in srgb, var(--accent) 22%, transparent);\n}\n#info {\n  position: sticky;\n  top: 0;\n  z-index: 1;\n  padding-top: 2px;\n  background: var(--bg);\n}\n\n/* Composer */\n#composer {\n  flex: none;\n  margin: 10px 14px 13px;\n  padding: 9px;\n  border: 1px solid var(--line);\n  background: var(--soft);\n  border-radius: 14px;\n}\n#composer:focus-within {\n  border-color: var(--accent);\n  box-shadow: 0 0 0 3px #7355ff1a;\n}\n#changes {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 5px;\n  margin-bottom: 6px;\n}\n#changes:empty {\n  display: none;\n}\n.chip {\n  min-height: 24px;\n  max-width: 100%;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  padding: 3px 8px;\n  font:\n    12px ui-monospace,\n    "Cascadia Code",\n    Menlo,\n    monospace;\n  color: var(--accent);\n  background: var(--accent-soft);\n  border-radius: 6px;\n}\n.chip::after {\n  content: "×";\n  margin-left: 6px;\n  font-family: system-ui;\n}\ntextarea {\n  width: 100%;\n  display: block;\n  resize: none;\n  font-size: 15px;\n  padding: 4px 6px;\n  field-sizing: content;\n  min-height: 48px;\n  max-height: 160px;\n  outline: none;\n}\ntextarea:focus-visible {\n  outline: 1px solid transparent;\n}\n@media (forced-colors: active) {\n  textarea:focus-visible {\n    outline: 2px solid Highlight;\n  }\n}\nfooter {\n  margin-top: 5px;\n  color: var(--muted);\n}\nfooter small {\n  padding-left: 6px;\n  font-size: 12px;\n}\n#send {\n  margin-left: auto;\n  background: var(--accent);\n  color: var(--accent-fg);\n  padding: 9px 13px;\n  border-radius: 9px;\n}\n#send:hover:enabled {\n  background: var(--accent);\n  filter: brightness(0.92);\n}\n\n@media (max-width: 495px) {\n  section {\n    max-height: 60dvh;\n  }\n  header {\n    padding: 12px;\n  }\n  nav {\n    margin: 0 10px 12px;\n  }\n  nav button {\n    font-size: 13px;\n  }\n  #scroll {\n    padding: 0 12px;\n  }\n  .row {\n    flex-wrap: wrap;\n  }\n  #composer {\n    margin: 8px 10px 10px;\n  }\n  footer small,\n  #expand {\n    display: none;\n  }\n  #info {\n    flex-wrap: wrap;\n  }\n}\n@media (max-width: 365px) {\n  nav svg {\n    display: none;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  * {\n    transition: none !important;\n  }\n}\n#scroll:has(#edit:not([hidden])) {\n  min-height: 112px;\n}\n';
 
   // src/inspector/panel.html
   var panel_default2 = '<div id="marks"></div>\n<div id="cropBox" hidden></div>\n<section aria-label="Midas">\n  <header title="{{move}}">\n    <span\n      id="grip"\n      tabindex="0"\n      role="application"\n      aria-roledescription="{{gripRole}}"\n      aria-label="{{grip}}"\n      title="{{gripHint}}"\n    ></span\n    ><b\n      ><svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M3 3l18 10-8 1-4 7Z" /></svg\n      >Midas</b\n    ><small id="status" role="status"></small\n    ><button id="expand" title="{{widen}}" aria-label="{{widen}}">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6" />\n      </svg></button\n    ><button\n      id="fold"\n      aria-label="{{fold}}"\n      title="{{fold}}"\n      aria-expanded="true"\n    >\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M5 12h14" />\n        <path class="plus" d="M12 5v14" />\n      </svg>\n    </button>\n  </header>\n  <nav>\n    <button id="browse" title="Alt + N" aria-pressed="false">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path\n          d="M8 10V5a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a8 8 0 0 1-14 5l-4-7a2 2 0 0 1 3-2l3 3Z"\n        /></svg\n      >{{browse}}</button\n    ><button id="pick" class="on" title="{{pickTitle}}" aria-pressed="true">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M4 3l16 10-7 1-4 7Z" /></svg\n      >{{inspect}}</button\n    ><button id="crop" title="Alt + R" aria-pressed="false">\n      <svg aria-hidden="true" viewBox="0 0 24 24">\n        <path d="M3 7h14v14M7 3v14h14" /></svg\n      >{{crop}}\n    </button>\n  </nav>\n  <div id="body">\n    <div id="scroll">\n      <p id="info">{{idle}}</p>\n      <div id="edit" hidden>\n        <div class="row">\n          <button id="parent" title="{{parentTitle}}">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M6 8l6-5 6 5M12 3v12q0 4 4 4h4" /></svg\n            >{{parent}}</button\n          ><select aria-label="{{scope}}" id="scope">\n            <option value="instance">{{instance}}</option>\n            <option value="shared">{{shared}}</option>\n          </select>\n          <button id="undo" aria-label="{{undo}}" title="{{undo}} · Ctrl + Z">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M9 5 3 11l6 6M3 11h11q7 0 7 8" />\n            </svg></button\n          ><button\n            id="redo"\n            aria-label="{{redo}}"\n            title="{{redo}} · Ctrl + Shift + Z"\n          >\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M15 5l6 6-6 6M21 11H10q-7 0-7 8" />\n            </svg></button\n          ><button\n            id="compare"\n            aria-pressed="false"\n            title="{{before}}"\n            aria-label="{{before}}"\n          >\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />\n              <circle cx="12" cy="12" r="3" />\n            </svg>\n          </button>\n        </div>\n        <div id="fields"></div>\n        <details id="context">\n          <summary>{{details}}</summary>\n          <button id="save">\n            <svg aria-hidden="true" viewBox="0 0 24 24">\n              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg\n            >{{export}}\n          </button>\n          <pre></pre>\n        </details>\n      </div>\n    </div>\n    <div id="jobs"></div>\n    <button id="clear" title="{{clearHint}}" hidden>{{clearFinished}}</button>\n    <p id="idle" role="status" hidden></p>\n    <p id="notice" role="status"></p>\n    <p id="draft" role="status" hidden></p>\n    <div id="composer">\n      <div id="changes"></div>\n      <textarea\n        id="prompt"\n        rows="2"\n        maxlength="4000"\n        aria-label="{{request}}"\n        placeholder="{{placeholderPage}}"\n      ></textarea>\n      <footer>\n        <small>{{hint}}</small\n        ><button id="send" title="Ctrl + Enter">\n          {{send}}\n          <svg aria-hidden="true" viewBox="0 0 24 24">\n            <path d="M12 20V4m-7 7 7-7 7 7" />\n          </svg>\n        </button>\n      </footer>\n    </div>\n  </div>\n</section>\n';
@@ -690,6 +694,11 @@
       if (mode === "crop" && value !== "crop")
         $("info").textContent = selection().length ? t("selected", selection().length) : t("idle");
       mode = value;
+      if (mode !== "crop")
+        try {
+          sessionStorage.setItem("midas:mode", mode);
+        } catch {
+        }
       start = hover = null;
       $("cropBox").hidden = true;
       for (const k of ["pick", "browse", "crop"]) {
@@ -828,7 +837,8 @@
         ));
         if (e.key === "Escape" && !inPanel) {
           if (mode === "crop") setMode("pick");
-          else if (selection().length) select([]);
+          else if (mode !== "browse" && !inEditable && selection().length)
+            select([]);
           return;
         }
         const plainAlt = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
@@ -880,7 +890,13 @@
       },
       true
     );
-    paint();
+    let savedMode;
+    try {
+      savedMode = sessionStorage.getItem("midas:mode");
+    } catch {
+    }
+    if (savedMode === "browse") setMode("browse");
+    else paint();
     return { schedule };
   }
 
@@ -1018,6 +1034,83 @@
     return inputs;
   }
 
+  // src/inspector/problems.js
+  var pending = [];
+  function add(kind, message) {
+    message = String(message).slice(0, 600);
+    if (pending.some((p) => p.kind === kind && p.message === message)) return;
+    if (pending.length >= 50) {
+      const noise = pending.findIndex((p) => p.kind !== "page");
+      pending.splice(Math.max(0, noise), 1);
+    }
+    pending.push({ kind, message });
+  }
+  var text = (v) => {
+    try {
+      if (v instanceof Error)
+        return v.name + ": " + v.message + "\n" + String(v.stack).split("\n").filter((l) => /:\d+:\d+/.test(l)).slice(0, 4).join("\n");
+      if (typeof v !== "object" || v === null) return String(v);
+      let budget = 40;
+      return JSON.stringify(v, (_, x) => budget-- > 0 ? x : void 0).slice(
+        0,
+        300
+      );
+    } catch {
+      return Object.prototype.toString.call(v);
+    }
+  };
+  var local = /^(localhost|127\.0\.0\.1|\[::1\])$/;
+  var handlers = {
+    error: (e) => {
+      if (e.message) add("page", e.error ? text(e.error) : e.message);
+    },
+    rejection: (reason) => add("page", "Unhandled rejection: " + text(reason)),
+    console: (args) => {
+      const rest = args.slice(1);
+      const head = typeof args[0] === "string" ? args[0].replace(
+        /%[sdifoOc]/g,
+        (m) => rest.length ? m === "%c" ? (rest.shift(), "") : text(rest.shift()) : m
+      ) : text(args[0]);
+      add("console", [head, ...rest.map(text)].join(" "));
+    }
+  };
+  var probing = /* @__PURE__ */ new Set();
+  var probe = "/?midas-probe";
+  async function checkServer(origin) {
+    if (probing.has(origin)) return;
+    probing.add(origin);
+    try {
+      await fetch(origin + probe, { method: "HEAD", mode: "no-cors" });
+    } catch {
+      add("http", "nothing answers at " + origin + " (server down?)");
+    }
+    probing.delete(origin);
+  }
+  function watchProblems() {
+    const early = window.__midasEarly;
+    if (early) {
+      early.add = (kind, value) => handlers[kind](value);
+      for (const [kind, value] of early.queue.splice(0)) handlers[kind](value);
+    }
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          const url = new URL(e.name);
+          if (!/^https?:$/.test(url.protocol) || url.origin === location.origin || e.name.endsWith(probe))
+            continue;
+          const where = url.origin + url.pathname;
+          if (e.responseStatus >= 400)
+            add("http", where + " " + e.responseStatus);
+          else if (e.responseStatus === 0 && ["fetch", "xmlhttprequest"].includes(e.initiatorType) && local.test(url.hostname))
+            checkServer(url.origin);
+        }
+      }).observe({ type: "resource", buffered: true });
+    } catch {
+    }
+  }
+  var takeProblems = () => pending.splice(0, 10);
+  var returnProblems = (list) => pending.unshift(...list);
+
   // src/inspector/connection.js
   var IDLE_MS = 15e3;
   var CLOSED_AFTER = 3;
@@ -1063,6 +1156,7 @@
     }
     async function rpc(message) {
       let res;
+      const problems = takeProblems();
       try {
         res = await fetch("/__midas", {
           method: "POST",
@@ -1070,10 +1164,13 @@
             "Content-Type": "application/json",
             Authorization: "Bearer " + token
           },
-          body: JSON.stringify(message),
+          body: JSON.stringify(
+            problems.length ? { ...message, problems } : message
+          ),
           signal: AbortSignal.timeout(4e3)
         });
       } catch {
+        returnProblems(problems);
         const err = Error(t("unreachable"));
         err.isConnectivity = true;
         throw err;
@@ -1083,6 +1180,7 @@
         throw Error(t("endedHint"));
       }
       if (!res.ok) {
+        if (res.status === 413 || res.status === 429) returnProblems(problems);
         let msg;
         try {
           const body = await res.json();
@@ -1098,7 +1196,7 @@
         if (Number.isFinite(nextNum))
           handleRev(nextNum, res.headers.get("x-midas-kind"));
       }
-      const { jobs, draft, agent } = await res.json();
+      const { jobs, draft, review, agent } = await res.json();
       const agentState = agent === "waiting" || agent === "busy" || agent === "idle" ? agent : jobs.some((j) => j.status === "active") ? "busy" : "idle";
       failures = 0;
       if (connError && $("notice").textContent === connError) {
@@ -1116,7 +1214,7 @@
       idle(jobs, agentState);
       render(jobs);
       onJobs?.(jobs);
-      drafted(draft);
+      drafted(draft, review);
     }
     const list = $("jobs");
     let pinned = true;
@@ -1138,7 +1236,7 @@
         if (thread.hidden.includes(j.id)) continue;
         let view = rendered.get(j.id);
         if (!view) {
-          const item = document.createElement("article"), prompt = document.createElement("p"), reply = document.createElement("div"), state = document.createElement("strong"), time = document.createElement("time"), text = document.createElement("span"), cancel = document.createElement("button");
+          const item = document.createElement("article"), prompt = document.createElement("p"), reply = document.createElement("div"), state = document.createElement("strong"), time = document.createElement("time"), text2 = document.createElement("span"), cancel = document.createElement("button");
           if (!thread.at[j.id]) {
             thread.at[j.id] = Date.now();
             fresh = true;
@@ -1153,10 +1251,10 @@
           cancel.textContent = t("cancel");
           cancel.onclick = () => rpc({ action: "cancel", id: j.id }).catch(error);
           reply.setAttribute("role", "status");
-          reply.append(state, time, text, cancel);
+          reply.append(state, time, text2, cancel);
           item.append(prompt, reply);
           list.append(item);
-          view = { item, state, text, cancel };
+          view = { item, state, text: text2, cancel };
           rendered.set(j.id, view);
         }
         if (view.item.dataset.state !== j.status) {
@@ -1179,15 +1277,15 @@
       btn.type = "button";
       btn.textContent = t(labelKey);
       btn.onclick = async () => {
-        const text = t(textKey);
+        const text2 = t(textKey);
         let ok = false;
         try {
-          await navigator.clipboard.writeText(text);
+          await navigator.clipboard.writeText(text2);
           ok = true;
         } catch {
           try {
             const tmp = document.createElement("textarea");
-            tmp.value = text;
+            tmp.value = text2;
             tmp.setAttribute("readonly", "");
             tmp.style.position = "fixed";
             tmp.style.opacity = "0";
@@ -1211,12 +1309,15 @@
     }
     const draftEl = $("draft");
     const draftText = document.createElement("span");
-    draftEl.replaceChildren(
-      draftText,
-      makeCopyButton("copyApply", "applyPrompt")
-    );
-    function drafted(count) {
+    const reviewLink = document.createElement("a");
+    reviewLink.target = "_blank";
+    reviewLink.rel = "noopener";
+    reviewLink.textContent = t("reviewApply");
+    draftEl.replaceChildren(draftText, reviewLink);
+    function drafted(count, review) {
       draftEl.hidden = !count;
+      reviewLink.hidden = !review;
+      if (review && reviewLink.href !== review) reviewLink.href = review;
       draftText.textContent = count ? t(count === 1 ? "draftOne" : "draftMany", count) : "";
     }
     const idleEl = $("idle");
@@ -1234,6 +1335,9 @@
       idleText.textContent = stale ? t("agentIdle") : "";
     }
     function hotSwapCss(nextRev) {
+      for (const sheet of document.styleSheets)
+        if (sheet.ownerNode?.localName === "style" && [...sheet.cssRules].some((r) => r instanceof CSSImportRule))
+          return false;
       let swapped = 0;
       for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) {
         const href = link.getAttribute("href");
@@ -1259,8 +1363,15 @@
       lastRev = nextRev;
       if (kind === "css" && consecutive && hotSwapCss(nextRev)) return;
       reloading = true;
-      location.reload();
+      const latest = Date.now() + 5e3;
+      (function reload() {
+        const wait = Math.min(typedAt + 1e3, latest) - Date.now();
+        if (wait > 0) setTimeout(reload, wait);
+        else location.reload();
+      })();
     }
+    let typedAt = 0;
+    $("prompt").addEventListener("input", () => typedAt = Date.now());
     async function watchEvents() {
       if (closed || reloading) return;
       sseAbort?.abort();
@@ -1311,6 +1422,7 @@
       closed = true;
       sseAbort?.abort();
       clearTimeout(sseTimer);
+      document.removeEventListener("visibilitychange", stream);
       for (const stop of timers) stop();
       actionError = connError = "";
       status("ended");
@@ -1347,8 +1459,17 @@
         if (!closed) setTimeout(loop, live ? 400 : 2e3);
       });
     }
+    function stream() {
+      if (document.hidden) {
+        sseAbort?.abort();
+        clearTimeout(sseTimer);
+      } else watchEvents();
+    }
     function start() {
-      watchEvents();
+      if (window.top === window) {
+        stream();
+        document.addEventListener("visibilitychange", stream);
+      }
       loop();
     }
     return { rpc, error, start };
@@ -1380,6 +1501,31 @@
     }
     ui.innerHTML = (hasAdopted ? "" : "<style>" + panel_default + "</style>") + localize(panel_default2);
     const $ = (id) => ui.getElementById(id), panel = ui.querySelector("section");
+    for (const type of [
+      "keydown",
+      "keyup",
+      "keypress",
+      "beforeinput",
+      "input",
+      "change",
+      "paste",
+      "copy",
+      "cut",
+      "pointerdown",
+      "pointerup",
+      "pointermove",
+      "mousedown",
+      "mouseup",
+      "mousemove",
+      "click",
+      "dblclick",
+      "contextmenu",
+      "touchstart",
+      "touchend",
+      "focusin",
+      "focusout"
+    ])
+      host.addEventListener(type, (e) => e.stopPropagation());
     let items = [], original = [], changes = {}, undo = [], redo = [], before = false, restore = [], typing = false, pause;
     function commit() {
       typing = false;
@@ -1715,6 +1861,7 @@
       }
     };
     if (token) {
+      watchProblems();
       $("send").disabled = false;
       if (document.readyState === "complete") restoreDraft();
       else window.addEventListener("load", () => restoreDraft(), { once: true });

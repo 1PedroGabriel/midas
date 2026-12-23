@@ -105,8 +105,8 @@ For plain folders with `index.html`/`index.htm` **and** any web project whose `p
 1. Open the project folder in your agent and ask: **"Open Midas and wait for visual edits."**
 2. Midas creates an isolated draft in `.midas-drafts/`, starts your dev server inside it (or serves static HTML), proxies it on `127.0.0.1` with live updates (native HMR or SSE/hot CSS reload), and opens your browser.
 3. Send requests from the browser (steps below). The agent edits only `.midas-drafts/`, never your originals.
-4. When you are happy with the preview, the panel shows `"N files changed in the draft · ask your agent to apply them"` with a **Copy 'apply'** button. Click it and paste **apply** in chat (or just type it).
-5. The agent reviews the changed files and unified diff, and writes them in one batch; your agent client asks you to approve `apply_design`. Unapplied drafts resume in the next session.
+4. When you are happy with the preview, click **Review and apply** in the panel. A new tab shows the full diff.
+5. Press **Apply to project** there, and the files are written in one batch. You can also ask the agent in the chat to apply. Unapplied drafts resume in the next session.
 
 ### Workflow B — External dev server (proxy mode, no draft)
 
@@ -131,7 +131,7 @@ If your dev server is already running (or uses a custom setup outside Midas):
 
 - **Proxy URL rejected:** pass the root local `http://` origin only (`localhost`, `127.0.0.1`, or `[::1]`, e.g. `http://127.0.0.1:3000`) — no `https://`, path, query string, or credentials.
 - **Panel missing in proxy mode:** a strict Content Security Policy (CSP) that allows only nonce scripts blocks the injected `/__midas/overlay.js`.
-- **Agent stopped listening:** each wait lasts up to 25 seconds. If a request stays unclaimed for 15 seconds, the panel warns you — ask the agent in the same conversation to resume Midas (queued requests remain).
+- **Agent stopped listening:** the agent listens until you interrupt it (for example with `Esc`) or close it. If a request stays unclaimed for 15 seconds, the panel warns you; any message in the same conversation resumes it, and queued requests remain.
 - **`Scope: All matching` applies to one selection only:** it requires a detected `source` coordinate (static HTML or framework dev metadata). When none is present, the panel shows a notice and scopes to the current selection.
 - **Config or launch issues:** run `npx -y midas-ui doctor` and include its output in a [bug report](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Set `DEBUG=midas` for stack traces.
 
@@ -165,8 +165,9 @@ On macOS, Alt is the Option key. Give repeated items a unique `data-record-id` s
 
 ## Drafts and safety
 
-- **Drafts.** When Midas serves a static HTML folder, the agent edits a working copy in `.midas-drafts/` (ignored by git). The panel shows "N files changed in the draft · ask your agent to apply". Say **apply** in chat: the agent reviews the changed files and writes them in one batch, which your agent client asks you to approve. A file changed outside the draft blocks the apply instead of being overwritten. Unapplied drafts resume in the next session.
+- **Drafts.** When Midas serves a static HTML folder, the agent edits a working copy in `.midas-drafts/` (ignored by git). **Review and apply** in the panel opens the diff on a page of its own, which scripts of your app can neither read nor click. The files are written only when you press the button there, or when you ask the agent in chat and approve it. A file changed outside the draft blocks the apply instead of being overwritten. Unapplied drafts resume in the next session.
 - **Cancelling.** Cancelling a request the agent already started restores the draft to how it was when the agent picked it up, including edits you made by hand meanwhile. The undone versions are copied to `.midas-drafts/cancelled/` first; a later cancel overwrites the copy of the same file. The agent has to revert its own edits when there is no draft, when two requests were in progress at once, or when the original file changed meanwhile.
+- **More than design.** With each request the agent also gets page errors, failed HTTP requests and the dev server output, so it can fix a broken API or a stopped service with its usual tools and permissions.
 - **Proxied apps** have no draft: your dev server serves the originals, so edits go straight to your project, as with any agent edit. Use git to review them.
 - **Local only.** The preview listens on `127.0.0.1`, validates `Host` and `Origin` headers on proxied HTTP and WebSocket upgrades, and accepts queue requests only from its own page with a per-session token. The browser can queue requests and read their status; it cannot run commands. Page content is passed to the agent as untrusted data. See [SECURITY.md](SECURITY.md).
 - **No telemetry.** Midas sends nothing anywhere.

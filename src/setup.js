@@ -9,7 +9,7 @@ import {
 } from "node:path";
 import { homedir } from "node:os";
 import { parse, modify, applyEdits } from "jsonc-parser";
-import { parse as toml } from "smol-toml";
+import { parse as toml, stringify } from "smol-toml";
 import { isDeepStrictEqual as equal } from "node:util";
 const project = process.argv.includes("--project");
 const root = project ? process.cwd() : homedir(),
@@ -18,18 +18,36 @@ const root = project ? process.cwd() : homedir(),
 const name = "midas",
   runtime = join(import.meta.dirname, "server.js");
 const server = { command: "node", args: [runtime] };
+// wait_for_request blocks until the user sends something (see wait.js).
+const toolTimeout = 3600;
+const timeoutKey = (file) =>
+  file.endsWith(".toml")
+    ? "tool_timeout_sec"
+    : basename(file) === "mcp_config.json" && "timeoutSeconds";
+// The user's own keys stay, also a timeout that is long enough (negative means none).
+function serverFor(file, found = {}) {
+  const { command, args, tools, ...own } = found;
+  const key = timeoutKey(file),
+    long = own[key] < 0 || own[key] >= toolTimeout;
+  return { ...own, ...server, ...(key && !long && { [key]: toolTimeout }) };
+}
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
+function claudeConfigDir() {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  return dir && isAbsolute(dir) ? dir : undefined;
+}
 const targetsFor = (project) => {
   const root = project ? process.cwd() : homedir();
   const codexHome =
     !project && process.env.CODEX_HOME && isAbsolute(process.env.CODEX_HOME)
       ? process.env.CODEX_HOME
       : join(root, ".codex");
+  const claudeHome = !project && claudeConfigDir();
   return {
     codex: [join(codexHome, "config.toml"), join(root, ".agents")],
     claude: [
-      join(root, project ? ".mcp.json" : ".claude.json"),
-      join(root, ".claude"),
+      join(claudeHome || root, project ? ".mcp.json" : ".claude.json"),
+      claudeHome || join(root, ".claude"),
     ],
     cursor: [join(root, ".cursor", "mcp.json"), join(root, ".cursor")],
     agy: project
@@ -83,6 +101,7 @@ const midasToolNames = new Set([
   "open_design",
   "get_selection",
   "get_pending_requests",
+  "get_diagnostics",
   "wait_for_request",
   "send_feedback",
   "finish_request",
@@ -108,23 +127,14 @@ const isValidMidasTools = (tools) =>
 // node <midas-ui>/cli.js serve ("node"). Anything else belongs to the user.
 function form(entry, isToml = false) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
-  const {
-    type = "stdio",
-    command,
-    args = [],
-    env = {},
-    tools,
-    ...extra
-  } = entry;
+  const { type = "stdio", command, args = [], env = {}, tools } = entry;
   const words = [command, ...(Array.isArray(args) ? args : [null])];
   if (
     type !== "stdio" ||
-    Object.keys(extra).length ||
     (tools !== undefined && (!isToml || !isValidMidasTools(tools))) ||
     !env ||
     typeof env !== "object" ||
     Array.isArray(env) ||
-    Object.keys(env).length ||
     !words.every((w) => typeof w === "string")
   )
     return;
@@ -188,6 +198,8 @@ function strip(text, key) {
   const endMarkerRe = /^[ \t]*# End Midas[ \t]*\r?\n?$/;
   const lines = text.match(/[^\r\n]*(?:\r?\n|$)/g) || [];
   const out = [];
+  // Comments after the table's last key may belong to what follows, so they stay.
+  let held = [];
   let quote = null,
     section = "",
     skippingTable = false,
@@ -242,6 +254,8 @@ function strip(text, key) {
         if (endMarkerRe.test(line)) continue;
       }
       if (anyHeaderRe.test(line)) {
+        out.push(...held);
+        held = [];
         skippingTable = tableRe.test(line);
         if (skippingTable) {
           popMarker();
@@ -251,6 +265,9 @@ function strip(text, key) {
         }
         section = mcpServersRe.test(line) ? "mcp_servers" : "other";
       } else if (skippingTable) {
+        if (/^[ \t]*(#.*)?\r?\n?$/.test(line)) {
+          if (!endMarkerRe.test(line)) held.push(line);
+        } else held = [];
         scanLine(line);
         continue;
       } else if (
@@ -268,7 +285,7 @@ function strip(text, key) {
     if (skippingTable || skippingAssign) continue;
     out.push(line);
   }
-  return out.join("");
+  return [...out, ...held].join("");
 }
 const doctor = cmd === "doctor";
 const plans = [];
@@ -301,6 +318,7 @@ const approvals = [
   "open_design",
   "get_selection",
   "get_pending_requests",
+  "get_diagnostics",
   "wait_for_request",
   "send_feedback",
   "finish_request",
@@ -317,11 +335,22 @@ const approvals = [
       '"\n',
   )
   .join("");
-const block =
+// Keys the user added to the entry, as lines of the managed table.
+const own = (values, prefix = "") =>
+  Object.entries(values)
+    .map(([k, v]) => {
+      const key = prefix + (/^[\w-]+$/.test(k) ? k : JSON.stringify(k));
+      return v && v.constructor === Object
+        ? own(v, key + ".")
+        : key + stringify({ k: v }).trim().slice(1) + "\n";
+    })
+    .join("");
+const block = ({ command, args, ...rest }) =>
   marker +
   '\n[mcp_servers.midas]\ncommand = "node"\nargs = [' +
   JSON.stringify(runtime) +
   "]\n" +
+  own(rest) +
   approvals +
   "# End Midas\n";
 const priorRuntimes = new Map();
@@ -350,17 +379,15 @@ for (const file of configs) {
     }
     const found = toml(next).mcp_servers?.[name];
     const re =
-      /# Midas managed\r?\n\[mcp_servers\.midas\]\r?\ncommand = "node"\r?\nargs = \[.*\]\r?\n(?:tools\.\w+\.approval_mode = "(?:approve|prompt)"\r?\n)*# End Midas\r?\n/;
+      /# Midas managed\r?\n\[mcp_servers\.midas\]\r?\ncommand = "node"\r?\nargs = \[.*\]\r?\n(?:tool_timeout_sec = -?\d+\r?\n)?(?:tools\.\w+\.approval_mode = "(?:approve|prompt)"\r?\n)*# End Midas\r?\n/;
     const marked =
       found &&
       re.test(next) &&
-      equal(
-        { ...found },
-        {
-          command: "node",
-          args: [found.args?.[0]],
-          ...(found.tools && { tools: toml(approvals).tools }),
-        },
+      found.command === "node" &&
+      found.args?.length === 1 &&
+      isValidMidasTools(found.tools ?? {}) &&
+      Object.keys(found).every((k) =>
+        ["command", "args", "tool_timeout_sec", "tools"].includes(k),
       );
     const kind = marked ? "managed" : form(found, true);
     if (found !== undefined && !kind) {
@@ -376,6 +403,13 @@ for (const file of configs) {
         found.args?.find((w) => slash(w).includes("/.midas/runtime/")) ||
           found.args?.[0],
       );
+    const wanted = serverFor(file, found);
+    if (
+      !remove &&
+      found &&
+      equal({ ...found }, { ...wanted, tools: toml(approvals).tools })
+    )
+      continue;
     if (found && !marked) {
       next = strip(next, name);
       if (toml(next).mcp_servers?.[name] !== undefined) {
@@ -386,10 +420,10 @@ for (const file of configs) {
       }
     }
     next = marked
-      ? next.replace(re, () => (remove ? "" : block))
+      ? next.replace(re, () => (remove ? "" : block(wanted)))
       : remove
         ? next
-        : next + (next && !next.endsWith("\n") ? "\n" : "") + block;
+        : next + (next && !next.endsWith("\n") ? "\n" : "") + block(wanted);
     toml(next);
   } else {
     const errors = [],
@@ -426,19 +460,20 @@ for (const file of configs) {
         found.args?.find((w) => slash(w).includes("/.midas/runtime/")) ||
           found.args?.[0],
       );
-    if (remove ? found : !equal(found, server))
+    const wanted = serverFor(file, found);
+    if (remove ? found : !equal(found, wanted))
       next = applyEdits(
         next || "{}",
         modify(
           next || "{}",
           ["mcpServers", name],
-          remove ? undefined : server,
+          remove ? undefined : wanted,
           {
             formattingOptions: { insertSpaces: true, tabSize: 2 },
           },
         ),
       );
-    if (!remove && !equal(parse(next).mcpServers[name], server)) {
+    if (!remove && !equal(parse(next).mcpServers[name], wanted)) {
       const err = Error("Validation failed " + file);
       if (!doctor) throw err;
       fileErrors.set(file, err.message);
@@ -461,8 +496,7 @@ for (const file of configs) {
 const managedRuntimeArg = (found) =>
   found.args?.find((w) => slash(w).includes("/.midas/runtime/")) ||
   found.args?.[0];
-const readPriorRuntime = (file) => {
-  if (priorRuntimes.has(file)) return priorRuntimes.get(file);
+const readEntry = (file) => {
   try {
     if (
       !fs.existsSync(file) ||
@@ -486,12 +520,28 @@ const readPriorRuntime = (file) => {
         return;
       found = data.mcpServers?.[name];
     }
-    if (form(found, isToml) === "managed") return managedRuntimeArg(found);
+    return [form(found, isToml), found];
   } catch {}
+};
+const readPriorRuntime = (file) => {
+  if (priorRuntimes.has(file)) return priorRuntimes.get(file);
+  const [kind, found] = readEntry(file) || [];
+  if (kind === "managed") return managedRuntimeArg(found);
 };
 for (const dir of skillDirs) {
   const file = join(dir, "skills", name, "SKILL.md"),
     old = read(file);
+  // Codex and Antigravity share a project's skill folder: keep it while one still uses it.
+  if (
+    remove &&
+    Object.keys(targets).some(
+      (a) =>
+        !agents.includes(a) &&
+        targets[a][1] === dir &&
+        readEntry(targets[a][0])?.[0],
+    )
+  )
+    continue;
   if (old && old !== skill) {
     // An older skill is ours only when it matches the runtime an agent sharing this skillDir ran before.
     const managed = Object.keys(targets).some((a) => {
@@ -564,7 +614,11 @@ if (cmd === "doctor") {
       else if (
         file.endsWith(".toml")
           ? stale(file)
-          : resolve(runtimeArg) !== resolve(runtime)
+          : resolve(runtimeArg) !== resolve(runtime) ||
+            // wait.js counts on this timeout.
+            (timeoutKey(file) &&
+              found[timeoutKey(file)] !==
+                serverFor(file, found)[timeoutKey(file)])
       )
         say("FAIL", a, `outdated midas entry in ${file}. ${fix("update")}`);
       else say("ok", a, `managed entry in ${file}`);
@@ -592,6 +646,9 @@ if (cmd === "doctor") {
   );
   if (problems) process.exitCode = 1;
 } else {
+  // Skills first: if a config then fails, its old entry still proves the skill is ours.
+  const isSkill = ([file]) => basename(file) === "SKILL.md";
+  plans.sort((a, b) => isSkill(b) - isSkill(a));
   for (const [file, content, previous] of plans) {
     if (read(file) !== previous)
       throw Error(
@@ -748,7 +805,7 @@ function claudePlugin() {
       return;
     }
   };
-  const claudeDir = join(homedir(), ".claude");
+  const claudeDir = claudeConfigDir() || join(homedir(), ".claude");
   const pluginsDir = join(claudeDir, "plugins");
   if (isSymlink(claudeDir) || isSymlink(pluginsDir)) return;
   const plugins = readJson(join(pluginsDir, "installed_plugins.json"))?.plugins;

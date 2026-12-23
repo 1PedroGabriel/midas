@@ -11,6 +11,7 @@ import { build } from "vite";
 import { execFileSync } from "node:child_process";
 import { Queue } from "../src/queue.js";
 import { instrumentHtml } from "../src/instrument.js";
+import { waitSeconds } from "../src/wait.js";
 import { createHost, inject, isFullDocument, loopback } from "../src/host.js";
 import { toHex } from "../src/inspector/fields.js";
 import {
@@ -22,7 +23,7 @@ import {
   hasDevScript,
   detectPackageManager,
   stripAnsi,
-  parseLocalUrl,
+  localUrls,
   startDevServer,
 } from "../src/runner.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -546,14 +547,10 @@ test("proxy enforces Host/Origin/CSWSH, preserves Referer query, skips fragments
       const broken = await get("/broken");
       assert.equal(broken.status, 200);
       assert.equal(await broken.text(), "not gzip");
+      assert((await (await get("/zipped")).text()).includes("<body>z<script"));
+      assert((await (await get("/brotli")).text()).includes("<body>b<script"));
       assert(
-        (await (await get("/zipped")).text()).startsWith("<body>z<script"),
-      );
-      assert(
-        (await (await get("/brotli")).text()).startsWith("<body>b<script"),
-      );
-      assert(
-        (await (await get("/deflated")).text()).startsWith("<body>d<script"),
+        (await (await get("/deflated")).text()).includes("<body>d<script"),
       );
     });
     const wsHost = await createHost({
@@ -657,7 +654,7 @@ test("MCP server is usable from instructions and tool metadata alone", async () 
     assert.match(instructions, /open_design/);
     assert.match(instructions, /wait_for_request/);
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 9);
+    assert.equal(tools.length, 10);
     // Agent-facing text stays framework-neutral.
     assert.doesNotMatch(instructions + JSON.stringify(tools), /vite/i);
     for (const t of tools) {
@@ -670,13 +667,14 @@ test("MCP server is usable from instructions and tool metadata alone", async () 
     for (const name of [
       "get_selection",
       "get_pending_requests",
+      "get_diagnostics",
       "review_design",
     ])
       assert.equal(byName[name].annotations.readOnlyHint, true, name);
     assert.equal(byName.apply_design.annotations.destructiveHint, true);
     const seconds = byName.wait_for_request.inputSchema.properties.seconds;
-    assert.equal(seconds.default, 25);
-    assert.equal(seconds.maximum, 25);
+    assert.equal(seconds.default, undefined);
+    assert.equal(seconds.maximum, 1800);
     assert((await client.callTool({ name: "get_selection" })).isError);
     assert.deepEqual(
       JSON.parse(
@@ -781,12 +779,6 @@ test("MCP server is usable from instructions and tool metadata alone", async () 
     const rev = JSON.parse(
       (await client.callTool({ name: "review_design" })).content[0].text,
     ).revision;
-    const blocked = await client.callTool({
-      name: "apply_design",
-      arguments: { revision: rev },
-    });
-    assert(blocked.isError);
-    assert.match(blocked.content[0].text, /Finish pending edits/);
     const claimed = JSON.parse(
       (
         await client.callTool({
@@ -796,6 +788,12 @@ test("MCP server is usable from instructions and tool metadata alone", async () 
       ).content[0].text,
     );
     assert.equal(claimed.id, reqId);
+    const blocked = await client.callTool({
+      name: "apply_design",
+      arguments: { revision: rev },
+    });
+    assert(blocked.isError);
+    assert.match(blocked.content[0].text, /Finish pending edits/);
     await client.callTool({
       name: "finish_request",
       arguments: { id: reqId, feedback: "Could not edit", success: false },
@@ -878,18 +876,29 @@ test("draft excludes secrets, keeps nested src/dist, locks concurrent sessions, 
     fs.mkdirSync(join(d.root, "freshdir", "sub"), { recursive: true });
     fs.writeFileSync(join(d.root, "freshdir", "sub", "f.css"), "f{}");
     fs.rmSync(join(d.root, "blocker"));
-    fs.mkdirSync(join(d.root, "blocker"));
-    fs.writeFileSync(join(d.root, "blocker", "new.css"), "x{}");
+    const kept = fs.readFileSync(join(project, "blocker"), "utf8");
+    // The last write fails because the project has a file where the draft has a folder.
+    fs.mkdirSync(join(d.root, "zdir"));
+    fs.writeFileSync(join(d.root, "zdir", "new.css"), "x{}");
+    fs.writeFileSync(join(project, "zdir"), "not a dir");
     const rev = d.review().revision;
     assert.throws(() => d.apply(rev));
     assert.equal(fs.readFileSync(join(project, "a.css"), "utf8"), "a{}");
     assert(!fs.existsSync(join(project, "freshdir")));
+    assert.equal(fs.readFileSync(join(project, "blocker"), "utf8"), kept);
+    fs.rmSync(join(project, "zdir"));
+    fs.rmSync(join(d.root, "zdir"), { recursive: true, force: true });
     fs.rmSync(join(d.root, "freshdir"), { recursive: true, force: true });
-    fs.rmSync(join(d.root, "blocker"), { recursive: true, force: true });
-    fs.writeFileSync(join(d.root, "blocker"), "not a dir");
+    fs.writeFileSync(join(d.root, "blocker"), kept);
     fs.rmSync(join(d.root, "a.css"));
     const delRev = d.review().revision;
-    assert.throws(() => d.apply(delRev), /File deletion unsupported/);
+    fs.writeFileSync(join(project, "a.css"), "a{margin:0}");
+    assert.throws(() => d.apply(delRev), /Project conflict/);
+    fs.writeFileSync(join(project, "a.css"), "a{}");
+    assert.match(d.diff(), /-a\{\}/);
+    assert.deepEqual(d.apply(delRev), { applied: ["a.css"] });
+    assert(!fs.existsSync(join(project, "a.css")));
+    assert.deepEqual(d.review().files, []);
     fs.writeFileSync(join(d.root, "a.css"), "a{}");
     const linkTarget = fs.mkdtempSync(join(os.tmpdir(), "midas-link-"));
     try {
@@ -1015,10 +1024,12 @@ test("runner helpers detect PM/scripts, parse ANSI URLs and surface early exit o
     "http://127.0.0.1:4321",
   );
   assert.equal(
-    parseLocalUrl("Local: \x1b[36mhttp://localhost:5173/\x1b[0m").origin,
-    "http://localhost:5173",
+    localUrls(
+      "api http://127.0.0.1:4000 Local: \x1b[36mhttp://0.0.0.0:5173/\x1b[0m",
+    ).join(),
+    "http://127.0.0.1:4000/,http://localhost:5173/",
   );
-  assert.equal(parseLocalUrl("http://example.com:3000"), null);
+  assert.deepEqual(localUrls("http://example.com:3000"), []);
   const pmDir = fs.mkdtempSync(join(os.tmpdir(), "midas-pm-"));
   try {
     assert.equal(detectPackageManager(pmDir), "npm");
@@ -1295,6 +1306,15 @@ test("cancelling a claimed request restores the draft and keeps earlier edits", 
       "a{color:tan}",
     );
     assert.equal(fs.readFileSync(join(undone, "new.css"), "utf8"), "n{}");
+    // A second cancelled version does not replace the first.
+    const again = await claim();
+    write("a.css", "a{color:pink}");
+    await post({ action: "cancel", id: again });
+    await assert.rejects(call("finish_request", { id: again, feedback: "" }));
+    assert.deepEqual(
+      ["a.css", "a.css.1"].map((f) => fs.readFileSync(join(undone, f), "utf8")),
+      ["a{color:tan}", "a{color:pink}"],
+    );
     assert.equal(read("b.css"), "b{}");
     assert.equal(read("c.css"), "c{}");
     assert(!fs.existsSync(join(draft, "new.css")));
@@ -1311,7 +1331,10 @@ test("cancelling a claimed request restores the draft and keeps earlier edits", 
     assert.equal(read("b.css"), "b{color:tan}");
     // Two requests claimed at once: edits cannot be told apart, so nothing is touched.
     const fourth = await claim();
-    const fifth = await claim();
+    const fifth = await submit();
+    // The open one comes back first, in case its result was lost.
+    assert.equal((await call("wait_for_request", { seconds: 1 })).id, fourth);
+    assert.equal((await call("wait_for_request", { seconds: 1 })).id, fifth);
     write("c.css", "c{color:tan}");
     for (const id of [fourth, fifth]) {
       await post({ action: "cancel", id });
@@ -1321,6 +1344,85 @@ test("cancelling a claimed request restores the draft and keeps earlier edits", 
       );
     }
     assert.equal(read("c.css"), "c{color:tan}");
+    await call("close_design");
+  } finally {
+    await client.close();
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("the wait is long only where the client allows it", () => {
+  const runtime = "C:\\Users\\me\\.midas\\runtime\\ab12\\src\\server.js";
+  assert.equal(waitSeconds("claude-code", "x"), 1800);
+  assert.equal(waitSeconds("codex-mcp-client", runtime), 1800);
+  assert.equal(waitSeconds("codex-mcp-client", "/x/midas-ui/cli.js"), 50);
+  assert.equal(waitSeconds("antigravity-client", runtime), 1800);
+  assert.equal(waitSeconds("antigravity-client", "/x/midas-ui/cli.js"), 150);
+  assert.equal(waitSeconds("cursor-vscode", runtime), 25);
+  assert.equal(waitSeconds(undefined, undefined), 25);
+});
+
+test("backend failures and a dead dev server reach the agent once, without query strings", async () => {
+  const project = fs.mkdtempSync(join(os.tmpdir(), "midas-diag-"));
+  fs.writeFileSync(join(project, ".env"), "DB=secret");
+  fs.writeFileSync(
+    join(project, "server.mjs"),
+    `import http from "node:http";
+http.createServer((req, res) => {
+  if (req.url.startsWith("/api")) {
+    console.error("ECONNREFUSED 127.0.0.1:5432");
+    res.writeHead(500, { "content-type": "application/json" });
+    return res.end('{"error":"database is down"}');
+  }
+  if (req.url === "/crash") { res.end("bye"); return setTimeout(() => process.exit(3), 50); }
+  res.writeHead(200, { "content-type": "text/html" });
+  res.end("<body>ok</body>");
+}).listen(Number(process.env.PORT), "127.0.0.1");\n`,
+  );
+  const client = new Client({ name: "midas-diag-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  const call = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    if (r.isError) throw Error(r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  try {
+    const opened = await call("open_design", {
+      project,
+      command: `"${process.execPath}" server.mjs`,
+      browser: false,
+    });
+    assert.equal(opened.project, resolve(project));
+    assert.deepEqual(opened.notInDraft, [".env"]);
+    assert.deepEqual(await call("wait_for_request", { seconds: 1 }), {
+      status: "idle",
+    });
+    const base = opened.url.split("#")[0];
+    const api = await fetch(base + "api/users?token=secret");
+    assert.equal(api.status, 500);
+    assert.equal(await api.text(), '{"error":"database is down"}');
+    const { context } = await call("wait_for_request", { seconds: 1 });
+    assert.equal(
+      context.problems[0].message,
+      'GET /api/users 500: {"error":"database is down"}',
+    );
+    assert.equal(context.devServer.running, true);
+    assert.match(context.devServer.output, /ECONNREFUSED/);
+    assert.equal(
+      (await call("wait_for_request", { seconds: 1 })).context,
+      undefined,
+    );
+    await (await fetch(base + "crash")).text();
+    await new Promise((ok) => setTimeout(ok, 1000));
+    const after = await call("get_diagnostics");
+    assert.equal(after.devServer.running, false);
+    assert.match(after.devServer.restart, /close_design/);
+    assert(after.problems.some((x) => /exited with code 3/.test(x.message)));
     await call("close_design");
   } finally {
     await client.close();
@@ -1395,4 +1497,433 @@ s.listen(Number(process.env.PORT), "127.0.0.1", () => {
     await client.close();
     fs.rmSync(project, { recursive: true, force: true });
   }
+});
+
+// A temp project, optionally a git repository, removed at the end.
+async function withProject(files, run, git = false) {
+  const dir = fs.realpathSync.native(
+    fs.mkdtempSync(join(os.tmpdir(), "midas-case-")),
+  );
+  const at = (...p) => join(dir, ...p);
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(join(at(name), ".."), { recursive: true });
+      fs.writeFileSync(at(name), text);
+    }
+    if (git) execFileSync("git", ["init", "-q"], { cwd: dir });
+    await run(dir, at);
+  } finally {
+    // Windows frees the folder of a killed process a moment later.
+    for (let left = 50; ; left--)
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (e) {
+        if (!left) throw e;
+        await pause(200);
+      }
+  }
+}
+// The real server over stdio, plus the browser side of the bridge.
+async function withMidas(project, run) {
+  const client = new Client({ name: "claude-code", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+      stderr: "ignore",
+    }),
+  );
+  const call = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    if (r.isError) throw Error(r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  const open = async () => {
+    const { url, draft } = await call("open_design", {
+      project,
+      browser: false,
+    });
+    const [base, token] = url.split("#midas=");
+    const post = async (body) =>
+      (
+        await fetch(new URL("/__midas", base), {
+          method: "POST",
+          headers: {
+            origin: new URL(base).origin,
+            authorization: "Bearer " + token,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        })
+      ).json();
+    const submit = async (prompt) => {
+      const id = randomUUID();
+      const selection = {
+        viewport: [1, 1],
+        scroll: [0, 0],
+        items: [],
+        scope: "instance",
+        changes: {},
+      };
+      await post({ action: "submit", id, prompt, selection });
+      return id;
+    };
+    return { base, draft, post, submit };
+  };
+  try {
+    await run(call, open);
+  } finally {
+    await client.close();
+  }
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("apply deletes only what the draft deleted, and a failed apply restores everything", async () => {
+  await withProject(
+    { "theme.js": "old", "b/x.js": "x", "z.txt": "z", "q.sql": "-- a\n-- b\n" },
+    (dir, at) => {
+      let d = createDraft(dir);
+      const inDraft = (...p) => join(d.root, ...p);
+      // File to folder, folder to file, and a target that cannot be written.
+      fs.rmSync(inDraft("theme.js"));
+      fs.mkdirSync(inDraft("theme.js"));
+      fs.writeFileSync(inDraft("theme.js", "index.js"), "new");
+      fs.rmSync(inDraft("b"), { recursive: true });
+      fs.writeFileSync(inDraft("b"), "now a file");
+      fs.mkdirSync(inDraft("zz"));
+      fs.writeFileSync(inDraft("zz", "n.js"), "n");
+      fs.writeFileSync(inDraft("q.sql"), "-- a\n");
+      assert.match(d.diff(), /^--- b$/m);
+      fs.writeFileSync(at("zz"), "in the way");
+      assert.throws(() => d.apply(d.review().revision), /Not a directory/);
+      assert.equal(fs.readFileSync(at("theme.js"), "utf8"), "old");
+      assert.equal(fs.readFileSync(at("b/x.js"), "utf8"), "x");
+      fs.rmSync(at("zz"));
+      d.apply(d.review().revision);
+      assert.equal(fs.readFileSync(at("theme.js/index.js"), "utf8"), "new");
+      assert.equal(fs.readFileSync(at("b"), "utf8"), "now a file");
+      d.close();
+      // A folder the user replaced by a file does not block the next session.
+      d = createDraft(dir);
+      fs.writeFileSync(inDraft("z.txt"), "edited");
+      d.close();
+      fs.rmSync(at("theme.js"), { recursive: true });
+      fs.writeFileSync(at("theme.js"), "file again");
+      d = createDraft(dir);
+      assert.deepEqual(d.review().files, ["z.txt"]);
+      assert.equal(fs.readFileSync(inDraft("theme.js"), "utf8"), "file again");
+      d.close();
+    },
+  );
+  await withProject(
+    {
+      "a.css": "a",
+      "local.db": "data",
+      "Button.js": "b",
+      ".gitignore": "gen/",
+    },
+    (dir, at) => {
+      const git = (...args) => execFileSync("git", args, { cwd: dir });
+      const sameName = fs.existsSync(at("BUTTON.js"));
+      git("add", "-A");
+      // The index can hold a second spelling of one file.
+      if (sameName) {
+        git("config", "core.ignorecase", "false");
+        const sha = git("hash-object", "-w", "Button.js").toString().trim();
+        git("update-index", "--add", "--cacheinfo", `100644,${sha},button.js`);
+      }
+      let d = createDraft(dir);
+      assert.deepEqual(d.review().files, []);
+      // Generated files that git ignores neither show up nor conflict.
+      for (const root of [d.root, dir]) {
+        fs.mkdirSync(join(root, "gen"));
+        fs.writeFileSync(join(root, "gen", "types.ts"), root);
+      }
+      fs.writeFileSync(join(d.root, "a.css"), "edited");
+      assert.deepEqual(d.review().files, ["a.css"]);
+      assert.deepEqual(d.review().ignored, [join("gen", "types.ts")]);
+      // A file that git stops listing was not deleted by the agent.
+      git("rm", "-q", "--cached", "local.db");
+      fs.appendFileSync(at(".gitignore"), "\nlocal.db\n");
+      d.close();
+      d = createDraft(dir);
+      assert.deepEqual(d.review().files, ["a.css"]);
+      if (sameName)
+        fs.renameSync(join(d.root, "Button.js"), join(d.root, "button.js"));
+      d.apply(d.review().revision);
+      assert.equal(fs.readFileSync(at("local.db"), "utf8"), "data");
+      assert.equal(fs.readFileSync(at("a.css"), "utf8"), "edited");
+      const button = sameName ? "button.js" : "Button.js";
+      assert(fs.readdirSync(dir).includes(button));
+      d.close();
+      // A lock from before the last boot names a pid that is someone else's now.
+      fs.mkdirSync(at(".midas-drafts"), { recursive: true });
+      fs.writeFileSync(
+        at(".midas-drafts", "session.lock"),
+        JSON.stringify({ pid: process.ppid, time: 0 }),
+      );
+      createDraft(dir).close();
+    },
+    true,
+  );
+});
+
+test("a cancelled edit is never applied, and the review page reports what it wrote", async () => {
+  await withProject(
+    { "index.html": "<h1>x</h1>", "a.css": "a{}", "b.css": "b{}" },
+    async (dir, at) => {
+      await withMidas(dir, async (call, open) => {
+        const { draft, post, submit } = await open();
+        const { review } = await post({ action: "poll" });
+        const page = async () => (await fetch(review)).text();
+        const apply = async (html) =>
+          fetch(review, {
+            method: "POST",
+            headers: { origin: new URL(review).origin },
+            body: new URLSearchParams({
+              revision: html.match(/value="(\w{64})"/)[1],
+            }),
+          });
+        const id = await submit("x");
+        await call("wait_for_request");
+        fs.writeFileSync(join(draft, "a.css"), "half done");
+        // No button while the agent works.
+        assert.doesNotMatch(await page(), /<button/);
+        await post({ action: "cancel", id });
+        assert.match(await page(), /Nothing to apply/);
+        assert.equal(fs.readFileSync(join(draft, "a.css"), "utf8"), "a{}");
+        assert.equal(
+          (await call("wait_for_request", { seconds: 1 })).status,
+          "idle",
+        );
+        for (const name of ["a.css", "b.css"]) {
+          fs.writeFileSync(join(draft, name), "done");
+          const html = await page();
+          assert.match(await (await apply(html)).text(), /Applied to your/);
+          // A reload shows the result; the old form is refused.
+          assert.match(await page(), /Applied to your project/);
+          assert.equal((await apply(html)).status, 409);
+        }
+        assert.equal(fs.readFileSync(at("a.css"), "utf8"), "done");
+        const told = await call("wait_for_request", { seconds: 1 });
+        assert.deepEqual(told.appliedByUser, ["a.css", "b.css"]);
+        // A cancelled request nobody finished is undone before the next one.
+        const second = await submit("y");
+        await call("wait_for_request");
+        fs.writeFileSync(join(draft, "a.css"), "half done");
+        await post({ action: "cancel", id: second });
+        await submit("z");
+        assert.equal((await call("wait_for_request")).prompt, "z");
+        assert.equal(fs.readFileSync(join(draft, "a.css"), "utf8"), "done");
+      });
+    },
+  );
+});
+
+test("only the newest wait listens, a broken page wakes it, and requests survive a reopen", async () => {
+  await withProject({ "index.html": "<h1>x</h1>" }, async (dir) => {
+    await withMidas(dir, async (call, open) => {
+      let { post, submit } = await open();
+      const older = call("wait_for_request", { seconds: 20 });
+      await pause(200);
+      const newer = call("wait_for_request", { seconds: 20 });
+      assert.equal((await older).status, "replaced");
+      const id = await submit("one");
+      assert.equal((await newer).id, id);
+      await call("finish_request", { id, feedback: "" });
+      const started = Date.now(),
+        idle = call("wait_for_request", { seconds: 20 });
+      await post({
+        action: "poll",
+        problems: [{ kind: "page", message: "ReferenceError: boom" }],
+      });
+      const woken = await idle;
+      assert(Date.now() - started < 5000);
+      assert.equal(woken.status, "idle");
+      assert.equal(woken.context.problems[0].message, "ReferenceError: boom");
+      // Many failures: the page error comes first and nothing is lost silently.
+      for (let i = 0; i < 3; i++)
+        await post({
+          action: "poll",
+          problems: Array.from({ length: 9 }, (_, n) => ({
+            kind: n + i ? "http" : "page",
+            message: "problem " + i + n,
+          })),
+        });
+      const { context } = await call("wait_for_request", { seconds: 1 });
+      assert.equal(context.problems.length, 15);
+      assert.equal(context.problems[0].message, "problem 00");
+      assert.match(context.omitted, /^12 more/);
+      assert.equal((await call("get_diagnostics")).problems.length, 28);
+      await submit("active");
+      await call("wait_for_request");
+      await submit("queued");
+      const closed = await call("close_design");
+      assert.deepEqual(closed.unfinished, ["active", "queued"]);
+      ({ post, submit } = await open());
+      const list = await call("get_pending_requests");
+      assert.deepEqual(
+        list.map((j) => [j.prompt, j.status, Boolean(j.selection)]),
+        [
+          ["active", "queued", true],
+          ["queued", "queued", true],
+        ],
+      );
+    });
+  });
+});
+
+test("the host survives bad requests and leaves the app's own traffic alone", async () => {
+  await withProject(
+    {
+      "index.html": "<!doctype html><html><head></head><body>x</body></html>",
+      "blog/index.html": "<p>b",
+      "old.html": Buffer.from("<head></head><p>a\xe7\xe3o", "latin1"),
+    },
+    async (dir) => {
+      const queue = new Queue();
+      const host = await createHost({ queue, token: "t", root: dir });
+      const get = (p) => fetch(new URL(p, host.url), { redirect: "manual" });
+      try {
+        assert.equal((await get("/%00")).status, 500);
+        assert.equal(
+          (await get("/blog?a=1")).headers.get("location"),
+          "/blog/?a=1",
+        );
+        const old = await get("/old.html");
+        assert.equal(old.headers.get("content-type"), "text/html");
+        const bytes = Buffer.from(await old.arrayBuffer()).toString("latin1");
+        assert(bytes.includes("a\xe7\xe3o"));
+        // Errors are recorded before any script of the page runs.
+        assert.match(
+          await (await get("/")).text(),
+          /<head><script src="\/__midas\/early\.js"><\/script><\/head>/,
+        );
+        assert.match(
+          await (await get("/__midas/early.js")).text(),
+          /rejection/,
+        );
+      } finally {
+        await host.close();
+      }
+      const upstream = http.createServer((req, res) => {
+        if (req.url === "/cut") {
+          res.write("part");
+          setTimeout(() => res.destroy(), 50);
+        } else if (req.url === "/login")
+          res
+            .writeHead(302, {
+              location: `http://localhost:${upstream.address().port}/in`,
+            })
+            .end();
+        else if (req.url === "/sse") {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.flushHeaders();
+        } else if (req.url === "/slow") {
+          res.writeHead(200, { "content-type": "text/html" });
+          res.write('<!doctype html><html><head></head><body>é<script>s="</bo');
+          setTimeout(() => res.write('dy>"</script>loading'), 30);
+          setTimeout(() => res.end("<p>done</body></html>"), 1500);
+        } else res.end("ok");
+      });
+      upstream.on("upgrade", (req, socket) =>
+        socket.write(
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+        ),
+      );
+      await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+      const proxy = await createHost({
+        queue: new Queue(),
+        token: "t",
+        root: dir,
+        upstream: new URL("http://127.0.0.1:" + upstream.address().port),
+      });
+      const via = (p, init) =>
+        fetch(new URL(p, proxy.url), { redirect: "manual", ...init });
+      const { port } = new URL(proxy.url);
+      try {
+        await assert.rejects(via("/cut").then((r) => r.text()));
+        assert.equal((await via("/login")).headers.get("location"), "/in");
+        // A streamed page shows its first part at once and still gets both scripts.
+        const slow = (await via("/slow")).body.pipeThrough(
+          new TextDecoderStream(),
+        );
+        let page = "",
+          firstPart = 0;
+        const begun = Date.now();
+        for await (const part of slow) {
+          page += part;
+          if (!firstPart && page.includes("loading"))
+            firstPart = Date.now() - begun;
+        }
+        assert(firstPart && firstPart < 1000);
+        assert.equal(
+          page,
+          '<!doctype html><html><head><script src="/__midas/early.js"></script></head><body>é<script>s="</body>"</script>loading<p>done<script type="module" src="/__midas/overlay.js"></script></body></html>',
+        );
+        const quiet = await via("/sse", { signal: AbortSignal.timeout(3000) });
+        assert.equal(quiet.status, 200);
+        await quiet.body.cancel();
+        // A form under "Referrer-Policy: no-referrer"; fetch cannot set these headers.
+        const form = (site) =>
+          new Promise((ok, fail) =>
+            http
+              .request(
+                proxy.url,
+                {
+                  method: "POST",
+                  headers: { origin: "null", "sec-fetch-site": site },
+                },
+                (r) => (r.resume(), ok(r.statusCode)),
+              )
+              .on("error", fail)
+              .end(),
+          );
+        assert.equal(await form("same-origin"), 200);
+        assert.equal(await form("cross-site"), 403);
+        // The app's own WebSocket does not turn live reload off; its log does not trigger it.
+        const socket = net.connect(port, "127.0.0.1");
+        socket.write(
+          `GET /chat HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`,
+        );
+        await new Promise((r) => socket.once("data", r));
+        const rev = async () =>
+          Number((await via("/")).headers.get("x-midas-rev"));
+        const start = await rev();
+        fs.writeFileSync(join(dir, "access.log"), "x");
+        fs.writeFileSync(join(dir, "store.json"), "{}");
+        await pause(400);
+        assert.equal(await rev(), start);
+        fs.writeFileSync(join(dir, "index.html"), "<p>new");
+        await pause(400);
+        assert((await rev()) > start);
+        socket.destroy();
+      } finally {
+        await proxy.close();
+        upstream.closeAllConnections();
+        upstream.close();
+      }
+    },
+  );
+});
+
+test("the runner opens the page, not the API that took PORT or was printed first", async () => {
+  await withProject(
+    {
+      "dev.cjs": `const http=require("http");
+http.createServer((q,r)=>r.writeHead(404,{"content-type":"application/json"}).end("{}")).listen(process.env.PORT,"127.0.0.1");
+console.log("proxy /api -> http://localhost:"+process.env.PORT);
+const web=http.createServer((q,r)=>r.writeHead(200,{"content-type":"text/html"}).end("<p>web"));
+setTimeout(()=>web.listen(0,"127.0.0.1",()=>console.log("Local: http://127.0.0.1:"+web.address().port)),600);`,
+    },
+    async (dir) => {
+      const dev = await startDevServer(dir, dir, { command: "node dev.cjs" });
+      try {
+        assert.equal(await (await fetch(dev.url)).text(), "<p>web");
+      } finally {
+        await dev.close();
+      }
+    },
+  );
 });

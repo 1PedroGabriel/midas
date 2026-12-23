@@ -105,8 +105,8 @@ Para pastas com `index.html`/`index.htm` **e** qualquer projeto web cujo `packag
 1. Abra a pasta do projeto no agente e peça: **"Abra o Midas e aguarde edições visuais."**
 2. O Midas cria um rascunho isolado em `.midas-drafts/`, inicia seu servidor de dev dentro dele (ou serve o HTML estático), faz proxy em `127.0.0.1` com atualização ao vivo (HMR nativo ou SSE/troca quente de CSS) e abre o navegador.
 3. Envie pedidos pelo navegador (passos abaixo). O agente edita só `.midas-drafts/`, nunca os originais.
-4. Quando gostar da prévia, o painel mostra `"N arquivos alterados no rascunho · peça ao agente para aplicar"` com o botão **Copiar 'aplicar'**. Clique e cole **aplicar** no chat (ou digite).
-5. O agente revisa os arquivos alterados e o diff unificado e grava tudo em lote; o cliente do agente pede sua aprovação para `apply_design`. Rascunhos não aplicados são retomados na próxima sessão.
+4. Quando gostar da prévia, clique em **Revisar e aplicar** no painel. Uma aba nova mostra o diff completo.
+5. Clique em **Aplicar no projeto** nessa aba, e os arquivos são gravados num lote só. Você também pode pedir ao agente no chat. Rascunhos não aplicados são retomados na próxima sessão.
 
 ### Fluxo B — Servidor de dev externo (modo proxy, sem rascunho)
 
@@ -131,7 +131,7 @@ Se o seu servidor de dev já estiver rodando (ou usar uma configuração própri
 
 - **URL de proxy recusada:** passe só a origem raiz local `http://` (`localhost`, `127.0.0.1` ou `[::1]`, ex.: `http://127.0.0.1:3000`) — sem `https://`, caminho, query string ou credenciais.
 - **Painel não aparece no modo proxy:** uma Content Security Policy (CSP) estrita que permite só scripts com nonce bloqueia o `/__midas/overlay.js` injetado.
-- **O agente parou de escutar:** cada espera dura até 25 segundos. Se um pedido ficar 15 segundos sem ser atendido, o painel avisa — peça ao agente, na mesma conversa, para retomar o Midas (os pedidos na fila continuam lá).
+- **O agente parou de escutar:** o agente escuta até você interromper (por exemplo, com `Esc`) ou fechar. Se um pedido ficar 15 segundos sem ser atendido, o painel avisa; qualquer mensagem na mesma conversa retoma, e os pedidos na fila continuam lá.
 - **`Escopo: Todos iguais` aplica só à seleção atual:** exige uma coordenada `source` detectada (HTML estático ou metadados de dev do framework). Sem ela, o painel avisa e aplica apenas ao item selecionado.
 - **Problemas de configuração ou execução:** rode `npx -y midas-ui doctor` e inclua a saída num [relato de bug](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Defina `DEBUG=midas` para ver stack traces.
 
@@ -165,8 +165,9 @@ No macOS, Alt é a tecla Option. Dê um `data-record-id` único a itens repetido
 
 ## Rascunhos e segurança
 
-- **Rascunhos.** Quando o Midas serve uma pasta de HTML estático, o agente edita uma cópia de trabalho em `.midas-drafts/` (ignorada pelo git). O painel mostra "N arquivos alterados no rascunho · peça ao agente para aplicar". Diga **aplicar** no chat: o agente revisa os arquivos alterados e grava tudo num lote, que o cliente do agente pede para você aprovar. Um arquivo alterado fora do rascunho bloqueia a aplicação em vez de ser sobrescrito. Rascunhos não aplicados são retomados na próxima sessão.
+- **Rascunhos.** Quando o Midas serve uma pasta de HTML estático, o agente edita uma cópia de trabalho em `.midas-drafts/` (ignorada pelo git). **Revisar e aplicar**, no painel, abre o diff numa página própria, que os scripts do seu app não conseguem ler nem clicar. Os arquivos só são gravados quando você clica no botão dessa página, ou quando pede ao agente no chat e aprova. Um arquivo alterado fora do rascunho bloqueia a aplicação em vez de ser sobrescrito. Rascunhos não aplicados são retomados na próxima sessão.
 - **Cancelamento.** Cancelar um pedido que o agente já começou devolve o rascunho a como estava quando o agente o pegou, incluindo edições que você fez à mão nesse meio-tempo. As versões desfeitas são copiadas antes para `.midas-drafts/cancelled/`; um cancelamento posterior sobrescreve a cópia do mesmo arquivo. O agente precisa reverter as próprias edições quando não há rascunho, quando dois pedidos estavam em andamento ao mesmo tempo ou quando o arquivo original mudou nesse meio-tempo.
+- **Além do design.** Junto com cada pedido, o agente recebe os erros da página, as requisições HTTP que falharam e a saída do servidor de dev. Assim ele pode corrigir uma API quebrada ou um serviço parado com as ferramentas e permissões de sempre.
 - **Apps via proxy** não têm rascunho: o seu servidor de dev serve os originais, então as edições vão direto para o projeto, como qualquer edição do agente. Revise com o git.
 - **Só local.** A prévia escuta em `127.0.0.1`, valida os cabeçalhos `Host` e `Origin` em requisições HTTP e upgrades de WebSocket via proxy e só aceita pedidos da fila vindos da própria página com um token por sessão. O navegador pode enfileirar pedidos e ler o status; não pode executar comandos. O conteúdo da página chega ao agente como dado não confiável. Veja o [SECURITY.md](SECURITY.md).
 - **Sem telemetria.** O Midas não envia nada para lugar nenhum.

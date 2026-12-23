@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { join, dirname, relative, resolve, sep } from "node:path";
+import { uptime } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 
@@ -32,7 +33,7 @@ const ignoredRootDirs = new Set([
   ".angular",
 ]);
 const secretFile = (name) =>
-  name.startsWith(".env") ||
+  (name.startsWith(".env") && !/^\.env\.(example|sample)$/.test(name)) ||
   name === ".npmrc" ||
   name === ".netrc" ||
   name === "credentials.json" ||
@@ -45,6 +46,43 @@ const skipped = (key) => {
   return parts.some((n) => ignoredAnywhere.has(n) || secretFile(n));
 };
 const hash = (data) => createHash("sha256").update(data).digest("hex");
+// In chunks: readFileSync refuses files over 2 GiB.
+const chunk = Buffer.allocUnsafe(1 << 20);
+function hashFile(path) {
+  const sum = createHash("sha256"),
+    fd = fs.openSync(path, "r");
+  try {
+    for (let n; (n = fs.readSync(fd, chunk, 0, chunk.length, null));)
+      sum.update(chunk.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return sum.digest("hex");
+}
+// A missing file, also when a parent folder became a file.
+function lstat(path) {
+  try {
+    return fs.lstatSync(path);
+  } catch (e) {
+    if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+  }
+}
+const fail = (code, message, file) =>
+  Object.assign(Error(message), { code, file });
+
+// What the draft lacks: secrets, which the app may need, and build folders kept in git.
+export function omittedFiles(project) {
+  const committed = new Set(
+    (gitFiles(project, [...ignoredRootDirs]) ?? []).map(
+      (f) => f.split("/")[0] + "/",
+    ),
+  );
+  return fs
+    .readdirSync(project, { withFileTypes: true })
+    .filter((e) => e.isFile() && secretFile(e.name))
+    .map((e) => e.name)
+    .concat([...committed]);
+}
 
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -72,15 +110,19 @@ function acquireLock(base) {
       return lockPath;
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      let pid;
+      let pid, time;
       try {
-        pid = JSON.parse(fs.readFileSync(lockPath, "utf8"))?.pid;
+        ({ pid, time } = JSON.parse(fs.readFileSync(lockPath, "utf8")));
       } catch {}
-      if (pidAlive(pid))
+      // After a reboot the pid belongs to some other program.
+      const beforeBoot = time < Date.now() - uptime() * 1000 - 60000;
+      if (!beforeBoot && pidAlive(pid))
         throw Error(
           "Draft session is locked by running process " +
             pid +
-            ". Close the other Midas session first.",
+            ". Close the other Midas session first. If there is none, delete " +
+            lockPath +
+            ".",
         );
       if (attempt === 1)
         throw Error("Draft session is locked by another process.");
@@ -139,11 +181,19 @@ function readBaseline(file) {
 }
 
 // Files git would keep: tracked plus untracked, minus .gitignore. Null outside a work tree.
-function gitFiles(root) {
+function gitFiles(root, paths = []) {
   try {
     return execFileSync(
       "git",
-      ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      [
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+        ...paths,
+      ],
       { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 },
     )
       .toString()
@@ -154,20 +204,47 @@ function gitFiles(root) {
   }
 }
 
+// Which of these files git ignores in the project.
+function gitIgnored(root, keys) {
+  try {
+    return new Set(
+      execFileSync("git", ["check-ignore", "-z", "--stdin"], {
+        cwd: root,
+        input: keys.map((k) => k.replaceAll("\\", "/")).join("\0"),
+        stdio: ["pipe", "pipe", "ignore"],
+        maxBuffer: 1 << 28,
+      })
+        .toString()
+        .split("\0")
+        .filter(Boolean)
+        .map((k) => k.replaceAll("/", sep)),
+    );
+  } catch {
+    // Exit code 1 means none.
+    return new Set();
+  }
+}
+
 // Copying costs per file, so build output and caches must stay out of the draft.
 // Without copyTo it only hashes the project's files.
 function copyProject(root, copyTo) {
   const list = gitFiles(root);
-  if (!list) return scan(root, copyTo, true);
+  // An empty list means that a parent repository ignores this folder.
+  if (!list?.length) return scan(root, copyTo, true);
   const files = new Map(),
-    made = new Set();
+    made = new Set(),
+    realRoot = fs.realpathSync.native(root);
+  files.git = true;
   for (const rel of list) {
     if (skipped(rel)) continue;
     const path = join(root, rel);
     // Deleted-but-tracked entries and symlinks are left out, as in a walk.
     if (!fs.lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-    const key = relative(root, path);
-    files.set(key, hash(fs.readFileSync(path)));
+    // Git can list one file under two spellings; only the name on disk counts.
+    let key = relative(realRoot, fs.realpathSync.native(path));
+    if (key.startsWith("..")) key = relative(root, path);
+    if (files.has(key)) continue;
+    files.set(key, hashFile(path));
     if (!copyTo) continue;
     const target = join(copyTo, key);
     if (!made.has(dirname(target))) {
@@ -201,11 +278,11 @@ function scan(root, copyTo, skipLinks = false, cache = null) {
         if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
           digest = hit.hash;
         } else {
-          digest = hash(fs.readFileSync(path));
+          digest = hashFile(path);
           cache.set(key, { size: st.size, mtimeMs: st.mtimeMs, hash: digest });
         }
       } else {
-        digest = hash(fs.readFileSync(path));
+        digest = hashFile(path);
       }
       files.set(key, digest);
       if (copyTo) {
@@ -239,7 +316,7 @@ export function createDraft(project) {
       fs.unlinkSync(lockPath);
     } catch {}
   };
-  let root, saved, baseline, resumed;
+  let root, saved, baseline, resumed, usesGit;
   try {
     // A stable path keeps drafts clean across sessions, and its saved baseline
     // (or a fallback session-* baseline) lets a closed or killed session resume pending edits.
@@ -285,6 +362,7 @@ export function createDraft(project) {
         : (fs.mkdirSync(stable), stable);
       saved = baselinePath(root);
       baseline = copyProject(project, root);
+      usesGit = baseline.git;
     }
     writeAtomic(saved, JSON.stringify([...baseline]));
   } catch (e) {
@@ -292,24 +370,63 @@ export function createDraft(project) {
     throw e;
   }
   const statCache = new Map();
+  let checked = new Set(),
+    ignored = new Set();
   const persist = () => writeAtomic(saved, JSON.stringify([...baseline]));
   // Files left untouched in the draft follow the original, so a resumed preview is never stale.
   function refresh() {
     const draft = scan(root),
-      current = copyProject(project);
-    for (const key of new Set([...baseline.keys(), ...current.keys()])) {
-      if (draft.get(key) !== baseline.get(key)) continue;
-      if (current.get(key) === baseline.get(key)) continue;
+      spelling = new Map([...draft.keys()].map((k) => [k.toLowerCase(), k]));
+    // Where names ignore case, "Src/a.js" and "src/a.js" are one file: use the draft's name,
+    // or the other one would look deleted.
+    const align = (files) =>
+      new Map(
+        [...files].map(([key, value]) => {
+          const same = spelling.get(key.toLowerCase());
+          return same && !draft.has(key) && lstat(join(root, key))
+            ? [same, value]
+            : [key, value];
+        }),
+      );
+    const listed = copyProject(project);
+    usesGit = listed.git;
+    const current = align(listed);
+    baseline = align(baseline);
+    // A file git stopped listing is still there: it was not deleted.
+    for (const key of baseline.keys())
+      if (!current.has(key) && lstat(join(project, key))?.isFile())
+        current.set(key, hashFile(join(project, key)));
+    const stale = [...new Set([...baseline.keys(), ...current.keys()])].filter(
+      (key) =>
+        draft.get(key) === baseline.get(key) &&
+        current.get(key) !== baseline.get(key),
+    );
+    // Removals first, so a folder can become a file and the reverse.
+    for (const key of stale.filter((k) => !current.has(k))) {
       const target = join(root, key);
-      if (current.has(key)) {
-        fs.mkdirSync(dirname(target), { recursive: true });
-        fs.copyFileSync(join(project, key), target);
-        baseline.set(key, current.get(key));
-      } else {
-        fs.rmSync(target, { force: true });
-        baseline.delete(key);
-      }
+      baseline.delete(key);
+      fs.rmSync(target, { force: true });
+      try {
+        for (let p = dirname(target); p !== root; p = dirname(p))
+          fs.rmdirSync(p);
+      } catch {}
     }
+    for (const key of stale.filter((k) => current.has(k)))
+      try {
+        const target = join(root, key),
+          st = lstat(target);
+        fs.mkdirSync(dirname(target), { recursive: true });
+        // A failed copy must leave the old file: a missing one would look deleted.
+        const tmp = join(dirname(target), ".midas-tmp-" + process.pid);
+        try {
+          fs.copyFileSync(join(project, key), tmp);
+          if (st) fs.chmodSync(target, st.mode | 0o200);
+          fs.renameSync(tmp, target);
+        } finally {
+          fs.rmSync(tmp, { force: true });
+        }
+        baseline.set(key, current.get(key));
+      } catch {}
   }
   // Cached hashes can miss a same-size edit within one mtime tick: use them only for the panel's count.
   function review(useCache = false) {
@@ -317,20 +434,32 @@ export function createDraft(project) {
       if (fs.lstatSync(dir).isSymbolicLink())
         throw Error("Invalid draft directory");
     const now = scan(root, undefined, false, useCache ? statCache : null);
+    // Files the dev server generates and git ignores are not edits to apply.
+    const added = usesGit
+      ? [...now.keys()].filter((k) => !baseline.has(k))
+      : [];
+    if (!useCache || added.some((k) => !checked.has(k))) {
+      checked = new Set(added);
+      ignored = added.length ? gitIgnored(project, added) : new Set();
+    }
+    for (const key of ignored) now.delete(key);
     const changes = [...new Set([...baseline.keys(), ...now.keys()])]
       .sort()
       .filter((key) => baseline.get(key) !== now.get(key))
       .map((key) => [key, baseline.get(key), now.get(key)]);
     return {
       files: changes.map(([key]) => key),
+      deleted: changes.filter(([, , after]) => !after).map(([key]) => key),
+      added: changes.filter(([, before]) => !before).map(([key]) => key),
+      ignored: [...ignored],
       revision: hash(JSON.stringify(changes)),
       changes,
     };
   }
   // Contents of the edited files (null when deleted); the others still match the baseline.
-  function snapshot() {
+  function snapshot(plan = review()) {
     return new Map(
-      review().changes.map(([key, , after]) => [
+      plan.changes.map(([key, , after]) => [
         key,
         after === undefined ? null : fs.readFileSync(join(root, key)),
       ]),
@@ -354,7 +483,11 @@ export function createDraft(project) {
         const current = now.has(key) ? now.get(key) : baseline.get(key);
         if (current === (data === null ? undefined : hash(data))) continue;
         if (current !== undefined) {
-          const backup = join(base, "cancelled", key);
+          // Each undone version is kept: a.css, a.css.1, a.css.2.
+          const first = join(base, "cancelled", key);
+          let backup = first;
+          for (let n = 1; lstat(backup) && hashFile(backup) !== current; n++)
+            backup = first + "." + n;
           fs.mkdirSync(dirname(backup), { recursive: true });
           fs.copyFileSync(target, backup);
         }
@@ -372,11 +505,11 @@ export function createDraft(project) {
   }
   function apply(revision) {
     const plan = review();
-    if (revision !== plan.revision) throw Error("Draft changed. Review again.");
+    if (revision !== plan.revision)
+      throw fail("changed", "Draft changed. Review again.");
     const projectRoot = resolve(project),
       prefix = projectRoot.endsWith(sep) ? projectRoot : projectRoot + sep;
     const writes = plan.changes.map(([key, before, after]) => {
-      if (!after) throw Error("File deletion unsupported: " + key);
       const target = resolve(projectRoot, key);
       if (!target.startsWith(prefix)) throw Error("Invalid draft path: " + key);
       for (
@@ -384,19 +517,52 @@ export function createDraft(project) {
         p !== projectRoot && p !== dirname(p);
         p = dirname(p)
       ) {
-        if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink())
-          throw Error("Unsafe link: " + key);
+        if (lstat(p)?.isSymbolicLink()) throw Error("Unsafe link: " + key);
       }
-      const st = fs.lstatSync(target, { throwIfNoEntry: false });
-      if (st?.isDirectory()) throw Error("Target is a directory: " + key);
+      const st = lstat(target);
+      if (st?.isDirectory()) {
+        // Fine when the draft replaced that folder by this file.
+        if (!plan.deleted.some((k) => k.startsWith(key + sep)))
+          throw Error("Target is a directory: " + key);
+        return load({ key, target, after });
+      }
       const old = st ? fs.readFileSync(target) : undefined;
       const mode = st ? st.mode & 0o777 : undefined;
+      // Renamed only in letter case: where names ignore case, the target is the old file.
+      const renamed =
+        st &&
+        !before &&
+        plan.deleted.find(
+          (k) =>
+            k.toLowerCase() === key.toLowerCase() &&
+            lstat(resolve(projectRoot, k))?.ino === st.ino,
+        );
+      if (renamed && hash(old) === baseline.get(renamed))
+        return load({ key, target, mode, after });
+      // The project already has this version, or both sides deleted the file.
+      if ((old && hash(old)) === after) return { key, after, same: true };
       if ((old && hash(old)) !== before)
-        throw Error("Project conflict: " + key);
-      const data = fs.readFileSync(join(root, key));
-      if (hash(data) !== after) throw Error("Draft changed: " + key);
-      return { key, target, old, mode, data, after };
+        throw fail("conflict", "Project conflict: " + key, key);
+      return after
+        ? load({ key, target, old, mode, after })
+        : { key, target, old, mode };
     });
+    // Deletions first, so a name can be reused by a file or a folder.
+    writes.sort((a, b) => Boolean(a.after) - Boolean(b.after));
+    function load(w) {
+      const data = fs.readFileSync(join(root, w.key));
+      if (hash(data) !== w.after)
+        throw fail("changed", "Draft changed: " + w.key);
+      return { ...w, data };
+    }
+    function removeEmpty(dir) {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!e.isDirectory())
+          throw Error("Target is a directory: " + relative(projectRoot, dir));
+        removeEmpty(join(dir, e.name));
+      }
+      fs.rmdirSync(dir);
+    }
     const createdDirs = [],
       createdTemps = [],
       committed = [];
@@ -404,7 +570,7 @@ export function createDraft(project) {
       const missing = [];
       let p = dir;
       while (p !== projectRoot && p !== dirname(p)) {
-        const st = fs.lstatSync(p, { throwIfNoEntry: false });
+        const st = lstat(p);
         if (st) {
           if (st.isSymbolicLink())
             throw Error("Unsafe link: " + relative(projectRoot, p));
@@ -425,6 +591,12 @@ export function createDraft(project) {
     }
     try {
       for (const w of writes) {
+        if (w.same) continue;
+        if (!w.after) {
+          fs.unlinkSync(w.target);
+          committed.push(w);
+          continue;
+        }
         ensureDir(dirname(w.target));
         const tmp = writeTemp(w.target, w.data, w.mode);
         createdTemps.push(tmp);
@@ -433,13 +605,12 @@ export function createDraft(project) {
           p !== projectRoot && p !== dirname(p);
           p = dirname(p)
         ) {
-          if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink())
-            throw Error("Unsafe link: " + w.key);
+          if (lstat(p)?.isSymbolicLink()) throw Error("Unsafe link: " + w.key);
         }
-        const cur = fs.lstatSync(w.target, { throwIfNoEntry: false });
+        const cur = lstat(w.target);
         if (cur?.isSymbolicLink()) throw Error("Unsafe link: " + w.key);
-        if (cur?.isDirectory()) throw Error("Target is a directory: " + w.key);
-        if (w.old === undefined && cur)
+        if (cur?.isDirectory()) removeEmpty(w.target);
+        else if (w.old === undefined && cur)
           throw Error("Project conflict: " + w.key);
         fs.renameSync(tmp, w.target);
         createdTemps.pop();
@@ -455,11 +626,11 @@ export function createDraft(project) {
         }
       }
       for (const w of committed.reverse()) {
+        if (w.old !== undefined) continue;
         try {
-          if (w.old !== undefined) writeAtomic(w.target, w.old, w.mode);
-          else fs.unlinkSync(w.target);
+          fs.unlinkSync(w.target);
         } catch (e) {
-          if (e.code !== "ENOENT" || w.old !== undefined)
+          if (e.code !== "ENOENT")
             rollbackErrors.push(w.key + ": " + e.message);
         }
       }
@@ -471,12 +642,29 @@ export function createDraft(project) {
             rollbackErrors.push(d + ": " + e.message);
         }
       }
+      // Old contents last, when no new folder is in their way.
+      for (const w of committed) {
+        if (w.old === undefined) continue;
+        try {
+          fs.mkdirSync(dirname(w.target), { recursive: true });
+          writeAtomic(w.target, w.old, w.mode);
+        } catch (e) {
+          const copy = join(base, "recovered", w.key);
+          fs.mkdirSync(dirname(copy), { recursive: true });
+          fs.writeFileSync(copy, w.old);
+          rollbackErrors.push(
+            w.key + ": " + e.message + ", its content is in " + copy,
+          );
+        }
+      }
       if (rollbackErrors.length)
         error.message +=
           " (rollback errors: " + rollbackErrors.join("; ") + ")";
       throw error;
     }
-    for (const w of writes) baseline.set(w.key, w.after);
+    for (const w of writes)
+      if (w.after) baseline.set(w.key, w.after);
+      else baseline.delete(w.key);
     try {
       persist();
     } catch (error) {
@@ -499,13 +687,17 @@ export function createDraft(project) {
       unlock();
       return { draft: root };
     }
-    fs.rmSync(saved, { force: true, maxRetries: 5, retryDelay: 50 });
-    fs.rmSync(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
+    // A terminal open in the draft blocks its removal on Windows. Nothing is pending, and
+    // without the baseline the next session starts clean.
+    try {
+      fs.rmSync(saved, { force: true, maxRetries: 5, retryDelay: 50 });
+      fs.rmSync(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    } catch {}
     unlock();
     // Remove the folder only when it holds nothing but our own marker.
     try {
@@ -527,19 +719,46 @@ export function createDraft(project) {
     try {
       const out = execFileSync(
         "git",
-        ["diff", "--no-index", "--no-color", "-U3", "--", origPath, draftPath],
+        [
+          "-c",
+          "core.autocrlf=false",
+          "-c",
+          "core.safecrlf=false",
+          "diff",
+          "--no-index",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-color",
+          "-U3",
+          "--",
+          origPath,
+          draftPath,
+        ],
         {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
           maxBuffer: 4 * 1024 * 1024,
         },
       );
-      return out;
+      return (
+        out ||
+        "diff --git a/" +
+          label +
+          " b/" +
+          label +
+          "\n(only line endings changed)\n"
+      );
     } catch (e) {
       if (e.status === 1 && typeof e.stdout === "string") {
         const lines = e.stdout.split(/\r?\n/);
+        // Only the header names files: "--- x" further down is a removed "-- x" line.
+        let header = true;
         return lines
           .map((line) => {
+            if (line.startsWith("@@ ")) header = false;
+            if (!header) return line;
+            if (line.startsWith("Binary files "))
+              return "Binary file changed: " + label;
             if (line.startsWith("diff --git "))
               return "diff --git a/" + label + " b/" + label;
             if (line.startsWith("--- ") && before !== undefined)

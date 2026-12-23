@@ -1,3 +1,4 @@
+import http from "node:http";
 import net from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -23,17 +24,37 @@ export function stripAnsi(text) {
   return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
 }
 
-export function parseLocalUrl(text) {
-  const clean = stripAnsi(text);
-  const re = /http:\/\/(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})\b/gi;
-  for (const m of clean.matchAll(re)) {
-    const port = Number(m[2]);
-    if (port < 1 || port > 65535) continue;
-    try {
-      return loopback("http://" + m[1].toLowerCase() + ":" + port);
-    } catch {}
-  }
-  return null;
+// Every local address in the output, in the order printed.
+export function localUrls(text) {
+  const re =
+    /http:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{1,5})\b/gi;
+  return [...stripAnsi(text).matchAll(re)]
+    .filter((m) => m[2] >= 1 && m[2] <= 65535)
+    .map((m) => {
+      const name = m[1].toLowerCase();
+      return loopback(
+        "http://" +
+          (name === "0.0.0.0" || name === "[::]" ? "localhost" : name) +
+          ":" +
+          m[2],
+      );
+    });
+}
+
+// True when the address serves a page, false when it is an API or fails.
+function servesPage(url) {
+  return new Promise((ok) => {
+    http
+      .get(url, { headers: { Accept: "text/html" }, agent: false }, (r) => {
+        r.destroy();
+        ok(
+          r.statusCode < 400 &&
+            (r.statusCode >= 300 ||
+              /text\/html/i.test(r.headers["content-type"] || "")),
+        );
+      })
+      .on("error", () => ok(false));
+  });
 }
 
 function freePort() {
@@ -163,7 +184,9 @@ export async function startDevServer(
   const child = spawnCommand(projectRoot, draftRoot, { command, script }, env);
   let closing;
   const close = () => (closing ??= killTree(child));
-  let tail = "";
+  let tail = "",
+    exitCode;
+  child.once("exit", (code, sig) => (exitCode = code ?? sig));
   const append = (chunk) => {
     tail = (tail + chunk.toString("utf8")).slice(-4096);
   };
@@ -174,7 +197,8 @@ export async function startDevServer(
   try {
     const url = await new Promise((resolveReady, rejectReady) => {
       let settled = false,
-        probing = false;
+        probing = false,
+        firstUp = 0;
       const done = (fn, val) => {
         if (settled) return;
         settled = true;
@@ -183,14 +207,15 @@ export async function startDevServer(
         signal?.removeEventListener("abort", onAbort);
         fn(val);
       };
-      const tryUrl = async (candidate) => {
-        if (settled || !candidate) return;
-        if (await reachable(candidate)) done(resolveReady, candidate);
+      // The output may also name an API or a proxy target, and an API may take PORT first.
+      const candidates = new Map();
+      const consider = (url) => {
+        if (!settled && !candidates.has(url.origin))
+          candidates.set(url.origin, { url, up: false, page: undefined });
       };
       const onData = (chunk) => {
         append(chunk);
-        const found = parseLocalUrl(tail.slice(-1024));
-        if (found) tryUrl(found);
+        for (const url of localUrls(tail)) consider(url);
       };
       const onAbort = () =>
         done(rejectReady, Error("Design mode was closed while opening."));
@@ -214,14 +239,30 @@ export async function startDevServer(
         ),
       );
       signal?.addEventListener("abort", onAbort, { once: true });
-      const fallback = new URL("http://127.0.0.1:" + port);
+      consider(new URL("http://127.0.0.1:" + port));
       const poller = setInterval(async () => {
         if (probing || settled) return;
         probing = true;
         try {
-          if (await reachable(fallback)) done(resolveReady, fallback);
+          await Promise.all(
+            [...candidates.values()].map(async (c) => {
+              if (c.up || !(await reachable(c.url))) return;
+              c.up = true;
+              firstUp ||= Date.now();
+              servesPage(c.url).then((page) => {
+                c.page = page;
+                if (page) done(resolveReady, c.url);
+              });
+            }),
+          );
         } finally {
           probing = false;
+        }
+        // No page yet: a slow first compile beats an address that already said no.
+        if (firstUp && Date.now() - firstUp > 3000) {
+          const up = [...candidates.values()].filter((c) => c.up);
+          const best = up.findLast((c) => c.page === undefined) ?? up.at(-1);
+          done(resolveReady, best.url);
         }
       }, 250);
       poller.unref?.();
@@ -240,7 +281,16 @@ export async function startDevServer(
       );
       timer.unref?.();
     });
-    return { url, close };
+    return {
+      url,
+      close,
+      running: () => exitCode === undefined,
+      output: () => stripAnsi(tail).trim().slice(-1500),
+      onExit: (f) => {
+        if (exitCode !== undefined) f(exitCode);
+        else child.once("exit", (code, sig) => closing || f(code ?? sig));
+      },
+    };
   } catch (e) {
     await close();
     throw e;

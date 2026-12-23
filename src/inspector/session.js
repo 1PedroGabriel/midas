@@ -27,6 +27,7 @@ export function attachDraft($, selection, changes, select) {
     token = location.hash.slice("#midas=".length);
     try {
       sessionStorage.setItem(key, token);
+      sessionStorage.removeItem("midas:mode");
     } catch {}
     try {
       history.replaceState(
@@ -40,28 +41,55 @@ export function attachDraft($, selection, changes, select) {
     try {
       token = sessionStorage.getItem(key);
     } catch {}
-  const hash = /^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash;
-  const draftKey = "midas:draft:" + location.pathname + location.search + hash;
+  // Read on each use: a single-page app changes the address without a reload.
+  const draftKey = () =>
+    "midas:draft:" +
+    location.pathname +
+    location.search +
+    (/^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash);
   let pendingTargets = null,
-    pendingChanges = {};
+    pendingChanges = {},
+    stored;
+  try {
+    stored = JSON.parse(sessionStorage.getItem(draftKey()));
+  } catch {}
+  if (token && stored) {
+    // Typing before the page has loaded must not overwrite what waits to be restored.
+    if (Array.isArray(stored.targets) && stored.targets.length) {
+      pendingTargets = stored.targets;
+      pendingChanges = stored.changes;
+    }
+    if (typeof stored.prompt === "string") $("prompt").value = stored.prompt;
+    if (stored.scope === "instance" || stored.scope === "shared")
+      $("scope").value = stored.scope;
+    if (Array.isArray(stored.caret)) {
+      $("prompt").focus({ preventScroll: true });
+      $("prompt").setSelectionRange(...stored.caret);
+    }
+  }
 
-  function saveDraft() {
+  function saveDraft(leaving) {
     if (!token) return;
     const current = selection();
     if (current.length) pendingTargets = null;
     const targets = current.length
-      ? current.map(({ path, source, tag, record }) => ({
+      ? current.map(({ path, source, tag, record, classes }) => ({
           record,
           path,
           source,
           tag,
+          classes,
         }))
       : pendingTargets || [];
     try {
       sessionStorage.setItem(
-        draftKey,
+        draftKey(),
         JSON.stringify({
           prompt: $("prompt").value,
+          ...(leaving === true &&
+            $("prompt").matches(":focus") && {
+              caret: [$("prompt").selectionStart, $("prompt").selectionEnd],
+            }),
           scope: $("scope").value,
           targets,
           changes:
@@ -70,23 +98,30 @@ export function attachDraft($, selection, changes, select) {
       );
     } catch {}
   }
-  $("prompt").oninput = saveDraft;
-  $("scope").addEventListener("change", saveDraft);
+  $("prompt").oninput = () => saveDraft();
+  $("scope").addEventListener("change", () => saveDraft());
+  window.addEventListener("pagehide", () => saveDraft(true));
+  // An edit above the element moves its line: accept it when nothing else looks the same.
+  function moved(target, n) {
+    const place = (s) => s && s.replace(/:\d+(:\d+)$/, "$1");
+    const like = (el) =>
+      place(source(el)) === place(target.source) &&
+      [...el.classList].join(" ") ===
+        String(target.classes ?? "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .join(" ");
+    return (
+      Boolean(target.source) &&
+      like(n) &&
+      [...document.getElementsByTagName(target.tag)].filter(like).length === 1
+    );
+  }
   function restoreDraft(attempt = 0) {
-    if (!token || selection().length) return;
-    let raw;
+    if (!token || !pendingTargets || selection().length) return;
+    const targets = pendingTargets,
+      css = pendingChanges;
     try {
-      raw = sessionStorage.getItem(draftKey);
-    } catch {}
-    if (!raw) return;
-    try {
-      const { prompt, scope, targets, changes: css } = JSON.parse(raw);
-      if (attempt === 0) {
-        if (typeof prompt === "string") $("prompt").value = prompt;
-        if (scope === "instance" || scope === "shared")
-          $("scope").value = scope;
-      }
-      if (!Array.isArray(targets) || !targets.length) return;
       const nodes = targets.map((t) =>
         t.record
           ? resolveRecord(t)
@@ -101,25 +136,18 @@ export function attachDraft($, selection, changes, select) {
           (n, i) =>
             n &&
             n.localName === targets[i].tag &&
-            source(n) === (targets[i].source ?? null),
+            (source(n) === (targets[i].source ?? null) || moved(targets[i], n)),
         )
       ) {
         pendingTargets = null;
         select(nodes, css);
         $("info").title = t("restored");
-      } else if (attempt < 20) {
-        pendingTargets = targets;
-        pendingChanges = css;
-        setTimeout(() => restoreDraft(attempt + 1), 100);
-      } else {
-        pendingTargets = null;
-        $("info").textContent = t("pageChanged");
-      }
+      } else if (attempt < 20) setTimeout(() => restoreDraft(attempt + 1), 100);
+      // The edits stay stored: the element may be back after the next reload.
+      else $("info").textContent = t("pageChanged");
     } catch {
       pendingTargets = null;
-      try {
-        sessionStorage.removeItem(draftKey);
-      } catch {}
+      saveDraft();
     }
   }
 

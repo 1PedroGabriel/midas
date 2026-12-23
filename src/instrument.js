@@ -16,7 +16,7 @@ export function instrumentHtml(html, file) {
     line = 1,
     lineStart = 0;
   return html.replace(
-    /<!--[\s\S]*?-->|<(script|style|textarea|title|xmp|noscript)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)(?=\s*\/?>)/gi,
+    /<!--[\s\S]*?-->|<(script|style|textarea|title|xmp|noscript)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([a-z][\w-]*)(?![\w:-])((?:"[^"]*"|'[^']*'|[^>"'])*)(?=\s*\/?>)/gi,
     (m, block, name, rest, at) => {
       if (!name || skip.test(name)) return m;
       for (; pos < at; pos++)
