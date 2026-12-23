@@ -30,6 +30,7 @@ const en = {
   hintMove: "Move mouse to enable…",
   hintWait: "Ready in a moment…",
   hintSize: "Widen window to confirm",
+  hintConfirm: "Click again to discard changes, or press Esc to cancel.",
 };
 const pt = {
   lang: "pt-BR",
@@ -61,6 +62,8 @@ const pt = {
   hintMove: "Mova o mouse para liberar…",
   hintWait: "Liberando em 1s…",
   hintSize: "Amplie a janela para confirmar",
+  hintConfirm:
+    "Clique novamente para descartar, ou pressione Esc para cancelar.",
 };
 
 const esc = (s) =>
@@ -94,6 +97,8 @@ const css = `:root{
   --accent-text:#4444b8;
   --ok:#0d7a54;
   --bad:#c81940;
+  --bad-bg:#c81940;
+  --bad-hover:#ad1436;
   --warn:#9c5200;
   --shadow:0 1px 2px rgba(17,18,22,.04),0 10px 28px -12px rgba(17,18,22,.1);
 }
@@ -107,13 +112,15 @@ const css = `:root{
     --muted:#9397a8;
     --line:rgba(255,255,255,.09);
     --line-strong:rgba(255,255,255,.16);
-    --accent:#6e6ade;
-    --accent-hover:#7e7ae6;
+    --accent:#625fd6;
+    --accent-hover:#5653c9;
     --accent-fg:#ffffff;
     --accent-soft:color-mix(in srgb,var(--accent) 16%,transparent);
     --accent-text:#a8a5ff;
     --ok:#34d399;
     --bad:#fb7185;
+    --bad-bg:#dc2646;
+    --bad-hover:#c41e3d;
     --warn:#f59e0b;
     --shadow:inset 0 1px 0 rgba(255,255,255,.05),0 14px 36px -14px rgba(0,0,0,.6);
   }
@@ -303,10 +310,10 @@ input.ghost,.btn-link{
 }
 input.ghost:hover:not(.wait),.btn-link:hover{background:var(--well)}
 input.ghost.danger{
-  background:var(--bad);color:#ffffff;border-color:var(--bad);
+  background:var(--bad-bg);color:#ffffff;border-color:var(--bad-bg);
   box-shadow:0 1px 2px rgba(0,0,0,.16);
 }
-input.ghost.danger:hover{background:color-mix(in srgb,var(--bad) 88%,#000)}
+input.ghost.danger:hover{background:var(--bad-hover);border-color:var(--bad-hover)}
 button.wait{
   background:color-mix(in srgb,var(--accent) 12%,var(--well));
   color:var(--muted);border-color:var(--line-strong);
@@ -364,54 +371,51 @@ a:focus-visible,button:focus-visible,input:focus-visible,pre:focus-visible{
 // Ignores a click meant for the page this tab just covered: the button needs a calm moment
 // since the page appeared and since the last try, a window large enough to read, and a mouse
 // that came from elsewhere on this page. So clicks aimed at one spot never reach it.
-// Discard also requires a 2nd click within 4s so destructive actions are never accidental.
+// Discard also requires a 2nd click within 6s so destructive actions are never accidental.
 const js = `const bs=[...document.querySelectorAll(".bar button,.bar input[type=submit]")];
 const hint=document.querySelector(".hint");
 const disc=document.querySelector(".bar input[type=submit]");
 let last,t,away,mouse,armT;
-const disarm=()=>{clearTimeout(armT);if(!disc||disc.dataset.armed!=="1")return;disc.dataset.armed="0";disc.value=disc.dataset.label;disc.classList.remove("danger")};
+const armed=()=>disc&&disc.dataset.armed==="1";
+const disarm=()=>{clearTimeout(armT);if(!armed())return;disc.dataset.armed="0";disc.value=disc.dataset.label;disc.classList.remove("danger");show()};
 const sized=()=>innerWidth>=360&&innerHeight>=300;
 const calm=()=>performance.now()-last>=1000;
 const ready=()=>!document.hidden&&sized()&&calm()&&(away||mouse===false);
-const show = () => {
-  const ok = ready();
-  for (const b of bs) {
-    b.classList.toggle("wait", !ok);
-    if (ok) b.removeAttribute("aria-describedby");
-    else b.setAttribute("aria-describedby", "bar-hint");
+const show=()=>{
+  const ok=ready();
+  for(const b of bs){
+    b.classList.toggle("wait",!ok);
+    if(ok)b.removeAttribute("aria-describedby");
+    else b.setAttribute("aria-describedby","bar-hint");
   }
-  if (!hint) return;
-  if (ok) {
-    hint.textContent = "";
-    hint.hidden = true;
-    return;
+  if(!hint)return;
+  if(ok){
+    if(armed()){hint.hidden=false;hint.textContent=hint.dataset.confirm;return}
+    hint.textContent="";hint.hidden=true;return;
   }
-  hint.hidden = false;
-  hint.textContent = !sized()
-    ? hint.dataset.size
-    : !away && mouse !== false
-      ? hint.dataset.move
-      : hint.dataset.wait;
+  hint.hidden=false;
+  hint.textContent=!sized()?hint.dataset.size:!away&&mouse!==false?hint.dataset.move:hint.dataset.wait;
 };
 const rest=()=>{last=performance.now();show();clearTimeout(t);t=setTimeout(show,1050)};
-const appear=()=>{away=false;mouse=undefined;disarm();rest()};
+const appear=()=>{away=false;mouse=matchMedia("(pointer: coarse)").matches?false:undefined;disarm();rest()};
 document.addEventListener("visibilitychange",appear);
 window.addEventListener("focus",appear);
 window.addEventListener("resize",show);
 document.addEventListener("pointermove",(e)=>{if(e.pointerType==="mouse"&&!bs.some(b=>b.contains(e.target))){away=true;show()}});
-document.addEventListener("pointerdown",(e)=>{mouse=e.pointerType==="mouse";if(disc&&!disc.contains(e.target))disarm()},true);
+document.addEventListener("pointerdown",(e)=>{mouse=e.pointerType==="mouse";if(disc&&!disc.contains(e.target))disarm();show()},true);
 document.addEventListener("keydown",(e)=>{mouse=false;if(e.key==="Escape")disarm();show()},true);
 for(const f of document.querySelectorAll(".bar form")){
   f.onsubmit=(e)=>{
     if(!ready()){e.preventDefault();rest();return}
     if(disc&&f.contains(disc)){
-      if(disc.dataset.armed!=="1"){
+      if(!armed()){
         e.preventDefault();
         disc.dataset.armed="1";
         disc.value=disc.dataset.confirm;
         disc.classList.add("danger");
+        show();
         clearTimeout(armT);
-        armT=setTimeout(disarm,4000);
+        armT=setTimeout(disarm,6000);
         return;
       }
       clearTimeout(armT);
@@ -618,7 +622,7 @@ export async function createReview({ read, apply, discard }) {
           : "";
         const bar = busy
           ? ""
-          : `<div class="bar"><div class="bar-inner"><span id="bar-hint" class="hint" role="status" aria-live="polite" data-move="${t.hintMove}" data-wait="${t.hintWait}" data-size="${t.hintSize}">${t.hintMove}</span><div class="bar-actions">${discardForm}<form method="post"><input type="hidden" name="revision" value="${revision}"><button class="wait" aria-describedby="bar-hint">${buttonLabel}</button></form></div></div></div>`;
+          : `<div class="bar"><div class="bar-inner"><span id="bar-hint" class="hint" role="status" aria-live="polite" data-move="${t.hintMove}" data-wait="${t.hintWait}" data-size="${t.hintSize}" data-confirm="${t.hintConfirm}">${t.hintMove}</span><div class="bar-actions">${discardForm}<form method="post"><input type="hidden" name="revision" value="${revision}"><button class="wait" aria-describedby="bar-hint">${buttonLabel}</button></form></div></div></div>`;
         return send(
           200,
           `${topBar(branch, baseBranch)}<header class="head"><h1>${t.title}</h1><p class="intro">${intro}</p>${busyBanner}</header>${filesCard}<pre class="diff" tabindex="0" aria-label="${t.diffLabel}">${lines.join("")}</pre>${bar}`,
