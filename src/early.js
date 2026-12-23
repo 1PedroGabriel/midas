@@ -9,7 +9,7 @@
     queue,
     add: (...entry) => queue.length < 50 && queue.push(entry),
   });
-  window.addEventListener("error", (e) => early.add("error", e));
+  window.addEventListener("error", (e) => early.add("error", e), true);
   window.addEventListener("unhandledrejection", (e) =>
     early.add("rejection", e.reason),
   );

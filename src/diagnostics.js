@@ -39,7 +39,7 @@ export class Diagnostics {
   }
   http(method, path, status, detail) {
     path = path.split("?")[0];
-    if (status < 400 || noise.test(path)) return;
+    if (noise.test(path) || (status < 400 && !detail)) return;
     this.add(
       "http",
       method + " " + path + " " + status + (detail ? ": " + detail : ""),

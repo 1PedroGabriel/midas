@@ -16,6 +16,7 @@ const ignoredWatchDirs = new Set([
   ".git",
   ".midas-drafts",
   "node_modules",
+  "vendor",
   ".vite",
   ".next",
   ".nuxt",
@@ -44,8 +45,98 @@ function sameToken(header, token) {
   const b = Buffer.from("Bearer " + token);
   return a.length === b.length && timingSafeEqual(a, b);
 }
-const earlyTag = '<script src="' + earlyPath + '"></script>';
-const tag = '<script type="module" src="' + overlayPath + '"></script>';
+const scriptTag = (src, nonce, mod) =>
+  "<script" +
+  (mod ? ' type="module"' : "") +
+  ' src="' +
+  src +
+  '"' +
+  (nonce ? ' nonce="' + nonce + '"' : "") +
+  "></script>";
+const earlyTag = (nonce) => scriptTag(earlyPath, nonce, false);
+const overlayTag = (nonce) => scriptTag(overlayPath, nonce, true);
+// Proxy sits on http://127.0.0.1:<port>, so cookies scoped to localhost/tunnel domains would be dropped.
+function rewriteCookie(value) {
+  const name = String(value).split("=", 1)[0].trim();
+  const keepSecure = /^__(?:host|secure)-/i.test(name);
+  return String(value)
+    .split(";")
+    .filter((part, i) => {
+      if (i === 0) return true;
+      const attr = part.trim().toLowerCase();
+      return !attr.startsWith("domain=") && (keepSecure || attr !== "secure");
+    })
+    .join(";");
+}
+// Keep the app's CSP intact while allowing Midas's own same-origin overlay on http://127.0.0.1.
+function adaptCspPolicy(policy) {
+  const dirs = policy
+    .split(";")
+    .map((d) => d.trim())
+    .filter(Boolean);
+  const findNonce = (re) =>
+    dirs.find((d) => re.test(d))?.match(/'nonce-([A-Za-z0-9+/=_-]+)'/i)?.[1] ||
+    "";
+  const nonce =
+    findNonce(/^script-src-elem\b/i) ||
+    findNonce(/^script-src\b/i) ||
+    findNonce(/^default-src\b/i);
+  const allow = (dir, tokens) => {
+    let out = dir.replace(/\s+'none'(?=\s|$)/gi, "");
+    for (const token of tokens)
+      if (!out.toLowerCase().includes(token)) out += " " + token;
+    return out;
+  };
+  let hasScript = false,
+    hasStyle = false,
+    hasConnect = false,
+    defaultDir = "";
+  const out = [];
+  for (let d of dirs) {
+    if (/^upgrade-insecure-requests\b/i.test(d)) continue;
+    if (/^default-src\b/i.test(d)) defaultDir = d;
+    if (/^script-src(?:-elem)?\b/i.test(d)) {
+      hasScript = true;
+      if (!nonce) d = allow(d, ["'self'"]);
+    } else if (/^connect-src\b/i.test(d)) {
+      hasConnect = true;
+      d = allow(d, ["'self'"]);
+    } else if (/^style-src(?:-elem)?\b/i.test(d)) {
+      hasStyle = true;
+      d = allow(d, ["'self'", "'unsafe-inline'"]);
+    }
+    out.push(d);
+  }
+  if (defaultDir) {
+    const low = defaultDir.toLowerCase();
+    const base = defaultDir.replace(/^default-src\b/i, "").trim();
+    if (!hasScript && !nonce && !low.includes("'self'"))
+      out.push(allow("script-src " + base, ["'self'"]));
+    if (!hasConnect && !low.includes("'self'"))
+      out.push(allow("connect-src " + base, ["'self'"]));
+    if (
+      !hasStyle &&
+      (!low.includes("'self'") || !low.includes("'unsafe-inline'"))
+    )
+      out.push(allow("style-src " + base, ["'self'", "'unsafe-inline'"]));
+  }
+  return { policy: out.join("; "), nonce };
+}
+function adaptCsp(header) {
+  if (!header) return { header, nonce: "" };
+  const policies = (Array.isArray(header) ? header : [header])
+    .flatMap((h) => String(h).split(","))
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map(adaptCspPolicy);
+  return {
+    header: policies
+      .map((p) => p.policy)
+      .filter(Boolean)
+      .join(", "),
+    nonce: policies.find((p) => p.nonce)?.nonce || "",
+  };
+}
 const types = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
@@ -81,7 +172,7 @@ export function isFullDocument(html) {
   return false;
 }
 
-export function inject(html) {
+export function inject(html, nonce = "") {
   let at = -1;
   for (const m of html.matchAll(
     /<!--[\s\S]*?-->|<(script|style|textarea)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/\1\s*>|<\/body(?=\s*>)/gi,
@@ -91,9 +182,9 @@ export function inject(html) {
   const start = Math.min(headStart(html), at);
   return (
     html.slice(0, start) +
-    earlyTag +
+    earlyTag(nonce) +
     html.slice(start, at) +
-    tag +
+    overlayTag(nonce) +
     html.slice(at)
   );
 }
@@ -112,7 +203,9 @@ function headStart(html) {
 }
 // Adds the scripts to a page while it streams, so the app's loading states still show.
 // Works on latin1 text, which keeps every byte whatever the page's encoding.
-function injectStream() {
+function injectStream(nonce = "") {
+  const early = earlyTag(nonce),
+    overlay = overlayTag(nonce);
   let text = "",
     started = false;
   // What may be the page's last "</body>" is held back, but not one inside a script.
@@ -137,15 +230,15 @@ function injectStream() {
           (/<head(?:\s[^>]*)?>$/i.test(text.slice(0, at)) ||
             /^<(?!html|head)[a-z][^>]*>/i.test(rest));
         if (!started) return done();
-        text = text.slice(0, at) + earlyTag + text.slice(at);
+        text = text.slice(0, at) + early + text.slice(at);
       }
       done(null, release());
     },
     flush(done) {
-      if (!started) text = isFullDocument(text) ? inject(text) : text;
+      if (!started) text = isFullDocument(text) ? inject(text, nonce) : text;
       else if (/^<\/body\s*>\s*(?:<\/html\s*>\s*)?$/i.test(text))
-        text = tag + text;
-      else text += tag;
+        text = overlay + text;
+      else text += overlay;
       done(null, Buffer.from(text, "latin1"));
     },
   });
@@ -156,7 +249,9 @@ const encodingOf = (body) => (isUtf8(body) ? "utf8" : "latin1");
 export function loopback(url) {
   const u = new URL(url);
   if (u.protocol !== "http:" || !loopbackNames.includes(u.hostname))
-    throw Error("Pass a local http dev server URL (localhost or 127.0.0.1)");
+    throw Error(
+      "Pass a local http dev server URL (localhost, 127.0.0.1 or [::1])",
+    );
   if (u.pathname !== "/" || u.search || u.hash || u.username || u.password)
     throw Error(
       "Pass the root of a local http dev server URL (for example http://127.0.0.1:3000)",
@@ -314,7 +409,7 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
         });
         res.flushHeaders?.();
         res.write(": connected\n\n");
-        if (root && !suppressReload())
+        if (!suppressReload())
           res.write("data: " + JSON.stringify({ rev, kind: "page" }) + "\n\n");
         sseClients.add(res);
         const drop = () => sseClients.delete(res);
@@ -322,7 +417,7 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
         res.once("close", drop);
         return;
       }
-      if (root && !suppressReload()) {
+      if (!suppressReload()) {
         res.setHeader("X-Midas-Rev", String(rev));
         res.setHeader("X-Midas-Kind", lastEmitKind || "page");
       }
@@ -373,6 +468,11 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
       },
       (r) => {
         const h = { ...r.headers };
+        delete h["strict-transport-security"];
+        if (h["set-cookie"])
+          h["set-cookie"] = Array.isArray(h["set-cookie"])
+            ? h["set-cookie"].map(rewriteCookie)
+            : rewriteCookie(h["set-cookie"]);
         if (h.location && /^(?:https?:)?\/\//i.test(h.location))
           try {
             const loc = new URL(h.location, upstream);
@@ -382,6 +482,8 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
               loopbackNames.includes(loc.hostname)
             )
               h.location = loc.pathname + loc.search + loc.hash;
+            else if (r.statusCode >= 300 && r.statusCode < 400)
+              res.problem = "redirect leaves local proxy to " + loc.origin;
           } catch {}
         const ct = h["content-type"] || "";
         // Cut off by the dev server: end the browser's request too.
@@ -414,11 +516,18 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
           res.flushHeaders();
           return r.pipe(res);
         }
+        let cspNonce = "";
+        if (h["content-security-policy"]) {
+          const adapted = adaptCsp(h["content-security-policy"]);
+          cspNonce = adapted.nonce;
+          if (adapted.header) h["content-security-policy"] = adapted.header;
+          else delete h["content-security-policy"];
+        }
         if (!h["content-encoding"]) {
           delete h["content-length"];
           delete h["transfer-encoding"];
           res.writeHead(r.statusCode, h);
-          return r.pipe(injectStream()).pipe(res);
+          return r.pipe(injectStream(cspNonce)).pipe(res);
         }
         const chunks = [];
         let size = 0;
@@ -458,7 +567,7 @@ export async function createHost({ queue, token, upstream, root, onResponse }) {
             .writeHead(r.statusCode, h)
             .end(
               isFullDocument(text)
-                ? Buffer.from(inject(text), encoding8)
+                ? Buffer.from(inject(text, cspNonce), encoding8)
                 : body,
             );
         });

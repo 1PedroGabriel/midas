@@ -12,6 +12,7 @@ const ignoredAnywhere = new Set([
   ".cursor",
   ".midas-drafts",
   "node_modules",
+  "vendor",
   ".vite",
   ".next",
   ".nuxt",

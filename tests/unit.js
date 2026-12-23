@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { build } from "vite";
 import { execFileSync } from "node:child_process";
 import { Queue } from "../src/queue.js";
+import { Diagnostics } from "../src/diagnostics.js";
 import { instrumentHtml } from "../src/instrument.js";
 import { waitSeconds } from "../src/wait.js";
 import { createHost, inject, isFullDocument, loopback } from "../src/host.js";
@@ -1817,7 +1818,25 @@ test("the host survives bad requests and leaves the app's own traffic alone", as
               location: `http://localhost:${upstream.address().port}/in`,
             })
             .end();
-        else if (req.url === "/sse") {
+        else if (req.url === "/tunnel")
+          res
+            .writeHead(302, {
+              location: "https://example.trycloudflare.com/in?token=secret",
+            })
+            .end();
+        else if (req.url === "/hardened") {
+          res.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "strict-transport-security": "max-age=31536000",
+            "set-cookie": [
+              "laravel_session=abc; Domain=localhost; Path=/; Secure; HttpOnly",
+              "__Host-csrf=xyz; Path=/; Secure",
+            ],
+            "content-security-policy":
+              "default-src 'none'; script-src 'nonce-N0nce_1' 'strict-dynamic'; upgrade-insecure-requests",
+          });
+          res.end("<!doctype html><html><head></head><body>ok</body></html>");
+        } else if (req.url === "/sse") {
           res.writeHead(200, { "content-type": "text/event-stream" });
           res.flushHeaders();
         } else if (req.url === "/slow") {
@@ -1833,11 +1852,13 @@ test("the host survives bad requests and leaves the app's own traffic alone", as
         ),
       );
       await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+      const diag = new Diagnostics();
       const proxy = await createHost({
         queue: new Queue(),
         token: "t",
         root: dir,
         upstream: new URL("http://127.0.0.1:" + upstream.address().port),
+        onResponse: (...args) => diag.http(...args),
       });
       const via = (p, init) =>
         fetch(new URL(p, proxy.url), { redirect: "manual", ...init });
@@ -1845,6 +1866,63 @@ test("the host survives bad requests and leaves the app's own traffic alone", as
       try {
         await assert.rejects(via("/cut").then((r) => r.text()));
         assert.equal((await via("/login")).headers.get("location"), "/in");
+        assert.equal(
+          (await via("/tunnel")).headers.get("location"),
+          "https://example.trycloudflare.com/in?token=secret",
+        );
+        const reported = diag.report().problems;
+        assert(
+          reported.some(
+            (p) =>
+              p.kind === "http" &&
+              p.message.includes("redirect leaves local proxy") &&
+              p.message.includes("https://example.trycloudflare.com") &&
+              !p.message.includes("secret"),
+          ),
+        );
+        assert(!reported.some((p) => p.message.includes("/login")));
+        assert.throws(() => loopback("https://127.0.0.1:3000"), /\[::1\]/);
+        // Hardened backend responses: cookies work on 127.0.0.1, HSTS stripped, CSP nonce propagated.
+        const hardened = await via("/hardened");
+        assert.equal(hardened.headers.get("strict-transport-security"), null);
+        const cookies = hardened.headers.getSetCookie();
+        assert.equal(cookies.length, 2);
+        assert(!/domain=/i.test(cookies[0]) && !/;\s*secure/i.test(cookies[0]));
+        assert(/;\s*secure/i.test(cookies[1]));
+        const csp = hardened.headers.get("content-security-policy");
+        assert(!/upgrade-insecure-requests/i.test(csp));
+        assert(/connect-src 'self'(?!.*'none')/i.test(csp));
+        assert(/style-src 'self' 'unsafe-inline'/i.test(csp));
+        const hHtml = await hardened.text();
+        assert(hHtml.includes('src="/__midas/early.js" nonce="N0nce_1"'));
+        assert(hHtml.includes('src="/__midas/overlay.js" nonce="N0nce_1"'));
+        // Proxy mode without root still emits initial SSE rev so the first edit reloads.
+        const bareProxy = await createHost({
+          queue: new Queue(),
+          token: "t",
+          upstream: new URL("http://127.0.0.1:" + upstream.address().port),
+        });
+        try {
+          assert.equal(
+            (await fetch(bareProxy.url)).headers.get("x-midas-rev"),
+            "0",
+          );
+          const ac = new AbortController();
+          const sse = await fetch(new URL("/__midas/events", bareProxy.url), {
+            headers: { Authorization: "Bearer t" },
+            signal: ac.signal,
+          });
+          const reader = sse.body
+            .pipeThrough(new TextDecoderStream())
+            .getReader();
+          let first = "";
+          while (!first.includes('"rev":0'))
+            first += (await reader.read()).value || "";
+          ac.abort();
+          assert(first.includes('"rev":0'));
+        } finally {
+          await bareProxy.close();
+        }
         // A streamed page shows its first part at once and still gets both scripts.
         const slow = (await via("/slow")).body.pipeThrough(
           new TextDecoderStream(),

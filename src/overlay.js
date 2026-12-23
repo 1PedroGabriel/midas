@@ -1062,7 +1062,16 @@
   var local = /^(localhost|127\.0\.0\.1|\[::1\])$/;
   var handlers = {
     error: (e) => {
-      if (e.message) add("page", e.error ? text(e.error) : e.message);
+      if (e.message) return add("page", e.error ? text(e.error) : e.message);
+      const el = e.target;
+      const raw = el?.tagName === "SCRIPT" ? el.src : el?.tagName === "LINK" ? el.href : "";
+      if (!raw) return;
+      try {
+        const url = new URL(raw, location.href);
+        if (/^https?:$/.test(url.protocol) && url.origin !== location.origin && local.test(url.hostname))
+          checkServer(url.origin, url.origin + url.pathname);
+      } catch {
+      }
     },
     rejection: (reason) => add("page", "Unhandled rejection: " + text(reason)),
     console: (args) => {
@@ -1076,15 +1085,24 @@
   };
   var probing = /* @__PURE__ */ new Set();
   var probe = "/?midas-probe";
-  async function checkServer(origin) {
-    if (probing.has(origin)) return;
-    probing.add(origin);
+  async function checkServer(origin, asset) {
+    const key = asset || origin;
+    if (probing.has(key)) return;
+    probing.add(key);
     try {
       await fetch(origin + probe, { method: "HEAD", mode: "no-cors" });
+      if (asset)
+        add(
+          "http",
+          "failed to load " + asset + " (CORS or server error — allow origin " + location.origin + ")"
+        );
     } catch {
-      add("http", "nothing answers at " + origin + " (server down?)");
+      add(
+        "http",
+        "nothing answers at " + origin + " (server down or blocked by CSP?)"
+      );
     }
-    probing.delete(origin);
+    probing.delete(key);
   }
   function watchProblems() {
     const early = window.__midasEarly;
