@@ -366,10 +366,16 @@ async function copyProjectAsync(root, copyTo) {
     work = [];
   files.git = true;
   const candidates = list.filter((rel) => !skipped(rel));
+  // Only call realpathNative on files with case-colliding spellings in the git index.
+  const lowerCounts = new Map();
+  for (const rel of candidates) {
+    const low = rel.toLowerCase();
+    lowerCounts.set(low, (lowerCounts.get(low) || 0) + 1);
+  }
   const resolved = new Array(candidates.length);
   await runPool(
     candidates.map((rel, idx) => ({ rel, idx })),
-    16,
+    32,
     async ({ rel, idx }) => {
       const path = join(root, rel);
       let st;
@@ -379,8 +385,13 @@ async function copyProjectAsync(root, copyTo) {
         return;
       }
       if (!st.isFile()) return;
-      let key = relative(realRoot, await realpathNative(path));
-      if (key.startsWith("..")) key = relative(root, path);
+      let key;
+      if (lowerCounts.get(rel.toLowerCase()) > 1) {
+        key = relative(realRoot, await realpathNative(path));
+        if (key.startsWith("..")) key = relative(root, path);
+      } else {
+        key = rel.replaceAll("/", sep);
+      }
       resolved[idx] = { path, key, st };
     },
   );
@@ -400,7 +411,7 @@ async function copyProjectAsync(root, copyTo) {
       work.push({ ...item, target: null });
     }
   }
-  await runPool(work, 16, async ({ path, key, st, target }) => {
+  await runPool(work, 32, async ({ path, key, st, target }) => {
     files.set(key, await hashAndCopyFileAsync(path, target, st));
   });
   return files;
@@ -521,7 +532,14 @@ function initDraftBase(project) {
     const baselinePath = (dir) => dir + ".baseline.json";
     const candidates = [stable];
     for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.startsWith("session-"))
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith("session-trash-")) {
+        fs.promises
+          .rm(join(base, entry.name), { recursive: true, force: true })
+          .catch(() => {});
+        continue;
+      }
+      if (entry.name.startsWith("session-"))
         candidates.push(join(base, entry.name));
     }
     let root,
@@ -541,14 +559,25 @@ function initDraftBase(project) {
     }
     if (!resumed) {
       if (fs.existsSync(stable)) {
+        const trash = join(
+          base,
+          "session-trash-" + process.pid + "-" + randomBytes(3).toString("hex"),
+        );
         try {
-          fs.rmSync(stable, {
-            recursive: true,
-            force: true,
-            maxRetries: 5,
-            retryDelay: 50,
-          });
-        } catch {}
+          fs.renameSync(stable, trash);
+          fs.promises
+            .rm(trash, { recursive: true, force: true })
+            .catch(() => {});
+        } catch {
+          try {
+            fs.rmSync(stable, {
+              recursive: true,
+              force: true,
+              maxRetries: 5,
+              retryDelay: 50,
+            });
+          } catch {}
+        }
       }
       fs.rmSync(baselinePath(stable), {
         force: true,

@@ -2,11 +2,15 @@ import http from "node:http";
 import net from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { loopback, reachable } from "./host.js";
 
 export function hasDevScript(pkg) {
-  return pkg?.scripts?.dev ? "dev" : pkg?.scripts?.start ? "start" : null;
+  const scripts = pkg?.scripts;
+  if (!scripts || typeof scripts !== "object") return null;
+  for (const name of ["dev", "start", "start:dev", "serve"])
+    if (scripts[name]) return name;
+  return null;
 }
 
 export function detectPackageManager(root) {
@@ -42,15 +46,16 @@ export function localUrls(text) {
 }
 
 // True when the address serves a page, false when it is an API or fails.
-function servesPage(url) {
+function servesPage(url, timeoutMs = 0) {
   return new Promise((ok) => {
-    http
+    const req = http
       .get(
         url,
         {
           headers: { Accept: "text/html" },
           agent: false,
           autoSelectFamilyAttemptTimeout: 50,
+          ...(timeoutMs > 0 && { timeout: timeoutMs }),
         },
         (r) => {
           r.destroy();
@@ -62,7 +67,26 @@ function servesPage(url) {
         },
       )
       .on("error", () => ok(false));
+    if (timeoutMs > 0)
+      req.on("timeout", () => {
+        req.destroy();
+        ok(false);
+      });
   });
+}
+
+// Fast parallel probe for an already-running local web server.
+export async function probeLocalWebServer(
+  ports = [3000, 5173, 5174, 8000, 8080, 3001, 4000, 4200, 4321, 8081],
+) {
+  const results = await Promise.all(
+    ports.map(async (port) => {
+      const url = new URL("http://127.0.0.1:" + port);
+      if (!(await reachable(url))) return null;
+      return (await servesPage(url, 350)) ? url : null;
+    }),
+  );
+  return results.find(Boolean) || null;
 }
 
 function freePort() {
@@ -115,7 +139,13 @@ function killTree(child) {
             child.kill();
           } catch {}
         });
-        killer.once("close", finish);
+        killer.once("close", () => {
+          if (child.exitCode !== null || child.signalCode !== null) finish();
+          else {
+            const afterKill = setTimeout(finish, 250);
+            afterKill.unref?.();
+          }
+        });
       } catch {
         try {
           child.kill();
@@ -161,6 +191,26 @@ function spawnCommand(projectRoot, draftRoot, { command, script }, env) {
     throw Error("No valid dev or start script found in " + projectRoot);
   const pm = detectPackageManager(projectRoot);
   if (pm === "npm") {
+    const rawCmd = pkg?.scripts?.[scriptName];
+    if (
+      typeof rawCmd === "string" &&
+      rawCmd.trim() &&
+      !pkg.scripts["pre" + scriptName] &&
+      !pkg.scripts["post" + scriptName] &&
+      !/npm_(?:package|lifecycle)_/i.test(rawCmd)
+    ) {
+      // Bypass npm-cli.js cold boot (~500-900ms) by running the script directly with .bin on PATH.
+      const pathKey = Object.keys(env).find((k) => /^path$/i.test(k)) || "PATH";
+      const bins = [
+        join(draftRoot, "node_modules", ".bin"),
+        join(projectRoot, "node_modules", ".bin"),
+      ];
+      const nextEnv = {
+        ...env,
+        [pathKey]: [...bins, env[pathKey] || ""].filter(Boolean).join(delimiter),
+      };
+      return spawn(rawCmd, { ...opts, env: nextEnv, shell: true });
+    }
     const npmCli = findNpmCli();
     if (npmCli)
       return spawn(process.execPath, [npmCli, "run", scriptName], opts);
@@ -206,6 +256,7 @@ export async function startDevServer(
     const url = await new Promise((resolveReady, rejectReady) => {
       let settled = false,
         probing = false,
+        reprobe = false,
         firstUp = 0;
       const done = (fn, val) => {
         if (settled) return;
@@ -218,7 +269,11 @@ export async function startDevServer(
       // The output may also name an API or a proxy target, and an API may take PORT first.
       const candidates = new Map();
       const probe = async () => {
-        if (probing || settled) return;
+        if (settled) return;
+        if (probing) {
+          reprobe = true;
+          return;
+        }
         probing = true;
         try {
           await Promise.all(
@@ -234,6 +289,10 @@ export async function startDevServer(
           );
         } finally {
           probing = false;
+          if (reprobe && !settled) {
+            reprobe = false;
+            probe();
+          }
         }
         // No page yet: a slow first compile beats an address that already said no.
         if (firstUp && Date.now() - firstUp > 3000) {
@@ -275,7 +334,7 @@ export async function startDevServer(
       );
       signal?.addEventListener("abort", onAbort, { once: true });
       consider(new URL("http://127.0.0.1:" + port));
-      const poller = setInterval(probe, 80);
+      const poller = setInterval(probe, 40);
       poller.unref?.();
       const timer = setTimeout(
         () =>

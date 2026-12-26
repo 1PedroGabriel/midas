@@ -17,7 +17,11 @@ import {
   openBrowser,
   reachable,
 } from "./host.js";
-import { hasDevScript, startDevServer } from "./runner.js";
+import {
+  hasDevScript,
+  probeLocalWebServer,
+  startDevServer,
+} from "./runner.js";
 import { ensureGazeModels, readGazeProfile } from "./gaze-models.js";
 import pkg from "../package.json" with { type: "json" };
 // Agents without the Midas skill operate from these instructions and the tool descriptions.
@@ -110,6 +114,51 @@ function detectMode(root, command) {
     existsSync(resolve(root, "index.htm"))
   )
     return { mode: "static" };
+}
+// Auto-picks a single frontend subfolder in common monorepo layouts.
+function detectWebSubfolder(root) {
+  const hits = [];
+  for (const rel of [
+    "web",
+    "frontend",
+    "client",
+    "app",
+    "apps/web",
+    "packages/web",
+  ]) {
+    const sub = resolve(root, rel);
+    if (!statSync(sub, { throwIfNoEntry: false })?.isDirectory()) continue;
+    const found = detectMode(sub, undefined);
+    if (found) hits.push({ root: sub, ...found });
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+const manifestFiles = [
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "compose.yml",
+  "compose.yaml",
+  "package.json",
+  "composer.json",
+  "Gemfile",
+  "pyproject.toml",
+  "manage.py",
+  "go.mod",
+  "Cargo.toml",
+  "Makefile",
+];
+function inspectProjectHints(root) {
+  const hints = [];
+  for (const f of manifestFiles) {
+    if (existsSync(resolve(root, f))) hints.push(f);
+  }
+  const hasManifest = hints.length > 0;
+  if (
+    hints.includes("package.json") &&
+    !existsSync(resolve(root, "node_modules"))
+  )
+    hints.push("missing node_modules");
+  return { hasManifest, hints };
 }
 // A cancelled request's edits must not outlive it, whoever notices first.
 // keep: the agent may not know yet and still be editing.
@@ -221,7 +270,7 @@ tool(
       throw Error(
         "Pass either url (already-running server) or command (managed draft), not both.",
       );
-    const upstream = target ? loopback(target) : undefined;
+    let upstream = target ? loopback(target) : undefined;
     if (opening)
       throw Error(
         "open_design is already starting. Wait for it to finish, then call it again.",
@@ -273,15 +322,34 @@ tool(
           queue = new Queue(),
           diagnostics = new Diagnostics();
         queue.onProblem = (kind, text) => diagnostics.add(kind, text);
-        const detected = upstream
+        let effectiveRoot = root;
+        let detected = upstream
           ? { mode: "proxy" }
-          : detectMode(root, command) || (vision ? { mode: "vision" } : null);
-        if (!detected)
-          throw Error(
-            "Midas cannot serve " +
-              root +
-              " directly (no dev/start script or index.html found). Start your backend/containers or dev server and pass its local url, or pass command to run a custom dev server in a draft.",
-          );
+          : detectMode(root, command);
+        if (!detected) {
+          const sub = detectWebSubfolder(root);
+          if (sub) {
+            effectiveRoot = sub.root;
+            detected = { mode: sub.mode, script: sub.script };
+          } else {
+            const { hasManifest, hints } = inspectProjectHints(root);
+            const live = hasManifest ? await probeLocalWebServer() : null;
+            if (live) {
+              upstream = live;
+              detected = { mode: "proxy" };
+            } else if (vision) {
+              detected = { mode: "vision" };
+            } else {
+              throw Error(
+                "Midas cannot serve " +
+                  root +
+                  " directly (no dev/start script or index.html found)." +
+                  (hints.length ? " Detected: " + hints.join(", ") + "." : "") +
+                  " Start your backend/containers or dev server and pass its local url, or pass command to run a custom dev server in a draft.",
+              );
+            }
+          }
+        }
         const { mode, script } = detected;
         if (vision) ensureGazeModels().catch(() => {});
         if (upstream && !(await reachable(upstream)))
@@ -293,8 +361,8 @@ tool(
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
         if (mode !== "proxy" && mode !== "vision")
-          draft = await createDraftAsync(root);
-        else if (mode === "proxy") draft = createBranchDraft(root);
+          draft = await createDraftAsync(effectiveRoot);
+        else if (mode === "proxy") draft = createBranchDraft(effectiveRoot);
         const pending = draft?.resumed ? draft.review().files : [];
         for (const j of unfinished.get(root) ?? []) queue.jobs.set(j.id, j);
         queue.draft = draft ? pending.length : null;
@@ -353,7 +421,7 @@ tool(
           : Promise.resolve(null);
         const runnerPromise =
           mode === "managed"
-            ? startDevServer(root, draft.root, {
+            ? startDevServer(effectiveRoot, draft.root, {
                 command,
                 script,
                 signal: ac.signal,
@@ -363,19 +431,28 @@ tool(
                 return r;
               })
             : Promise.resolve(null);
-        await Promise.all([runnerPromise, reviewPromise]);
-        if (runner) proxyUpstream = runner.url;
-        if (review) queue.review = review.url;
-        if (ac.signal.aborted)
-          throw Error("Design mode was closed while opening.");
-        host = await createHost({
+        const hostArgs = (proxyUrl) => ({
           queue,
           token,
-          upstream: proxyUpstream,
+          upstream: proxyUrl,
           root: mode === "static" ? draft?.root : undefined,
-          watchRoot: draft?.root || root,
+          watchRoot: draft?.root || effectiveRoot,
           onResponse: (...args) => diagnostics.http(...args),
         });
+        if (mode === "managed") {
+          await Promise.all([runnerPromise, reviewPromise]);
+          if (runner) proxyUpstream = runner.url;
+          if (review) queue.review = review.url;
+          if (ac.signal.aborted)
+            throw Error("Design mode was closed while opening.");
+          host = await createHost(hostArgs(proxyUpstream));
+        } else {
+          const hostPromise = createHost(hostArgs(proxyUpstream)).then(
+            (h) => (host = h),
+          );
+          await Promise.all([hostPromise, reviewPromise]);
+          if (review) queue.review = review.url;
+        }
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
         const { url } = host;
@@ -415,7 +492,7 @@ tool(
         return {
           status: "open",
           ...(draft && !draft.isBranch && { draft: draft.root }),
-          ...workspace(root, draft),
+          ...workspace(effectiveRoot, draft),
           url: browser ? url : targetUrl,
           ...(vision && { visionUrl: studioUrl }),
           // A resumed draft carries edits from an earlier session that are not applied yet.

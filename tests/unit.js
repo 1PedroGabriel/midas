@@ -1368,7 +1368,7 @@ test("cancelling a claimed request restores the draft and keeps earlier edits", 
     await call("close_design");
   } finally {
     await client.close();
-    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
@@ -1447,7 +1447,7 @@ http.createServer((req, res) => {
     await call("close_design");
   } finally {
     await client.close();
-    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
@@ -1516,7 +1516,7 @@ s.listen(Number(process.env.PORT), "127.0.0.1", () => {
     await client.callTool({ name: "close_design" });
   } finally {
     await client.close();
-    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
@@ -2864,4 +2864,60 @@ test("MCP: open_design({ vision: true }) opens standalone Vision studio offline"
     fs.rmSync(empty, { recursive: true, force: true });
     fs.rmSync(tmpModels, { recursive: true, force: true });
   }
+});
+
+test("runner hasDevScript recognizes start:dev and serve", () => {
+  assert.equal(hasDevScript({ scripts: { "start:dev": "node a.js" } }), "start:dev");
+  assert.equal(hasDevScript({ scripts: { serve: "node b.js" } }), "serve");
+  assert.equal(hasDevScript({ scripts: { build: "tsc" } }), null);
+});
+
+test("open_design auto-detects a single frontend subfolder in a monorepo", async () => {
+  const mono = fs.mkdtempSync(join(os.tmpdir(), "midas-mono-"));
+  fs.mkdirSync(join(mono, "frontend"), { recursive: true });
+  fs.writeFileSync(join(mono, "frontend", "index.html"), "<h1>Mono</h1>");
+  const client = new Client({ name: "midas-mono-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  try {
+    const res = await client.callTool({
+      name: "open_design",
+      arguments: { project: mono, browser: false },
+    });
+    assert(!res.isError, res.content?.[0]?.text);
+    const body = JSON.parse(res.content[0].text);
+    assert.equal(body.project, join(mono, "frontend"));
+    assert(body.draft, "expected isolated draft for static frontend subfolder");
+    const html = await (await fetch(body.url.split("#")[0])).text();
+    assert.match(html, /Mono/);
+    await client.callTool({ name: "close_design" });
+  } finally {
+    await client.close();
+    fs.rmSync(mono, { recursive: true, force: true });
+  }
+});
+
+test("createDraftAsync deduplicates case-colliding git index entries", async () => {
+  const { createDraftAsync } = await import("../src/draft.js");
+  await withProject({ "Button.js": "export const B = 1;", "a.css": "a{}" }, async (dir, at) => {
+    const git = (...args) => execFileSync("git", args, { cwd: dir });
+    git("init", "-q");
+    git("add", "-A");
+    const sameName = fs.existsSync(at("BUTTON.js"));
+    if (sameName) {
+      git("config", "core.ignorecase", "false");
+      const sha = git("hash-object", "-w", "Button.js").toString().trim();
+      git("update-index", "--add", "--cacheinfo", `100644,${sha},button.js`);
+    }
+    const d = await createDraftAsync(dir);
+    try {
+      assert.deepEqual(d.review().files, []);
+    } finally {
+      d.close();
+    }
+  });
 });
