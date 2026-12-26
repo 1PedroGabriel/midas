@@ -3011,10 +3011,18 @@ test("HMR WS sniffer sends X-Midas-Rev baseline, falls back on silent HMR, and s
     host.ensureFresh(Date.now() - 20);
     await waitFor(() => lastRev() >= 1);
     assert.equal(lastRev(), 1, "ensureFresh must fall back when HMR is silent");
-    // Editing a non-template file while HMR is silent also triggers fallback reload.
+    // Unsolicited file writes while HMR is silent must NOT trigger reload loops.
     fs.writeFileSync(join(root, "app.tsx"), "export const v = 2;");
+    await pause(300);
+    assert.equal(
+      lastRev(),
+      1,
+      "unsolicited fs.watch write while HMR is active must not force reload",
+    );
+    // Calling ensureFresh (simulating finish_request) while HMR is silent DOES fall back to reload.
+    host.ensureFresh(Date.now() - 20);
     await waitFor(() => lastRev() >= 2);
-    assert.equal(lastRev(), 2, "silent HMR file edit must fall back to reload");
+    assert.equal(lastRev(), 2, "ensureFresh must fall back when HMR is silent");
     // 3. Real HMR update frame inside grace window suppresses duplicate reload.
     host.ensureFresh(Date.now());
     await pause(30);

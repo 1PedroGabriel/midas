@@ -77,11 +77,15 @@ const shouldIgnoreWatch = (filename) => {
   if (!parts.length) return true;
   if (ignoredWatchRootDirs.has(parts[0])) return true;
   if (parts[0] === "bootstrap" && parts[1] === "cache") return true;
+  if (parts.slice(0, -1).some((p) => p.startsWith(".") && p !== ".well-known"))
+    return true;
+  const base = parts.at(-1);
   // Written by the running app: reloading for them would make it write again.
   if (
-    /\.(log|db|sqlite3?|tmp|pid|lock|cache)$|-(wal|shm|journal)$/i.test(
-      parts.at(-1),
-    )
+    /\.(log|db|sqlite3?|tmp|pid|lock|cache|tsbuildinfo|swp|swo|pyc|pyo|bak|orig)$|-(wal|shm|journal)$|\.hot-update\.(?:js|mjs|json)$|\.timestamp-\d+/i.test(
+      base,
+    ) ||
+    base.endsWith("~")
   )
     return true;
   return parts.some((p) => ignoredWatchDirs.has(p));
@@ -557,8 +561,6 @@ export async function createHost({
       ? [...new Set(names.filter(Boolean).map((n) => basename(n)))]
       : undefined;
     emitRev(cssOnly ? "css" : "page", files, hasServerTemplate);
-    if (!hasServerTemplate && suppressReload())
-      scheduleHmrFallback(lastWatchAt, Math.round(hmrGraceMs * 1.4));
     return true;
   };
   const ensureFresh = (sinceMs, graceMs = hmrGraceMs) => {
