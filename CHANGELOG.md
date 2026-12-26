@@ -7,13 +7,19 @@ All notable changes to Midas are listed here. Versions follow [semantic versioni
 ### Added
 
 - `/midas vision` (`open_design({ vision: true })` and `npx -y midas-ui vision` CLI): downloads local MediaPipe Face Landmarker models on demand into `~/.midas/models/gaze/` and opens the Vision adaptation & live test studio (`/__midas/vision`).
-- 2-phase free-head-movement (VOR) eye-tracking training with a 27-feature head-invariant Ridge Regression model (`src/gaze-math.js`), One-Euro smoothing, 5-fold cross-validation error/coverage metrics, pose-diverse online click refinement, and global persistent profile sync (`~/.midas/models/gaze/profile.json`).
-- Voice dictation (`#mic`) and push-to-talk (`Alt+V`, freezing the gazed target when eye tracking is active) in the inspector composer, using Web Speech API with optional local offline Whisper CLI fallback (`src/transcribe.js` / `/__midas/transcribe`).
+- Pupil-first v4 eye tracking (`src/gaze-math.js`, `FEATURE_DIM = 18`) with neural `eyeLook*` blendshapes, `width²` eye weighting, row/col matrix auto-detect, Huber-IRLS Ridge Regression, distracted-click rejection, `OneEuroFilter` smoothing, **automatic eyeglasses anti-glare preprocessing** (`src/gaze-preprocess.js`), simplified **~15s continuous free-head training**, and drift detection warnings in the inspector bar.
+- Voice dictation (`#mic`) and push-to-talk (`Alt+V`, freezing the gazed target when eye tracking is active) with a **1.2s review window** (`Esc` cancels before sending) and optional local offline Whisper CLI fallback (`src/transcribe.js` / `/__midas/transcribe`).
+- **1-click Undo** per finished edit (`undoStack` + `undo` action on `/__midas`), green post-edit element flash (`.flash`), visible auto-recovery banner (`#recovering`) when a page breaks right after an edit, and **empty-space region selection** (`selection.region`) in Crop mode (`Alt+R`).
 
 ### Changed
 
-- Zero-friction `/midas` startup instructions and MCP server metadata: auto-prepare missing dependencies, `.env.example` defaults, backend services, containers, and Docker Desktop (`docker desktop start` / direct launch with ~60s polling), without excuses or jargon, offering crisp actionable choices only when genuinely blocked.
+- Zero-friction, parallelized `/midas` startup (`src/server.js`, `src/draft.js`, `src/runner.js`, `skills/midas/SKILL.md`): `open_design` runs first, auto-attaches already-running local web servers (`probeLocalWebServer`), auto-detects single frontend subfolders in common monorepos (`web`, `frontend`, `client`, `app`, `apps/web`, `packages/web`), supports `start:dev`/`serve` scripts, bypasses `npm-cli.js` cold boot when safe, runs `createHost`/`createReview` in parallel, skips per-file `realpathNative` unless case-colliding, moves stale drafts to background async trash, and launches parallel fast-model micro-subagents when services are stopped.
 - Cleaner minimalist inspector UI with progressive disclosure (`Styles` collapsed by default, `340px`/`420px` panel widths, borderless activity feed, hover-reveal grip, and subtle header/composer controls for Vision and voice).
+
+### Fixed
+
+- Passive RFC 6455 HMR WebSocket frame sniffing (`createHmrSniffer`) and `ensureFresh` fallback reload when HMR stays silent (e.g., Docker/WSL bind mounts), `waitForUpstream` readiness wait before reloading restarting servers, browser reload circuit-breaker (`#reloadGuard`, pauses after 3+ reloads in 6s), always-sent `X-Midas-Rev` baseline, and dot-directory/temp-file filtering in `shouldIgnoreWatch` to prevent reload loops.
+- Windows `EBUSY` race in `killTree()` by waiting for the child process exit after `taskkill`.
 
 ## 0.3.0
 

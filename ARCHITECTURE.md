@@ -6,7 +6,7 @@ Midas is a stdio MCP server plus a browser overlay. The agent's own conversation
 agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin on 127.0.0.1)
                          │                 ├─ managed dev server   (any dev/start/command in a draft + proxy)
                          │                 ├─ static file server   (plain folder with index.html/.htm, with a draft)
-                         │                 └─ reverse proxy        (external running dev server, draftless)
+                         │                 └─ reverse proxy        (external running dev server; midas/preview-* branch on git roots)
                          └── Queue ◀──POST /__midas / GET /__midas/events── overlay (src/overlay.js)
 ```
 
@@ -16,19 +16,21 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | --- | --- |
 | `cli.js` | Package entry. `serve` imports `src/server.js` in place when the dependencies resolve (npx, global install, checkout). A bare copy, such as a plugin clone, and the installer commands use a runtime: `~/.midas/runtime/<hash>`, a copy of the runtime files with production dependencies installed from the lockfile, scripts disabled. |
 | `src/setup.js` | Installer: merges the MCP entry and the skill into each agent's user (or `--project`) configuration, `doctor`, `update`, `uninstall`, and runtime cleanup. Refuses symlinks and foreign entries, writes atomically. |
-| `src/server.js` | MCP server: instructions, tools, one session, one host and one queue. |
-| `src/host.js` | Static server and reverse proxy. Validates `Host` and `Origin` on HTTP, SSE, and WebSocket upgrades, serves `/__midas/overlay.js` (GET/HEAD) and `/__midas/events` (authenticated SSE emitting `css`/`page` rev bumps), injects the overlay into full HTML documents, forwards WebSocket upgrades (HMR), suppresses fallback rev reloads when HMR is active, allows `/.well-known/` while hiding dotfiles, and debounces file-watch `rev` bumps. |
-| `src/runner.js` | Stack-agnostic dev server launcher: detects package manager from lockfile (or runs an explicit `command`), spawns inside the draft directory on a loopback port with safe Windows handling, parses local URLs from ANSI-stripped output, aborts cleanly, and kills the full process tree on close. |
+| `src/server.js` | MCP server: instructions, tools, single-frontend monorepo auto-detect, live port auto-attach, `undoStack`, `recovering` state, one session, one host and one queue. |
+| `src/host.js` | Static server and reverse proxy. Validates `Host` and `Origin` on HTTP, SSE, and WebSocket upgrades, serves pre-gzipped `/__midas/overlay.js` and scripts (`ETag`/`304`), `/__midas/events` (authenticated SSE emitting `css`/`page` rev bumps), adapts CSP headers (propagating script nonces) and cookies, injects the overlay into full HTML documents, passively sniffs RFC 6455 HMR WebSocket frames (`createHmrSniffer`), falls back cleanly via `ensureFresh` when HMR is silent, waits for restarting upstreams (`waitForUpstream`), ignores dot-directories/temp files in `fs.watch`, and debounces file-watch `rev` bumps. |
+| `src/runner.js` | Stack-agnostic dev server launcher: detects PM and `dev`/`start`/`start:dev`/`serve` scripts (or runs an explicit `command`), bypasses `npm-cli.js` cold boot when safe, probes already-running local ports in parallel (`probeLocalWebServer`), polls readiness at 40ms, parses local URLs from ANSI-stripped output, aborts cleanly, and kills the full process tree on close. |
 | `src/instrument.js` | Adds `data-midas-source="file:line:col"` to static HTML/HTM elements in the preview only, skipping comments and raw-text elements (`<title>`, `<xmp>`, `<noscript>`, `<script>`, `<style>`, `<textarea>`). |
-| `src/queue.js` | Validates browser messages with Zod (including per-record key limits on `styles` and `variables`), tracks live agent listening state (`waiting`/`busy`/`idle`), and holds up to 100 jobs. |
-| `src/review.js` | Review page for the draft on its own loopback port and unguessable path. Requires its exact `Host` and `Origin`, refuses framing, and arms the button only after the tab has been visible for a moment. |
+| `src/queue.js` | Validates browser messages with Zod (including optional `selection.region`, `undo` action, and per-record key limits on `styles` and `variables`), tracks live agent listening state (`waiting`/`busy`/`idle`), `undoId`, and `recovering`, and holds up to 100 jobs. |
+| `src/review.js` | Review page for the draft or temporary branch on its own loopback port and unguessable path. Requires its exact `Host` and `Origin`, refuses framing, and arms the button only after the tab has been visible for a moment. |
 | `src/early.js` | Classic script injected at the start of `<head>`. Records errors until the inspector loads. |
 | `src/wait.js` | Longest wait each client allows. |
 | `src/diagnostics.js` | Collects up to 50 distinct problems from the page, HTTP responses and the dev server, and delivers each one to the agent once. Drops URL query strings. |
-| `src/draft.js` | Working copy under `.midas-drafts/` (ignoring build/cache dirs including `.astro` and `.angular`) with a PID-aware lockfile, persisted baselines, atomic writes, bounded unified `diff()`, reviewed, conflict-checked batch apply, and `snapshot()`/`restore()` for cancelled requests. Cached hashes serve only the panel's file count; review, apply and close read every file. |
-| `src/gaze-math.js` | Pure zero-dep ESM (shared by Node and browser): 27-feature head-invariant iris/pose extractor, blink rejection, `OneEuroFilter` smoothing, and `GazeCalibrator` (weighted Ridge Regression with VOR head-movement samples, pose-diverse eviction, 5-fold CV error, and coverage metrics). |
+| `src/draft.js` | Working copy under `.midas-drafts/` (ignoring build/cache dirs including `.astro` and `.angular`) with parallel async copy (`createDraftAsync`), background trash cleanup, a PID-aware lockfile, persisted baselines, atomic writes, bounded unified `diff()`, reviewed conflict-checked batch apply, and `snapshot()`/`restore()` for cancelled/undone requests. |
+| `src/branch.js` | Temporary git branch isolation (`midas/preview-*`) for proxy mode on git repo roots: keeps the original branch untouched until incorporation or apply, and preserves unapplied edits on close while restoring the original branch. |
+| `src/gaze-math.js` | Pure zero-dep ESM (shared by Node and browser): 18-feature pupil-first v4 extractor with neural `eyeLook*` blendshapes, `width²` eye weighting, row/col matrix auto-detect, blink rejection, `OneEuroFilter` smoothing, Huber-IRLS Ridge Regression `GazeCalibrator`, and distracted-click rejection. |
+| `src/gaze-preprocess.js` | Automatic eyeglasses anti-glare preprocessing and eye-ROI contrast normalization prior to landmark detection. |
 | `src/gaze-models.js` | On-demand downloader and local cache for official MediaPipe Face Landmarker assets (`~/.midas/models/gaze/`), strict asset allowlist, and atomic global profile persistence (`profile.json`). |
-| `src/vision.js` | Self-contained CSP-nonce Vision adaptation & live test studio (`/__midas/vision`) with auto model download, 2-phase free-head-movement training, and live gaze + voice arena. |
+| `src/vision.js` | Self-contained CSP-nonce Vision adaptation & live test studio (`/__midas/vision`) with auto model download, ~15s continuous free-head-movement training, and live gaze + voice arena. |
 | `src/vision-cli.js` | Standalone CLI entry (`midas-ui vision`) that downloads models if missing and opens the Vision studio without needing an app server. |
 | `src/transcribe.js` | Zero-dep local offline Whisper CLI bridge (`whisper-cli`, `whisper-cpp`, `whisper`, or `faster_whisper`) for `/__midas/transcribe` fallback. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
@@ -59,9 +61,9 @@ Errors are returned as tool errors whose text names the next action, for example
 
 `open_design` chooses between three stack-agnostic modes:
 
-1. **proxy** when an external `url` is passed (cannot be combined with `command`). Only loopback `http` URLs that answer are accepted. Edits go to the project directly because the running dev server serves the originals; there is no draft (use git to review or revert).
-2. **managed** when `command` is passed or `package.json` has a `dev` or `start` script. Midas creates a draft in `.midas-drafts/`, launches the dev command inside it via `src/runner.js`, and proxies it with native HMR preserved (falling back to SSE/hot-CSS reloads when no HMR WebSocket is active).
-3. **static** when the folder has `index.html` or `index.htm` and no `dev` or `start` script.
+1. **proxy** when an external `url` is passed (cannot be combined with `command`) or a live local server is auto-detected on a project with manifests. Only loopback `http` URLs that answer are accepted. On git repo roots, `src/branch.js` isolates edits on a temporary `midas/preview-*` branch until incorporated; outside git repo roots, edits go to the project directly.
+2. **managed** when `command` is passed or `package.json` has a `dev`, `start`, `start:dev`, or `serve` script (including a single frontend subfolder auto-detected in common monorepo layouts). Midas creates a draft in `.midas-drafts/`, launches the dev command inside it via `src/runner.js`, and proxies it with native HMR preserved (falling back cleanly via `ensureFresh` when HMR stays silent or no HMR WebSocket is active).
+3. **static** when the folder has `index.html` or `index.htm` and no dev/start script.
 
 Otherwise the error asks the agent to pass `command` or start the project's dev server and retry with its URL.
 
@@ -75,11 +77,11 @@ The URL fragment carries a 256-bit token. The overlay moves it to tab session st
 
 The agent blocks in `wait_for_request`, so it keeps listening without a model call per round. The installer raises the tool timeout of Codex and Antigravity to an hour, and progress notifications every 20 seconds show the call is alive. It reports with `send_feedback` and `finish_request`. A queued request nobody claims for 15 seconds shows a hint in the panel. `send_feedback` is optional for quick edits. This is the portable pattern; MCP elicitation and tasks are not yet supported widely enough to replace it.
 
-When a request is claimed, the server snapshots the edited draft files. If the user cancels it, the next `send_feedback` or `finish_request` for that request copies the undone files to `.midas-drafts/cancelled/`, restores the snapshot and returns an error listing what was restored and what the agent must revert itself. Nothing is restored without a draft or when another request was already active at claim time.
+When a request is claimed, the server snapshots the edited draft files. If the user cancels it (or clicks **Undo** on the most recent finished edit via `undoStack`), the draft is restored from that snapshot (cancelled versions are backed up in `.midas-drafts/cancelled/` first). Nothing is restored without a draft/branch or when another request was already active at claim time.
 
-The overlay holds previewed CSS inline until the request finishes. Previews of several requests stack, and inline CSS the app wrote meanwhile is kept. Unsent CSS is saved in the tab's session storage and survives reloads.
+The overlay holds previewed CSS inline until the request finishes, flashes a green highlight over the edited element when done, keeps a reload circuit-breaker (`midas:reloads` pauses auto-reload after 3+ reloads in 6s), and supports empty-space region selection (`selection.region`) in Crop mode. Unsent CSS is saved in the tab's session storage and survives reloads.
 
-Requests carry runtime context, so the agent can fix causes outside the selected element. The host records failed responses it proxies, the runner keeps the dev server's recent output and exit code, and the overlay reports uncaught errors, `console.error` and failed calls to other origins with its next message. `wait_for_request` and `finish_request` attach what is new as `context`.
+Requests carry runtime context, so the agent can fix causes outside the selected element. The host records failed responses it proxies, the runner keeps the dev server's recent output and exit code, and the overlay reports uncaught errors, `console.error` and failed calls to other origins with its next message. `wait_for_request` and `finish_request` attach what is new as `context`, and when a page breaks right after an edit the panel displays an auto-recovery banner (`recovering`).
 
 ## Boundaries
 
@@ -87,7 +89,7 @@ Requests carry runtime context, so the agent can fix causes outside the selected
 
 - One project per server process. Clients that pool MCP processes must keep one design conversation per process.
 - Same-origin page scripts can read the session token. Use trusted apps only.
-- A page CSP that only allows nonce scripts blocks the overlay in proxy mode.
+- Vision downloads official MediaPipe Face Landmarker model files into `~/.midas/models/gaze/` only when enabled; camera and microphone processing remain 100% local.
 - Static mode does not copy `node_modules` into the draft.
 - Rectangles are clipped against scroll ancestors and refreshed every frame. Arbitrary clip paths, cross-origin frames, closed shadow roots and virtualized rows that leave the DOM are not guaranteed.
 - CSS previews are inline and temporary; an app rerender may replace them.
