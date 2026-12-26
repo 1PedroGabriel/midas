@@ -36,6 +36,7 @@ const gazePreprocessPath = "/__midas/gaze/preprocess.js";
 const gazeAssetsPrefix = "/__midas/gaze/assets/";
 const visionPath = "/__midas/vision";
 const transcribePath = "/__midas/transcribe";
+const scriptCache = new Map();
 const ignoredWatchDirs = new Set([
   ".git",
   ".midas-drafts",
@@ -465,13 +466,20 @@ export async function createHost({
     return origin === expectedOrigin;
   };
   const scriptEntry = (url) => {
-    const body = fs.readFileSync(new URL(url, import.meta.url));
+    const fileUrl = new URL(url, import.meta.url);
+    const st = fs.statSync(fileUrl);
+    const cached = scriptCache.get(url);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size)
+      return cached.entry;
+    const body = fs.readFileSync(fileUrl);
     const gz = zlib.gzipSync(body, { level: 6 });
     const hash = createHash("sha256")
       .update(body)
       .digest("base64url")
       .slice(0, 16);
-    return { body, gz, etag: `"${hash}"`, gzEtag: `"${hash}-gz"` };
+    const entry = { body, gz, etag: `"${hash}"`, gzEtag: `"${hash}-gz"` };
+    scriptCache.set(url, { mtimeMs: st.mtimeMs, size: st.size, entry });
+    return entry;
   };
   const scripts = {
     [overlayPath]: scriptEntry("./overlay.js"),

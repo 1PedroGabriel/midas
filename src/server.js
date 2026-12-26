@@ -22,7 +22,7 @@ import { ensureGazeModels, readGazeProfile } from "./gaze-models.js";
 import pkg from "../package.json" with { type: "json" };
 // Agents without the Midas skill operate from these instructions and the tool descriptions.
 const instructions = `Midas lets the user point at exactly what they mean in their running web app and ask for changes there, without switching between the screen and the chat. You get each request with its context.
-When the user asks to design or visually edit their app, make it zero-friction: bring the project up automatically in the configuration it needs (dependencies, local env defaults from .env.example if missing and startup breaks, backend, containers, dev server) in as few turns as possible, without reading app source, routes, middleware, CSP or .env up front (Midas's proxy handles cookies, CSP and redirects) and speaking in plain language without jargon or excuses. Call open_design immediately with the app folder's absolute path for a standalone dev/start script or static HTML folder (Midas creates an isolated draft copy and starts it, or pass command for a custom dev server). When the app runs behind a backend, containers or stopped services, attach its local url if already listening; otherwise tell the user in one plain line what you are starting and start the full setup immediately — never refuse or make excuses about Docker, containers or local services. If Docker Desktop is stopped, run docker desktop start or launch the app directly and poll docker info up to ~60s (cold starts take 30–60s) before bringing the stack up. Only if a real attempt fails, times out or truly requires the user (login, VPN, OS permission prompt, sandbox block), never leave a passive excuse or technical jargon: offer 2–3 simple, plain-language options (using your client's interactive choice tool when available), including opening what can run right now and a simple option for the user to start it with one copy-paste command and reply ready or paste the URL.
+When the user asks to design or visually edit their app, make it zero-friction and fast: for standalone apps, call open_design immediately on turn 1; for multi-service, backend, or container projects, never run independent checks and startup steps one by one — launch parallel micro-subagents on the fastest/lightweight model (flash_lite, flash, haiku, or fastest available in your client; or parallel tool calls when subagents are unavailable), each owning one small startup job simultaneously (e.g., ports/Docker/backend in parallel with deps/.env.example/frontend) so everything comes up together. Do not read app source, routes, middleware, CSP or .env up front (Midas's proxy handles cookies, CSP and redirects), and speak in plain language without jargon or excuses. Call open_design with the app folder's absolute path for a standalone dev/start script or static HTML folder (Midas creates an isolated draft copy and starts it, or pass command for a custom dev server). When the app runs behind a backend, containers or stopped services, attach its local url if already listening; otherwise tell the user in one plain line what you are starting and start the full setup immediately — never refuse or make excuses about Docker, containers or local services. If Docker Desktop is stopped, run docker desktop start or launch the app directly and poll docker info up to ~60s (cold starts take 30–60s) before bringing the stack up. Only if a real attempt fails, times out or truly requires the user (login, VPN, OS permission prompt, sandbox block), never leave a passive excuse or technical jargon: offer 2–3 simple, plain-language options (using your client's interactive choice tool when available), including opening what can run right now and a simple option for the user to start it with one copy-paste command and reply ready or paste the URL.
 If the user invokes /midas vision or asks to set up, calibrate, or test eye tracking and voice, call open_design with vision: true (Midas downloads local eye-tracking models automatically if missing and opens the Vision adaptation & live test studio where the user can adapt to free head movement and test gaze + voice).
 Then call wait_for_request, which blocks until the user sends something, and call it again after each result until it returns closed or the user stops. Without a pending wait nobody listens, and the user has to go back to the chat. If your client moves the call to the background, it is still listening: do not call it again, end your turn, and its result will wake you. On idle, call it again without messaging the user; if idle carries context, your last edit probably broke something, so check that first. For each request: reuse the styles and CSS variables from the selection payload, locate the target, make the edit directly (send_feedback is optional for quick single-file edits since wait_for_request already shows In progress), skip full builds/test suites for pure visual CSS/text tweaks (live preview verifies them), call finish_request, then immediately call wait_for_request again.
 Handle a request as if it had been typed in the chat, whether it is about design, backend, services or configuration, with all your usual tools. The user is looking at the panel: put results and questions in the finish_request feedback, and the answer arrives as a new request. Results may carry context with page errors, failed HTTP requests and dev server output; get_diagnostics returns it at any time.
@@ -250,7 +250,7 @@ tool(
       const link = useStudio
         ? studioUrl + "#midas=" + session.token
         : session.url + "#midas=" + session.token + (vision ? "&vision=1" : "");
-      if (vision) await ensureGazeModels().catch(() => {});
+      if (vision) ensureGazeModels().catch(() => {});
       if (browser) openBrowser(link);
       return {
         status: "open",
@@ -283,7 +283,7 @@ tool(
               " directly (no dev/start script or index.html found). Start your backend/containers or dev server and pass its local url, or pass command to run a custom dev server in a draft.",
           );
         const { mode, script } = detected;
-        if (vision) await ensureGazeModels().catch(() => {});
+        if (vision) ensureGazeModels().catch(() => {});
         if (upstream && !(await reachable(upstream)))
           throw Error(
             "Nothing answers at " +
@@ -305,15 +305,67 @@ tool(
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
         let proxyUpstream = upstream;
-        if (mode === "managed") {
-          runner = await startDevServer(root, draft.root, {
-            command,
-            script,
-            signal: ac.signal,
-          });
-          proxyUpstream = runner.url;
-          diagnostics.watch(runner);
-        }
+        const reviewPromise = draft
+          ? createReview({
+              read: () => {
+                undoCancelled(true);
+                const plan = draft.review();
+                const { files, deleted, added, revision } = plan;
+                return {
+                  files: slash(files),
+                  deleted: slash(deleted),
+                  added: slash(added),
+                  busy: working(queue),
+                  revision,
+                  diff: draft.diff(1 << 20, plan),
+                  ...(draft.isBranch && {
+                    branch: draft.branch,
+                    baseBranch: draft.baseBranch,
+                  }),
+                };
+              },
+              apply: (revision) => {
+                const applied = applyDraft(session, revision);
+                session.appliedByUser = [
+                  ...new Set([...(session.appliedByUser ?? []), ...applied]),
+                ];
+                return applied;
+              },
+              discard: (revision) => {
+                if (working(queue))
+                  throw Object.assign(
+                    Error(
+                      "Finish pending edits first: a request is still in progress.",
+                    ),
+                    { code: "busy" },
+                  );
+                undoCancelled(true);
+                const { discarded } = draft.discard(revision);
+                queue.draft = 0;
+                const list = slash(discarded);
+                session.discardedByUser = [
+                  ...new Set([...(session.discardedByUser ?? []), ...list]),
+                ];
+                session.bumpRev?.("page", true);
+                return list;
+              },
+            }).then((r) => (review = r))
+          : Promise.resolve(null);
+        const runnerPromise =
+          mode === "managed"
+            ? startDevServer(root, draft.root, {
+                command,
+                script,
+                signal: ac.signal,
+              }).then((r) => {
+                runner = r;
+                diagnostics.watch(runner);
+                return r;
+              })
+            : Promise.resolve(null);
+        await Promise.all([runnerPromise, reviewPromise]);
+        if (runner) proxyUpstream = runner.url;
+        if (review) queue.review = review.url;
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
         host = await createHost({
@@ -326,53 +378,6 @@ tool(
         });
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
-        if (draft) {
-          review = await createReview({
-            read: () => {
-              undoCancelled(true);
-              const plan = draft.review();
-              const { files, deleted, added, revision } = plan;
-              return {
-                files: slash(files),
-                deleted: slash(deleted),
-                added: slash(added),
-                busy: working(queue),
-                revision,
-                diff: draft.diff(1 << 20, plan),
-                ...(draft.isBranch && {
-                  branch: draft.branch,
-                  baseBranch: draft.baseBranch,
-                }),
-              };
-            },
-            apply: (revision) => {
-              const applied = applyDraft(session, revision);
-              session.appliedByUser = [
-                ...new Set([...(session.appliedByUser ?? []), ...applied]),
-              ];
-              return applied;
-            },
-            discard: (revision) => {
-              if (working(queue))
-                throw Object.assign(
-                  Error(
-                    "Finish pending edits first: a request is still in progress.",
-                  ),
-                  { code: "busy" },
-                );
-              undoCancelled(true);
-              const { discarded } = draft.discard(revision);
-              queue.draft = 0;
-              const list = slash(discarded);
-              session.discardedByUser = [
-                ...new Set([...(session.discardedByUser ?? []), ...list]),
-              ];
-              session.bumpRev?.("page", true);
-              return list;
-            },
-          });
-          queue.review = review.url;
-        }
         const { url } = host;
         if (new URL(url).hostname !== "127.0.0.1") throw Error("Invalid host");
         session = {
