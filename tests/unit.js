@@ -3051,3 +3051,158 @@ test("HMR WS sniffer sends X-Midas-Rev baseline, falls back on silent HMR, and s
     });
   }
 });
+
+test("Queue accepts selection.region and recovering; finished edit supports 1-click undo; ensureFresh waits for restarting upstream", async () => {
+  // 1. Queue region + recovering
+  const q = new Queue();
+  q.recovering = true;
+  const regSel = {
+    viewport: [1280, 720],
+    scroll: [0, 0],
+    items: [],
+    scope: "instance",
+    changes: {},
+    region: { box: [10, 20, 120, 80], inContainer: [0.1, 0.2] },
+  };
+  const regId = randomUUID();
+  const submitted = q.receive({
+    action: "submit",
+    id: regId,
+    prompt: "add card here",
+    selection: regSel,
+  });
+  assert.equal(submitted.recovering, true);
+  assert.deepEqual(q.selection.region, regSel.region);
+  assert.equal(q.receive({ action: "poll" }).recovering, true);
+
+  // 2. 1-click undo on finished MCP request
+  const project = fs.mkdtempSync(join(os.tmpdir(), "midas-undo-job-"));
+  fs.writeFileSync(join(project, "index.html"), "<h1>before</h1>");
+  const client = new Client({ name: "midas-undo-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  const call = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    if (r.isError) throw Error(r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  try {
+    const { url, draft } = await call("open_design", {
+      project,
+      browser: false,
+    });
+    const [base, token] = url.split("#midas=");
+    const post = async (body) => {
+      const res = await fetch(new URL("/__midas", base), {
+        method: "POST",
+        headers: {
+          origin: new URL(base).origin,
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const id = randomUUID();
+    await post({
+      action: "submit",
+      id,
+      prompt: "change heading",
+      selection: {
+        viewport: [800, 600],
+        scroll: [0, 0],
+        items: [],
+        scope: "instance",
+        changes: {},
+      },
+    });
+    assert.equal((await call("wait_for_request", { seconds: 1 })).id, id);
+    fs.writeFileSync(join(draft, "index.html"), "<h1>after</h1>");
+    await call("finish_request", { id, feedback: "Updated", success: true });
+    const afterFinish = await post({ action: "poll" });
+    assert.equal(afterFinish.undoId, id);
+    const revBeforeUndo = Number((await fetch(base)).headers.get("x-midas-rev"));
+    const undone = await post({ action: "undo", id });
+    assert.equal(undone.undoId, undefined);
+    assert.equal(
+      undone.jobs.find((j) => j.id === id)?.status,
+      "undone",
+    );
+    assert.equal(
+      fs.readFileSync(join(draft, "index.html"), "utf8"),
+      "<h1>before</h1>",
+    );
+    const revAfterUndo = Number((await fetch(base)).headers.get("x-midas-rev"));
+    assert(revAfterUndo > revBeforeUndo, "undo must bump rev for reload");
+    await call("close_design");
+  } finally {
+    await client.close();
+    fs.rmSync(project, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
+  }
+
+  // 3. ensureFresh waits for temporarily restarting upstream before bumping rev
+  const probeSrv = net.createServer();
+  await new Promise((ok) => probeSrv.listen(0, "127.0.0.1", ok));
+  const restartPort = probeSrv.address().port;
+  await new Promise((ok) => probeSrv.close(ok));
+  const host = await createHost({
+    queue: new Queue(),
+    token: "t",
+    upstream: new URL("http://127.0.0.1:" + restartPort),
+  });
+  const ac = new AbortController();
+  const lateUpstream = http.createServer((req, res) =>
+    res.writeHead(200, { "content-type": "text/html" }).end("<p>back</p>"),
+  );
+  try {
+    const sse = await fetch(new URL("/__midas/events", host.url), {
+      headers: { authorization: "Bearer t" },
+      signal: ac.signal,
+    });
+    let buf = "";
+    const dec = new TextDecoder();
+    const reader = sse.body.getReader();
+    const pump = (async () => {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+        }
+      } catch {}
+    })();
+    const lastRev = () => {
+      const m = buf.match(/"rev":(\d+)/g);
+      return m ? Number(m.at(-1).split(":")[1]) : -1;
+    };
+    const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    while (lastRev() < 0) await pause(15);
+    const t0 = Date.now();
+    host.ensureFresh(t0);
+    await pause(120);
+    assert.equal(lastRev(), 0, "must wait while upstream is still down");
+    await new Promise((ok) => lateUpstream.listen(restartPort, "127.0.0.1", ok));
+    const end = Date.now() + 2000;
+    while (lastRev() < 1 && Date.now() < end) await pause(25);
+    assert.equal(lastRev(), 1, "must bump rev once upstream answers again");
+    assert(Date.now() - t0 >= 120);
+    ac.abort();
+    await pump;
+  } finally {
+    ac.abort();
+    await host.close();
+    lateUpstream.closeAllConnections?.();
+    lateUpstream.close();
+  }
+});

@@ -268,6 +268,22 @@ try {
         (i) => i.tag === "article",
       ),
     );
+    // Dragging Crop over empty space selects a region payload with coordinates.
+    await p.evaluate(() => {
+      const z = document.createElement("div");
+      z.id = "emptyZone";
+      z.style.cssText = "position:fixed;left:12px;top:12px;width:120px;height:80px;z-index:2147483600;background:transparent;";
+      document.body.append(z);
+    });
+    await btn("crop").click();
+    await p.mouse.move(22, 22);
+    await p.mouse.down();
+    await p.mouse.move(92, 72);
+    await p.mouse.up();
+    const regionPayload = JSON.parse(await ui.locator("pre").textContent());
+    assert.deepEqual(regionPayload.region?.box, [22, 22, 70, 50]);
+    assert.match(await ui.locator("#info").textContent(), /70×50/);
+    await p.evaluate(() => document.getElementById("emptyZone")?.remove());
     await click(first);
     // Keys typed in the app or the prompt never clear work or send by accident.
     await btn("background-color").fill("#00ff00");

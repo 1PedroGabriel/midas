@@ -29,7 +29,8 @@ export function connect($, token, onClosed, onJobs) {
     thread = { ...thread, ...JSON.parse(sessionStorage.getItem(threadKey)) };
   } catch {}
   const hiddenSet = new Set(thread.hidden);
-  const finished = (j) => ["done", "failed", "cancelled"].includes(j.status);
+  const finished = (j) =>
+    ["done", "failed", "cancelled", "undone"].includes(j.status);
   function remember() {
     const ids = new Set(last.map((j) => j.id));
     thread.hidden = thread.hidden.filter((id) => ids.has(id));
@@ -135,7 +136,8 @@ export function connect($, token, onClosed, onJobs) {
         handleRev(nextNum, res.headers.get("x-midas-kind"), files);
       }
     }
-    const { jobs, draft, review, branch, agent } = await res.json();
+    const { jobs, draft, review, branch, agent, undoId, recovering } =
+      await res.json();
     const agentState =
       agent === "waiting" || agent === "busy" || agent === "idle"
         ? agent
@@ -160,7 +162,8 @@ export function connect($, token, onClosed, onJobs) {
     live = jobs.some((j) => ["queued", "active"].includes(j.status));
     status("online", agentState);
     idle(jobs, agentState);
-    render(jobs);
+    renderRecovering(recovering);
+    render(jobs, undoId);
     onJobs?.(jobs);
     drafted(draft, review, branch);
   }
@@ -173,7 +176,7 @@ export function connect($, token, onClosed, onJobs) {
     if (pinned) list.scrollTop = list.scrollHeight;
   }).observe(list);
   // Updates only what changed: screen readers hear new text once and reading position is kept.
-  function render(jobs) {
+  function render(jobs, undoId) {
     last = jobs;
     const ids = new Set(jobs.map((j) => j.id));
     for (const [id, view] of rendered) {
@@ -193,7 +196,8 @@ export function connect($, token, onClosed, onJobs) {
           state = document.createElement("strong"),
           time = document.createElement("time"),
           text = document.createElement("span"),
-          cancel = document.createElement("button");
+          cancel = document.createElement("button"),
+          undo = document.createElement("button");
         if (!thread.at[j.id]) {
           thread.at[j.id] = Date.now();
           fresh = true;
@@ -208,10 +212,15 @@ export function connect($, token, onClosed, onJobs) {
         cancel.type = "button";
         cancel.textContent = t("cancel");
         cancel.onclick = () => rpc({ action: "cancel", id: j.id }).catch(error);
-        reply.append(state, time, cancel, text);
+        undo.type = "button";
+        undo.className = "undo-job";
+        undo.textContent = t("undo");
+        undo.hidden = true;
+        undo.onclick = () => rpc({ action: "undo", id: j.id }).catch(error);
+        reply.append(state, time, cancel, undo, text);
         item.append(prompt, reply);
         list.append(item);
-        view = { item, state, text, cancel };
+        view = { item, state, text, cancel, undo };
         rendered.set(j.id, view);
       }
       if (view.item.dataset.state !== j.status) {
@@ -219,6 +228,7 @@ export function connect($, token, onClosed, onJobs) {
         view.state.textContent = t(j.status);
         view.cancel.hidden = !["queued", "active"].includes(j.status);
       }
+      view.undo.hidden = !(j.status === "done" && j.id === undoId);
       if (view.text.textContent !== j.feedback)
         view.text.textContent = j.feedback;
     }
@@ -336,6 +346,32 @@ export function connect($, token, onClosed, onJobs) {
     }
     return true;
   }
+  function renderRecovering(on) {
+    const el = $("recovering");
+    if (el) {
+      el.hidden = !on;
+      el.textContent = on ? t("autoFixing") : "";
+    }
+    panel?.toggleAttribute("data-recovering", Boolean(on));
+  }
+  const reloadGuardEl = $("reloadGuard");
+  function showReloadGuard() {
+    if (!reloadGuardEl) return;
+    const text = document.createElement("span");
+    text.textContent = t("reloadPaused");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = t("reloadNow");
+    btn.onclick = () => {
+      try {
+        sessionStorage.removeItem("midas:reloads");
+      } catch {}
+      reloadGuardEl.hidden = true;
+      location.reload();
+    };
+    reloadGuardEl.replaceChildren(text, btn);
+    reloadGuardEl.hidden = false;
+  }
   function handleRev(nextRev, kind, files) {
     if (lastRev === null) {
       lastRev = nextRev;
@@ -346,6 +382,24 @@ export function connect($, token, onClosed, onJobs) {
     const consecutive = nextRev === lastRev + 1;
     lastRev = nextRev;
     if (kind === "css" && consecutive && hotSwapCss(nextRev, files)) return;
+    const now = Date.now();
+    let recent = [];
+    try {
+      const raw = JSON.parse(sessionStorage.getItem("midas:reloads") || "[]");
+      if (Array.isArray(raw))
+        recent = raw.filter(
+          (ts) => typeof ts === "number" && now - ts < 6000,
+        );
+    } catch {}
+    if (recent.length >= 3) {
+      reloading = false;
+      showReloadGuard();
+      return;
+    }
+    recent.push(now);
+    try {
+      sessionStorage.setItem("midas:reloads", JSON.stringify(recent));
+    } catch {}
     reloading = true;
     // Let a sentence being typed end first, but not for long.
     const latest = Date.now() + 5000;
@@ -414,6 +468,8 @@ export function connect($, token, onClosed, onJobs) {
     for (const stop of timers) stop();
     actionError = connError = "";
     status("ended");
+    renderRecovering(false);
+    if (reloadGuardEl) reloadGuardEl.hidden = true;
     $("notice").removeAttribute("data-warn");
     $("notice").textContent = t("endedHint");
     onClosed();

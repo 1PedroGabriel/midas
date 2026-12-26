@@ -97,6 +97,22 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
   let featureRing = [];
   let candidates = [];
   let lastNotice = "";
+  let driftErrors = [];
+  let rejectedStreak = 0;
+  let drifted = false;
+
+  function setDrift(on) {
+    if (drifted === on) return;
+    drifted = on;
+    bar?.toggleAttribute("data-drift", on);
+    if (barText) barText.textContent = on ? t("gazeDriftHint") : defaultBarText;
+  }
+
+  function resetDrift() {
+    driftErrors = [];
+    rejectedStreak = 0;
+    setDrift(false);
+  }
 
   const authHeaders = () => ({ Authorization: "Bearer " + token });
 
@@ -340,6 +356,7 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     if (calibrating) return;
     prevModel = calibrated ? calibrator.serialize() : null;
     if (typeof calibrator.reset === "function") calibrator.reset();
+    resetDrift();
     calIndex = 0;
     calibrating = true;
     hideOverlays();
@@ -387,6 +404,7 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     prevModel = null;
     if (ok) {
       calibrated = true;
+      resetDrift();
       saveModelNow();
       resetFilters();
       barText.textContent = defaultBarText;
@@ -488,6 +506,7 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     lastLandmarks = null;
     featureRing = [];
     candidates = [];
+    resetDrift();
     preprocessor.reset();
     resetFilters();
     hideOverlays();
@@ -538,6 +557,7 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
       active = true;
       lastVideoTime = -1;
       resetFilters();
+      resetDrift();
       barText.textContent = defaultBarText;
       bar.hidden = false;
       calibrated = await loadModel();
@@ -613,15 +633,25 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
       if (!lastFeatures || performance.now() - lastFeatureAt >= CLICK_MAX_AGE_MS)
         return;
       if (!innerWidth || !innerHeight) return;
-      if (
-        calibrator.addClick(
-          lastFeatures,
-          clamp(e.clientX / innerWidth, 0, 1),
-          clamp(e.clientY / innerHeight, 0, 1),
-        ) &&
-        calibrator.fit()
-      ) {
-        scheduleSave();
+      const clickNx = clamp(e.clientX / innerWidth, 0, 1);
+      const clickNy = clamp(e.clientY / innerHeight, 0, 1);
+      const pred = calibrator.predict(lastFeatures);
+      const err = pred ? Math.hypot(pred.x - clickNx, pred.y - clickNy) : 0;
+      const accepted = calibrator.addClick(lastFeatures, clickNx, clickNy);
+      if (accepted) {
+        rejectedStreak = 0;
+        if (err <= 0.12) {
+          driftErrors = [];
+          setDrift(false);
+        } else if (err > 0.16) {
+          driftErrors.push(err);
+          if (driftErrors.length > 4) driftErrors.shift();
+          if (driftErrors.length >= 3) setDrift(true);
+        }
+        if (calibrator.fit()) scheduleSave();
+      } else if (err > 0.16 && err < 0.45) {
+        rejectedStreak += 1;
+        if (rejectedStreak >= 3) setDrift(true);
       }
     },
     true,

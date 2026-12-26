@@ -43,10 +43,17 @@ const selection = z.object({
     .max(40),
   scope: z.enum(["instance", "shared"]),
   changes: z.record(text, text),
+  region: z
+    .object({
+      box: z.array(z.number()).length(4),
+      inContainer: pair.optional(),
+    })
+    .optional(),
 });
 const message = z.discriminatedUnion("action", [
   z.object({ action: z.literal("poll") }),
   z.object({ action: z.literal("cancel"), id: z.string().uuid() }),
+  z.object({ action: z.literal("undo"), id: z.string().uuid() }),
   z.object({ action: z.literal("select"), selection }),
   z.object({
     action: z.literal("submit"),
@@ -76,6 +83,9 @@ export class Queue {
   // Temporary git branch name when proxy mode isolates edits on a branch.
   branch = null;
   baseBranch = null;
+  undoId = null;
+  recovering = false;
+  onUndo = null;
   wake() {
     for (const f of [...this.listeners]) f();
   }
@@ -138,6 +148,8 @@ export class Queue {
           branch: this.branch,
           ...(this.baseBranch && { baseBranch: this.baseBranch }),
         }),
+        ...(this.undoId && { undoId: this.undoId }),
+        ...(this.recovering && { recovering: true }),
         agent: this.agentState(),
       };
     }
@@ -167,6 +179,7 @@ export class Queue {
       if (j && ["queued", "active"].includes(j.status))
         this.update(m.id, "", "cancelled");
     }
+    if (m.action === "undo") this.onUndo?.(m.id);
     return {
       jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
       draft: this.draft,
@@ -175,6 +188,8 @@ export class Queue {
         branch: this.branch,
         ...(this.baseBranch && { baseBranch: this.baseBranch }),
       }),
+      ...(this.undoId && { undoId: this.undoId }),
+      ...(this.recovering && { recovering: true }),
       agent: this.agentState(),
     };
   }

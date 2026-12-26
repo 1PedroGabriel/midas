@@ -6,6 +6,7 @@ export function attachPicker({
   panel,
   $,
   selection,
+  region: getRegion,
   select,
   renderInfo,
   reconcile,
@@ -93,10 +94,12 @@ export function attachPicker({
       return;
     }
     const sel = selection();
+    const area = getRegion?.() || null;
     watchSelection(sel);
     const nodes = [...sel, ...(hover && !sel.includes(hover) ? [hover] : [])];
+    const total = nodes.length + (area ? 1 : 0);
     const marks = $("marks");
-    while (marks.children.length > nodes.length) marks.lastChild.remove();
+    while (marks.children.length > total) marks.lastChild.remove();
     let layout = "";
     nodes.forEach((n, i) => {
       let mark = marks.children[i];
@@ -109,6 +112,7 @@ export function attachPicker({
       const box = visible(n);
       const isHover = i >= sel.length;
       mark.toggleAttribute("data-hover", isHover);
+      mark.removeAttribute("data-region");
       let label;
       if (!isHover) {
         label = String(i + 1);
@@ -139,6 +143,30 @@ export function attachPicker({
       );
       mark.toggleAttribute("data-end", !!box && box.x + 180 > innerWidth);
     });
+    if (area) {
+      let mark = marks.children[nodes.length];
+      if (!mark) {
+        mark = document.createElement("div");
+        mark.className = "mark";
+        mark.append(document.createElement("i"));
+        marks.append(mark);
+      }
+      const box = {
+        x: area.box[0],
+        y: area.box[1],
+        width: area.box[2],
+        height: area.box[3],
+      };
+      mark.removeAttribute("data-hover");
+      mark.setAttribute("data-region", "");
+      const label = t("regionLabel", box.width, box.height);
+      if (mark.firstChild.textContent !== label)
+        mark.firstChild.textContent = label;
+      draw(mark, box);
+      mark.toggleAttribute("data-below", box.y < 24);
+      mark.removeAttribute("data-inside");
+      mark.toggleAttribute("data-end", box.x + 180 > innerWidth);
+    }
     if (start) {
       stillFrames = 0;
       lastLayout = layout;
@@ -346,7 +374,37 @@ export function attachPicker({
             )
               kept.push(n);
           }
-          select(kept);
+          if (kept.length > 0) {
+            select(kept);
+          } else if (a.width >= 12 && a.height >= 12) {
+            const hit = hitTarget(a.x + a.width / 2, a.y + a.height / 2, host);
+            const container =
+              hit && hit !== host && hit !== document.documentElement
+                ? hit
+                : document.body;
+            const cBox = container !== document.body ? visible(container) : null;
+            const area = {
+              box: [
+                Math.round(a.x),
+                Math.round(a.y),
+                Math.round(a.width),
+                Math.round(a.height),
+              ],
+              ...(cBox && {
+                inContainer: [
+                  Math.round(((a.x - cBox.x) / Math.max(1, cBox.width)) * 100) /
+                    100,
+                  Math.round(
+                    ((a.y - cBox.y) / Math.max(1, cBox.height)) * 100,
+                  ) / 100,
+                ],
+              }),
+            };
+            select(container !== document.body ? [container] : [], area);
+            if ($("body").hidden) $("fold").click();
+          } else {
+            select([]);
+          }
         } else if (type === "pointerup" && mode === "pick" && target) {
           select(
             e.shiftKey
@@ -381,7 +439,11 @@ export function attachPicker({
           ));
       if (e.key === "Escape" && !inPanel) {
         if (mode === "crop") setMode("pick");
-        else if (mode !== "browse" && !inEditable && selection().length)
+        else if (
+          mode !== "browse" &&
+          !inEditable &&
+          (selection().length || getRegion?.())
+        )
           select([]);
         return;
       }

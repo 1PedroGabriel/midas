@@ -81,6 +81,7 @@ async function close() {
         open.map((j) => ({ ...j, status: "queued", feedback: "" })),
       );
     old?.queue.wake();
+    clearTimeout(old?.recoveringTimer);
     await old?.close();
     await old?.review?.close();
     await old?.runner?.close();
@@ -190,6 +191,8 @@ function applyDraft({ queue, draft }, revision) {
     throw e;
   }
   queue.draft = 0;
+  if (session) session.undoStack = [];
+  queue.undoId = null;
   return slash(applied);
 }
 const readOnly = { readOnlyHint: true };
@@ -322,6 +325,29 @@ tool(
           queue = new Queue(),
           diagnostics = new Diagnostics();
         queue.onProblem = (kind, text) => diagnostics.add(kind, text);
+        queue.onUndo = (id) => {
+          if (!session?.draft)
+            throw Error("Nothing to undo: edits go directly to the project.");
+          if (working(queue))
+            throw Error(
+              "Finish pending edits first: a request is still in progress.",
+            );
+          const top = session.undoStack.at(-1);
+          if (!top || top.id !== id)
+            throw Error("Only the most recent finished edit can be undone.");
+          const { kept } = session.draft.restore(top.before);
+          session.undoStack.pop();
+          queue.draft = session.draft.review(true).files.length;
+          queue.undoId = session.undoStack.at(-1)?.id ?? null;
+          const job = queue.jobs.get(id);
+          if (job) {
+            job.status = "undone";
+            job.feedback = kept.length
+              ? "Partially undone (kept: " + slash(kept).join(", ") + ")"
+              : "";
+          }
+          session.bumpRev?.("page", true);
+        };
         let effectiveRoot = root;
         let detected = upstream
           ? { mode: "proxy" }
@@ -410,6 +436,8 @@ tool(
                 undoCancelled(true);
                 const { discarded } = draft.discard(revision);
                 queue.draft = 0;
+                if (session) session.undoStack = [];
+                queue.undoId = null;
                 const list = slash(discarded);
                 session.discardedByUser = [
                   ...new Set([...(session.discardedByUser ?? []), ...list]),
@@ -470,6 +498,7 @@ tool(
           command,
           upstream: upstream?.origin,
           repeated: new Set(),
+          undoStack: [],
         };
         unfinished.delete(root);
         const opened = session;
@@ -480,7 +509,15 @@ tool(
           clearTimeout(opened.breaking);
           opened.breaking = setTimeout(() => {
             opened.broke = diagnostics.seq > diagnostics.delivered;
-            if (opened.broke) queue.wake();
+            if (opened.broke) {
+              queue.recovering = true;
+              clearTimeout(opened.recoveringTimer);
+              opened.recoveringTimer = setTimeout(() => {
+                queue.recovering = false;
+              }, 30000);
+              opened.recoveringTimer.unref?.();
+              queue.wake();
+            }
           }, 500);
         };
         const studioUrl = new URL("/__midas/vision", url).href;
@@ -649,11 +686,17 @@ tool(
     const { appliedByUser, discardedByUser } = session;
     session.appliedByUser = undefined;
     session.discardedByUser = undefined;
+    const nextResult = queue.next();
+    const fresh = diagnostics.fresh();
+    if (!fresh.context && nextResult.status === "idle") {
+      queue.recovering = false;
+      clearTimeout(session.recoveringTimer);
+    }
     return {
-      ...queue.next(),
+      ...nextResult,
       ...(appliedByUser && { appliedByUser }),
       ...(discardedByUser && { discardedByUser }),
-      ...diagnostics.fresh(),
+      ...fresh,
     };
   },
 );
@@ -711,6 +754,8 @@ tool(
   ({ id, feedback, success }) => {
     const { claim, draft, queue, diagnostics } = session;
     report(id, feedback, success ? "done" : "failed");
+    queue.recovering = false;
+    clearTimeout(session.recoveringTimer);
     const claimAt = claim?.at ?? session.claimAt ?? 0;
     const watched = (session.lastWatchAt?.() ?? 0) >= claimAt && claimAt > 0;
     if (draft) {
@@ -729,6 +774,21 @@ tool(
             (!beforeHashes || beforeHashes.get(key) !== after),
         );
       } catch {}
+      if (
+        success &&
+        claim?.id === id &&
+        claim.before &&
+        revision &&
+        revision !== claim.revision
+      ) {
+        session.undoStack.push({
+          id,
+          before: claim.before,
+          afterRevision: revision,
+        });
+        if (session.undoStack.length > 10) session.undoStack.shift();
+        queue.undoId = id;
+      }
       // An answer without edits must not reload the page under the user.
       if (!revision || revision !== claim?.revision || watched) {
         if (forceReload) session.bumpRev?.("page", true);

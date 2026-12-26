@@ -350,6 +350,16 @@ export function reachable(u) {
   });
 }
 
+async function waitForUpstream(u, maxMs = 1800) {
+  if (await reachable(u)) return true;
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 120));
+    if (await reachable(u)) return true;
+  }
+  return false;
+}
+
 const hmrIgnoreTypes = new Set([
   "connected",
   "ping",
@@ -480,6 +490,7 @@ export async function createHost({
     watcher,
     expectedHost,
     expectedOrigin,
+    closed = false,
     hmrSockets = 0,
     sawUpgrade = false,
     lastHmrUpdateAt = 0,
@@ -509,10 +520,12 @@ export async function createHost({
     hmrFallbackTargetAt = Math.max(hmrFallbackTargetAt, targetAt);
     clearTimeout(hmrFallbackTimer);
     const delay = hmrSockets > 0 ? graceMs : Math.min(graceMs, 250);
-    hmrFallbackTimer = setTimeout(() => {
+    hmrFallbackTimer = setTimeout(async () => {
       hmrFallbackTimer = null;
       const target = hmrFallbackTargetAt;
       hmrFallbackTargetAt = 0;
+      if (upstream) await waitForUpstream(upstream, 1800);
+      if (closed) return;
       if (hmrSockets > 0 && lastHmrUpdateAt >= target) return;
       emitRev("page", undefined, true);
     }, delay);
@@ -565,7 +578,13 @@ export async function createHost({
   };
   const ensureFresh = (sinceMs, graceMs = hmrGraceMs) => {
     if (!suppressReload()) {
-      bumpRev();
+      if (upstream) {
+        waitForUpstream(upstream, 1800).then(() => {
+          if (!closed) bumpRev();
+        });
+      } else {
+        bumpRev();
+      }
       return;
     }
     scheduleHmrFallback(sinceMs, graceMs);
@@ -1267,6 +1286,7 @@ export async function createHost({
     lastWatchAt: () => lastWatchAt,
     close: () =>
       new Promise((ok) => {
+        closed = true;
         clearInterval(heartbeat);
         clearTimeout(revTimer);
         cancelHmrFallback();

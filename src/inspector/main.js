@@ -17,6 +17,7 @@ import { t, localize } from "./i18n.js";
 import { watchProblems } from "./problems.js";
 import { attachVoice } from "./voice.js";
 import { attachGaze } from "./gaze.js";
+import { visible, draw } from "./geometry.js";
 if (!document.querySelector("midas-panel")) {
   if (document.body) mount();
   else
@@ -72,6 +73,7 @@ function mount() {
     host.addEventListener(type, (e) => e.stopPropagation());
   let items = [],
     original = [],
+    selectedRegion = null,
     changes = {},
     undo = [],
     redo = [],
@@ -156,6 +158,7 @@ function mount() {
       items: context,
       scope: $("scope").value,
       changes,
+      ...(selectedRegion && { region: selectedRegion }),
     };
   }
   const inline = (el, prop) => [
@@ -301,23 +304,34 @@ function mount() {
     }
   }
   function renderInfo() {
-    if (!items.length) {
+    if (!items.length && !selectedRegion) {
       $("info").textContent = t("idle");
       return;
     }
     const title = document.createElement("strong");
     const detail = document.createElement("small");
     const clearBtn = document.createElement("button");
-    const { component, tag } = original[0];
-    title.textContent =
-      items.length > 1
-        ? t("elements", items.length)
-        : isIcon(items[0])
-          ? t("icon")
-          : component
-            ? component + " · " + tag
-            : tag;
-    detail.textContent = wasLimited ? t("limit") : source(items[0]) || "";
+    if (selectedRegion) {
+      title.textContent = t(
+        "regionLabel",
+        selectedRegion.box[2],
+        selectedRegion.box[3],
+      );
+      detail.textContent = items.length
+        ? source(items[0]) || original[0]?.tag || ""
+        : "";
+    } else {
+      const { component, tag } = original[0];
+      title.textContent =
+        items.length > 1
+          ? t("elements", items.length)
+          : isIcon(items[0])
+            ? t("icon")
+            : component
+              ? component + " · " + tag
+              : tag;
+      detail.textContent = wasLimited ? t("limit") : source(items[0]) || "";
+    }
     detail.title = detail.textContent;
     clearBtn.id = "deselect";
     clearBtn.type = "button";
@@ -331,11 +345,12 @@ function mount() {
     };
     $("info").replaceChildren(title, detail, clearBtn);
   }
-  function select(list) {
+  function select(list, region = null) {
     reset();
+    selectedRegion = region;
     wasLimited = list.length > 40;
     items = [...new Set(list)].slice(0, 40);
-    if (items.length) blockedByMissing = false;
+    if (items.length || selectedRegion) blockedByMissing = false;
     original = items.map(describe);
     changes = {};
     undo = [];
@@ -350,7 +365,7 @@ function mount() {
       !items.length || !items.every((n) => n instanceof SVGElement);
     $("send").disabled = !token || sending || closed;
     $("prompt").placeholder = t(
-      items.length ? "placeholder" : "placeholderPage",
+      items.length || selectedRegion ? "placeholder" : "placeholderPage",
     );
     renderInfo();
     preview(true);
@@ -389,6 +404,7 @@ function mount() {
     panel,
     $,
     selection: () => items,
+    region: () => selectedRegion,
     select,
     renderInfo,
     reconcile,
@@ -423,7 +439,60 @@ function mount() {
     for (const layer of pendingPreviews.values()) paint(layer);
     paint(restore);
   }
+  function flashNodes(nodes) {
+    const layer = $("flashes");
+    if (!layer || !nodes.length) return;
+    const boxes = [];
+    for (const n of nodes.slice(0, 6)) {
+      const box = visible(n);
+      if (!box) continue;
+      const el = document.createElement("div");
+      el.className = "flash";
+      draw(el, box);
+      boxes.push(el);
+    }
+    if (!boxes.length) return;
+    layer.replaceChildren(...boxes);
+    setTimeout(() => {
+      for (const el of boxes) if (el.parentNode === layer) el.remove();
+    }, 950);
+  }
   function onJobs(jobs) {
+    try {
+      const raw = sessionStorage.getItem("midas:lastTarget");
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved?.id && Date.now() - saved.at < 15000) {
+          const hit = jobs.find(
+            (j) => j.id === saved.id && j.status === "done",
+          );
+          if (hit) {
+            sessionStorage.removeItem("midas:lastTarget");
+            const connected = items.filter((n) => n.isConnected);
+            let targets = [];
+            if (saved.sources?.length) {
+              const wanted = new Set(saved.sources);
+              targets = connected.filter((n) => wanted.has(source(n)));
+              if (!targets.length) {
+                for (const n of document.querySelectorAll("body *")) {
+                  if (n === host) continue;
+                  const s = source(n);
+                  if (s && wanted.has(s)) {
+                    targets.push(n);
+                    if (targets.length >= 6) break;
+                  }
+                }
+              }
+            } else {
+              targets = connected;
+            }
+            if (targets.length) flashNodes(targets);
+          }
+        } else {
+          sessionStorage.removeItem("midas:lastTarget");
+        }
+      }
+    } catch {}
     // A job missing from the list is not finished: a poll older than the submit can answer late.
     const done = jobs
       .filter(
@@ -496,9 +565,19 @@ function mount() {
     $("notice").textContent = t("sending");
     try {
       const jobId = retry.id,
-        sent = changes;
+        sent = changes,
+        sentSources = original
+          .slice(0, 6)
+          .map((o) => o.source)
+          .filter(Boolean);
       await rpc({ ...data, id: jobId });
       retry = null;
+      try {
+        sessionStorage.setItem(
+          "midas:lastTarget",
+          JSON.stringify({ id: jobId, sources: sentSources, at: Date.now() }),
+        );
+      } catch {}
       if ($("prompt").value.trim() === prompt) $("prompt").value = "";
       // Clear composer chips immediately, but hold previewed CSS inline until the job finishes.
       // CSS or a selection changed while sending is not part of this request and stays.

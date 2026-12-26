@@ -1,6 +1,7 @@
 import { t } from "./i18n.js";
 
 const PTT_WAIT_MS = 450;
+const PTT_REVIEW_MS = 1200;
 
 function joinSpeech(a, b) {
   if (!a) return b;
@@ -40,6 +41,7 @@ export function attachVoice({
     prefix = "",
     session = 0,
     lastNotice = "",
+    reviewTimer = 0,
     recognition = null,
     recorder = null,
     stream = null,
@@ -68,6 +70,13 @@ export function attachVoice({
     if (notice && lastNotice && notice.textContent === lastNotice)
       notice.textContent = "";
     lastNotice = "";
+  }
+
+  function cancelReview() {
+    if (!reviewTimer) return;
+    clearTimeout(reviewTimer);
+    reviewTimer = 0;
+    clearNotice();
   }
 
   function applyTranscript(text) {
@@ -278,6 +287,7 @@ export function attachVoice({
   function start(ptt = false) {
     if (isClosed?.() || !token) return;
     if (listening) return;
+    cancelReview();
     const id = ++session;
     listening = true;
     pttMode = Boolean(ptt);
@@ -289,6 +299,7 @@ export function attachVoice({
   }
 
   function stop() {
+    cancelReview();
     const pending = donePromise;
     if (!listening && !recognition && !recorder && !stream) {
       setListeningUI(false);
@@ -338,9 +349,25 @@ export function attachVoice({
     });
   }
 
+  if (prompt) {
+    prompt.addEventListener("input", () => {
+      if (!listening) cancelReview();
+    });
+  }
+  const sendBtn = $("send");
+  if (sendBtn) {
+    sendBtn.addEventListener("click", () => cancelReview());
+  }
+
   window.addEventListener(
     "keydown",
     (e) => {
+      if (e.key === "Escape" && reviewTimer) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancelReview();
+        return;
+      }
       if (
         !e.altKey ||
         e.ctrlKey ||
@@ -373,7 +400,14 @@ export function attachVoice({
         setTimeout(resolve, PTT_WAIT_MS),
       );
       Promise.race([wait, timeout]).then(() => {
-        if (!isClosed?.() && prompt?.value.trim()) onSubmit?.();
+        if (isClosed?.() || !prompt?.value.trim()) return;
+        cancelReview();
+        showNotice(t("micAutoSend"));
+        reviewTimer = setTimeout(() => {
+          reviewTimer = 0;
+          clearNotice();
+          if (!isClosed?.() && prompt?.value.trim()) onSubmit?.();
+        }, PTT_REVIEW_MS);
       });
     },
     true,
@@ -381,6 +415,7 @@ export function attachVoice({
 
   window.addEventListener("pagehide", () => {
     pttMode = false;
+    cancelReview();
     stop();
   });
 
