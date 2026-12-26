@@ -346,6 +346,119 @@ export function reachable(u) {
   });
 }
 
+const hmrIgnoreTypes = new Set([
+  "connected",
+  "ping",
+  "pong",
+  "heartbeat",
+  "keepalive",
+  "still-ok",
+  "sync",
+]);
+
+function isHmrUpdatePayload(buf) {
+  if (!buf?.length) return false;
+  let text = buf
+    .subarray(0, buf.length <= 4096 ? buf.length : 512)
+    .toString("utf8")
+    .trim();
+  if (!text) return false;
+  if (
+    text === "o" ||
+    text === "h" ||
+    /^(?:ping|pong|heartbeat|keepalive)$/i.test(text)
+  )
+    return false;
+  if (text.startsWith("a[")) {
+    try {
+      const arr = JSON.parse(text.slice(1));
+      if (Array.isArray(arr) && arr.length === 1 && typeof arr[0] === "string")
+        text = arr[0].trim();
+    } catch {}
+  }
+  if (!text) return false;
+  if (text.startsWith("{") && buf.length <= 4096) {
+    try {
+      const msg = JSON.parse(text);
+      const kind = String(msg?.type || msg?.event || msg?.action || "")
+        .trim()
+        .toLowerCase();
+      if (hmrIgnoreTypes.has(kind)) return false;
+    } catch {}
+  }
+  return true;
+}
+
+function createHmrSniffer(onUpgrade, onUpdate) {
+  let upgraded = false;
+  let dead = false;
+  let buf = Buffer.alloc(0);
+  const consumeFrames = () => {
+    while (buf.length >= 2) {
+      const opcode = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let offset = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) return;
+        len = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      if (masked) {
+        if (buf.length < offset + 4) return;
+        offset += 4;
+      }
+      if (!Number.isFinite(len) || len > 8 * 1024 * 1024) {
+        dead = true;
+        buf = Buffer.alloc(0);
+        return;
+      }
+      if (buf.length < offset + len) return;
+      if (opcode === 0x1 || opcode === 0x2) {
+        let payload = buf.subarray(offset, offset + len);
+        if (masked) {
+          const sampleLen = Math.min(len, 4096);
+          const unmasked = Buffer.allocUnsafe(sampleLen);
+          const maskOff = offset - 4;
+          for (let i = 0; i < sampleLen; i++)
+            unmasked[i] = payload[i] ^ buf[maskOff + (i & 3)];
+          payload = unmasked;
+        }
+        if (isHmrUpdatePayload(payload)) onUpdate();
+      }
+      buf = buf.subarray(offset + len);
+    }
+  };
+  return (chunk) => {
+    if (dead || !chunk?.length) return;
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    if (!upgraded) {
+      const end = buf.indexOf("\r\n\r\n");
+      if (end < 0) {
+        if (buf.length > 4096) {
+          dead = true;
+          buf = Buffer.alloc(0);
+        }
+        return;
+      }
+      const header = buf.subarray(0, end).toString("latin1");
+      if (!/^HTTP\/1\.\d 101\b/.test(header)) {
+        dead = true;
+        buf = Buffer.alloc(0);
+        return;
+      }
+      upgraded = true;
+      buf = buf.subarray(end + 4);
+      onUpgrade();
+    }
+    if (buf.length) consumeFrames();
+  };
+}
+
 // One local origin for overlay, bridge and app: either a reverse proxy in front of any dev server or a static file server.
 export async function createHost({
   queue,
@@ -354,6 +467,7 @@ export async function createHost({
   root,
   watchRoot = root,
   onResponse,
+  hmrGraceMs = 650,
 }) {
   const bridge = queue.middleware(token);
   const transcriber = createTranscriber();
@@ -364,6 +478,10 @@ export async function createHost({
     expectedOrigin,
     hmrSockets = 0,
     sawUpgrade = false,
+    lastHmrUpdateAt = 0,
+    lastWatchAt = 0,
+    hmrFallbackTimer = null,
+    hmrFallbackTargetAt = 0,
     lastEmitKind = null,
     lastEmitFiles = null,
     lastEmitAt = 0,
@@ -373,6 +491,29 @@ export async function createHost({
   const htmlCache = new Map();
   const suppressReload = () =>
     Boolean(upstream && (hmrSockets > 0 || sawUpgrade));
+  const cancelHmrFallback = () => {
+    clearTimeout(hmrFallbackTimer);
+    hmrFallbackTimer = null;
+  };
+  const scheduleHmrFallback = (sinceMs, graceMs = hmrGraceMs) => {
+    if (!suppressReload()) return;
+    const targetAt = Math.max(sinceMs || 0, lastWatchAt ? lastWatchAt - 150 : 0);
+    if (hmrSockets > 0 && lastHmrUpdateAt >= targetAt) {
+      cancelHmrFallback();
+      return;
+    }
+    hmrFallbackTargetAt = Math.max(hmrFallbackTargetAt, targetAt);
+    clearTimeout(hmrFallbackTimer);
+    const delay = hmrSockets > 0 ? graceMs : Math.min(graceMs, 250);
+    hmrFallbackTimer = setTimeout(() => {
+      hmrFallbackTimer = null;
+      const target = hmrFallbackTargetAt;
+      hmrFallbackTargetAt = 0;
+      if (hmrSockets > 0 && lastHmrUpdateAt >= target) return;
+      emitRev("page", undefined, true);
+    }, delay);
+    hmrFallbackTimer.unref?.();
+  };
   const emitRev = (kind, files, force = false) => {
     htmlCache.clear();
     if (!force && suppressReload()) return;
@@ -405,6 +546,7 @@ export async function createHost({
     pendingWatch.clear();
     // macOS can report those alone. A real deletion shows on the reload at finish_request.
     if (!names.length) return false;
+    lastWatchAt = Date.now();
     const cssOnly = names.every(
       (name) => extname(name).toLowerCase() === ".css",
     );
@@ -415,7 +557,16 @@ export async function createHost({
       ? [...new Set(names.filter(Boolean).map((n) => basename(n)))]
       : undefined;
     emitRev(cssOnly ? "css" : "page", files, hasServerTemplate);
+    if (!hasServerTemplate && suppressReload())
+      scheduleHmrFallback(lastWatchAt, Math.round(hmrGraceMs * 1.4));
     return true;
+  };
+  const ensureFresh = (sinceMs, graceMs = hmrGraceMs) => {
+    if (!suppressReload()) {
+      bumpRev();
+      return;
+    }
+    scheduleHmrFallback(sinceMs, graceMs);
   };
   const bumpRev = (kind, force = false) => {
     if (!force && suppressReload()) return;
@@ -453,6 +604,7 @@ export async function createHost({
         // The app may store data in these. An agent's edit to one shows at finish_request.
         if (upstream && /\.(json|jsonl|ndjson|csv|txt)$/i.test(filename ?? ""))
           return;
+        lastWatchAt = Date.now();
         pendingWatch.add(filename ? String(filename) : "");
         clearTimeout(revTimer);
         revTimer = setTimeout(flushWatch, 100);
@@ -765,12 +917,10 @@ export async function createHost({
         res.once("close", drop);
         return;
       }
-      if (!suppressReload() || rev > 0) {
-        res.setHeader("X-Midas-Rev", String(rev));
-        res.setHeader("X-Midas-Kind", lastEmitKind || "page");
-        if (lastEmitFiles?.length)
-          res.setHeader("X-Midas-Files", lastEmitFiles.join(","));
-      }
+      res.setHeader("X-Midas-Rev", String(rev));
+      res.setHeader("X-Midas-Kind", lastEmitKind || "page");
+      if (lastEmitFiles?.length)
+        res.setHeader("X-Midas-Files", lastEmitFiles.join(","));
       bridge(req, res, () => {
         res.once("finish", () =>
           onResponse?.(req.method, req.url, res.statusCode, res.problem),
@@ -1064,12 +1214,26 @@ export async function createHost({
             "\r\n\r\n",
         );
         up.write(head);
-        if (hmr)
-          up.once("data", (c) => {
-            if (!/^HTTP\/1\.\d 101/.test(c.toString("latin1", 0, 16))) return;
-            counted = sawUpgrade = true;
-            hmrSockets++;
-          });
+        if (hmr) {
+          const sniff = createHmrSniffer(
+            () => {
+              counted = sawUpgrade = true;
+              hmrSockets++;
+            },
+            () => {
+              lastHmrUpdateAt = Date.now();
+              if (
+                hmrFallbackTimer &&
+                hmrSockets > 0 &&
+                lastHmrUpdateAt >= hmrFallbackTargetAt
+              ) {
+                cancelHmrFallback();
+                hmrFallbackTargetAt = 0;
+              }
+            },
+          );
+          up.on("data", sniff);
+        }
         socket.pipe(up).pipe(socket);
       },
     );
@@ -1097,10 +1261,13 @@ export async function createHost({
   return {
     url: expectedOrigin + "/",
     bumpRev,
+    ensureFresh,
+    lastWatchAt: () => lastWatchAt,
     close: () =>
       new Promise((ok) => {
         clearInterval(heartbeat);
         clearTimeout(revTimer);
+        cancelHmrFallback();
         for (const client of sseClients) {
           try {
             client.end();

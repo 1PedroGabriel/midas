@@ -631,12 +631,15 @@ tool(
     if (queue.pending().length) {
       // With two requests claimed at once, nothing tells their edits apart.
       const overlap = working(queue);
+      const claimedAt = Date.now();
+      session.claimAt = claimedAt;
       session.claim = undefined;
       if (session.draft && !overlap)
         try {
           const plan = session.draft.review();
           session.claim = {
             id: queue.pending()[0].id,
+            at: claimedAt,
             revision: plan.revision,
             hashes: new Map(plan.changes.map(([k, , after]) => [k, after])),
             before: session.draft.snapshot(plan),
@@ -708,6 +711,8 @@ tool(
   ({ id, feedback, success }) => {
     const { claim, draft, queue, diagnostics } = session;
     report(id, feedback, success ? "done" : "failed");
+    const claimAt = claim?.at ?? session.claimAt ?? 0;
+    const watched = (session.lastWatchAt?.() ?? 0) >= claimAt && claimAt > 0;
     if (draft) {
       let revision,
         forceReload = false;
@@ -725,10 +730,14 @@ tool(
         );
       } catch {}
       // An answer without edits must not reload the page under the user.
-      if (!revision || revision !== claim?.revision)
-        session.bumpRev?.(forceReload ? "page" : undefined, forceReload);
+      if (!revision || revision !== claim?.revision || watched) {
+        if (forceReload) session.bumpRev?.("page", true);
+        else if (session.ensureFresh) session.ensureFresh(claimAt);
+        else session.bumpRev?.();
+      }
     } else if (success) {
-      session.bumpRev?.();
+      if (watched && session.ensureFresh) session.ensureFresh(claimAt);
+      else session.bumpRev?.();
     }
     const context = diagnostics.fresh();
     diagnostics.settle();
