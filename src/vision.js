@@ -15,91 +15,65 @@ const en = {
 
   // Stage labels
   stage1: "Setup",
-  stage2: "Adaptation",
+  stage2: "Training",
   stage3: "Live test",
 
-  // Stage 1 — Setup & Environment
-  s1Title: "Prepare your environment",
+  // Stage 1 — Ultra-clean Setup
+  s1Title: "Quick eye setup",
   s1Subtitle:
-    "Local eye-tracking runs entirely in your browser. Nothing leaves your machine.",
+    "Runs 100% locally in your browser. Nothing leaves your machine.",
   modelChecking: "Checking local model…",
   modelDownloading: "Downloading local model… {pct}%",
-  modelReady: "Local model ready",
-  modelError: "Could not download the local model",
+  modelError: "Could not download local model",
   retry: "Retry",
   camWaiting: "Starting webcam…",
-  camReady: "Camera active",
-  camDenied: "Camera permission denied. Allow camera access and retry.",
+  camReady: "Camera ready",
+  camDenied: "Camera permission denied. Allow access and retry.",
   camUnavailable: "No camera found. Connect a webcam and retry.",
-  camError: "Could not start the webcam",
-  camPlaceholder: "Allow webcam access to preview face & eye tracking",
-  camLoadingModel: "Preparing face tracker…",
-  pillFace: "Face",
-  pillFaceOk: "Detected",
-  pillFaceMiss: "Missing",
-  pillEyes: "Eyes",
-  pillEyesOk: "Visible",
-  pillEyesBlink: "Blink / hidden",
-  pillPose: "Head pose",
-  pillPoseWait: "Waiting…",
-  poseYaw: "Yaw",
-  posePitch: "Pitch",
-  poseDist: "Dist",
-  pillProfile: "Saved profile",
-  profileNone: "None yet",
-  profileReady: "{n} samples",
-  profileReadyAcc: "{n} samples · ±{px} px",
-  btnStart: "Start adaptation (20s)",
+  camError: "Could not start webcam",
+  camPlaceholder: "Allow webcam access to begin",
+  statusModelLoading: "Preparing tracker…",
+  statusFaceOk: "Face detected",
+  statusFaceMiss: "Center your face",
+  statusAntiGlareOn: "Anti-glare on",
+  statusAntiGlareOff: "Anti-glare off",
+  glassesLabel: "Anti-glare (glasses)",
+  glassesOn: "On",
+  glassesOff: "Off",
+  eyePreviewLabel: "Eyes",
+  btnStart: "Start (~15s)",
   btnGoTest: "Go straight to test",
-  hintPrepare: "Waiting for model and camera…",
-  hintFaceFirst: "Center your face in the frame to begin.",
-  tipLight: "Keep even light on your face and sit at your normal viewing distance.",
 
-  // Stage 2 — Calibration Overlay
-  phaseATitle: "Phase A · Follow the dot",
-  phaseAHint: "Keep your eyes on the glowing dot as it glides across the screen.",
-  phaseAPoint: "Point {i} of {n}",
-  phaseBTitle: "Phase B · Move your head freely",
-  phaseBHint:
-    "Keep looking at the dot while gently turning left, right, up/down, and leaning closer/farther.",
-  phaseBPoint: "Anchor {i} of {n}",
-  phaseBOnlyTitle: "Extra head poses",
-  arcLeft: "Left",
-  arcRight: "Right",
-  arcVertical: "Up / Down",
-  arcDepth: "Closer / Farther",
+  // Stage 2 — Continuous ~15s Flow
+  pursuitPrompt: "Follow the dot with your eyes",
+  headPrompt: "Look at the dot and move your head naturally",
   calCancel: "Cancel (Esc)",
-  calSkipHint: "Click the dot to advance",
-  calSaving: "Saving calibration…",
-  calSaveError: "Could not save profile locally.",
+  calSaving: "Saving…",
+  calSaveError: "Could not capture enough clear frames. Try again with even light.",
 
-  // Stage 3 — Test & Refinement Arena
-  s3Title: "Free test in your environment",
+  // Stage 3 — Clean Live Test Arena
+  s3Title: "Live test",
   s3Subtitle:
-    "Look around and click any card to keep refining accuracy in real time. Move your head naturally.",
-  metricAcc: "Estimated accuracy",
-  metricAccVal: "±{px} px",
-  metricFreedom: "Head freedom",
-  metricSamples: "Samples",
-  metricHead: "Head pose",
-  headEncourage: "Move freely",
-  gazeLive: "Tracking",
-  gazePaused: "No face",
-  clickRefined: "Refined · {n} samples",
+    "Look around and click any card to keep refining in real time.",
+  accVal: "±{px} px",
+  accEmpty: "—",
+  accTitle: "Estimated accuracy · Head coverage {cov}%",
+  btnQuickTune: "Quick tune (5s)",
+  btnRedo: "Redo",
+  s3GlassesLabel: "Anti-glare",
+  clickRefined: "Refined · ±{px} px",
+  clickRefinedPlain: "Refined",
   voiceTitle: "Voice + Gaze test",
   voiceHint: "Hold Alt+V or click the mic while looking at any card.",
   voiceBtn: "Speak",
   voiceListening: "Listening…",
   voiceProcessing: "Transcribing…",
   voiceReady: "Ready",
-  voiceNoCard: "Look at a card first",
   voiceContextLabel: "Context sent to agent",
   voiceEmptySpeech: "No speech detected. Try again.",
   voiceMicDenied: "Microphone permission denied.",
   voiceMicError: "Microphone error: {msg}",
   voicePlaceholder: "Your spoken request will appear here with the gazed card.",
-  btnTrainHead: "+ Train more head poses",
-  btnRedo: "Redo adaptation",
   btnReset: "Reset profile",
   btnResetConfirm: "Confirm reset?",
   resetDone: "Profile cleared",
@@ -166,91 +140,65 @@ const pt = {
 
   // Stage labels
   stage1: "Preparação",
-  stage2: "Adaptação",
+  stage2: "Treino",
   stage3: "Teste livre",
 
-  // Stage 1 — Setup & Environment
-  s1Title: "Prepare seu ambiente",
+  // Stage 1 — Ultra-clean Setup
+  s1Title: "Configuração rápida",
   s1Subtitle:
-    "O rastreamento ocular roda 100% no seu navegador. Nada sai da sua máquina.",
+    "Roda 100% no seu navegador. Nada sai da sua máquina.",
   modelChecking: "Verificando modelo local…",
   modelDownloading: "Baixando modelo local… {pct}%",
-  modelReady: "Modelo local pronto",
   modelError: "Não foi possível baixar o modelo local",
   retry: "Tentar de novo",
   camWaiting: "Iniciando webcam…",
-  camReady: "Câmera ativa",
+  camReady: "Câmera pronta",
   camDenied: "Permissão de câmera negada. Libere o acesso e tente de novo.",
   camUnavailable: "Nenhuma câmera encontrada. Conecte uma webcam e tente de novo.",
   camError: "Não foi possível iniciar a webcam",
-  camPlaceholder: "Permita o acesso à webcam para ver o rosto e os olhos",
-  camLoadingModel: "Carregando rastreador facial…",
-  pillFace: "Rosto",
-  pillFaceOk: "Detectado",
-  pillFaceMiss: "Ausente",
-  pillEyes: "Olhos",
-  pillEyesOk: "Visíveis",
-  pillEyesBlink: "Piscada / ocultos",
-  pillPose: "Posição da cabeça",
-  pillPoseWait: "Aguardando…",
-  poseYaw: "Yaw",
-  posePitch: "Pitch",
-  poseDist: "Distância",
-  pillProfile: "Perfil salvo",
-  profileNone: "Nenhum ainda",
-  profileReady: "{n} amostras",
-  profileReadyAcc: "{n} amostras · ±{px} px",
-  btnStart: "Iniciar adaptação (20s)",
+  camPlaceholder: "Permita o acesso à webcam para começar",
+  statusModelLoading: "Preparando rastreador…",
+  statusFaceOk: "Rosto detectado",
+  statusFaceMiss: "Centralize seu rosto",
+  statusAntiGlareOn: "Anti-reflexo ativo",
+  statusAntiGlareOff: "Anti-reflexo desligado",
+  glassesLabel: "Anti-reflexo (óculos)",
+  glassesOn: "Ligado",
+  glassesOff: "Desligado",
+  eyePreviewLabel: "Olhos",
+  btnStart: "Começar (~15s)",
   btnGoTest: "Ir direto ao teste",
-  hintPrepare: "Aguardando modelo e câmera…",
-  hintFaceFirst: "Centralize seu rosto na câmera para começar.",
-  tipLight: "Mantenha boa iluminação no rosto e sente na sua distância normal.",
 
-  // Stage 2 — Calibration Overlay
-  phaseATitle: "Fase A · Olhar na tela",
-  phaseAHint: "Acompanhe o ponto luminoso com os olhos enquanto ele percorre a tela.",
-  phaseAPoint: "Ponto {i} de {n}",
-  phaseBTitle: "Fase B · Cabeça livre",
-  phaseBHint:
-    "Continue olhando para o ponto enquanto move a cabeça para esquerda, direita, cima/baixo e mais perto/longe.",
-  phaseBPoint: "Âncora {i} de {n}",
-  phaseBOnlyTitle: "Treinar mais poses de cabeça",
-  arcLeft: "Esquerda",
-  arcRight: "Direita",
-  arcVertical: "Cima / Baixo",
-  arcDepth: "Perto / Longe",
+  // Stage 2 — Continuous ~15s Flow
+  pursuitPrompt: "Siga a bolinha com os olhos",
+  headPrompt: "Olhe pra bolinha e mexa a cabeça naturalmente",
   calCancel: "Cancelar (Esc)",
-  calSkipHint: "Clique no ponto para avançar",
-  calSaving: "Salvando calibração…",
-  calSaveError: "Não foi possível salvar o perfil local.",
+  calSaving: "Salvando…",
+  calSaveError: "Não foi possível capturar quadros nítidos. Tente de novo com boa luz.",
 
-  // Stage 3 — Test & Refinement Arena
-  s3Title: "Teste livre no seu ambiente",
+  // Stage 3 — Clean Live Test Arena
+  s3Title: "Teste livre",
   s3Subtitle:
-    "Olhe ao redor e clique em qualquer card para refinar a precisão em tempo real. Mova a cabeça naturalmente.",
-  metricAcc: "Precisão estimada",
-  metricAccVal: "±{px} px",
-  metricFreedom: "Liberdade de cabeça",
-  metricSamples: "Amostras",
-  metricHead: "Posição da cabeça",
-  headEncourage: "Mova livremente",
-  gazeLive: "Rastreando",
-  gazePaused: "Sem rosto",
-  clickRefined: "Refinado · {n} amostras",
-  voiceTitle: "Teste Voz + Olhar",
+    "Olhe ao redor e clique em qualquer card para refinar em tempo real.",
+  accVal: "±{px} px",
+  accEmpty: "—",
+  accTitle: "Precisão estimada · Cobertura de cabeça {cov}%",
+  btnQuickTune: "Ajuste rápido (5s)",
+  btnRedo: "Refazer",
+  s3GlassesLabel: "Anti-reflexo",
+  clickRefined: "Refinado · ±{px} px",
+  clickRefinedPlain: "Refinado",
+  voiceTitle: "Voz + Olhar",
   voiceHint: "Segure Alt+V ou clique no microfone enquanto olha para um card.",
   voiceBtn: "Falar",
   voiceListening: "Ouvindo…",
   voiceProcessing: "Transcrevendo…",
   voiceReady: "Pronto",
-  voiceNoCard: "Olhe para um card primeiro",
   voiceContextLabel: "Contexto que iria pro agente",
   voiceEmptySpeech: "Nenhuma fala detectada. Tente de novo.",
   voiceMicDenied: "Permissão do microfone negada.",
   voiceMicError: "Erro no microfone: {msg}",
   voicePlaceholder: "Sua fala aparecerá aqui junto com o card que você olhava.",
-  btnTrainHead: "+ Treinar mais poses de cabeça",
-  btnRedo: "Refazer adaptação",
   btnReset: "Resetar perfil",
   btnResetConfirm: "Confirmar reset?",
   resetDone: "Perfil apagado",
@@ -308,13 +256,9 @@ const esc = (s) =>
 const emblemSvg = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4.5 14.5V5.5l5.5 5.2 5.5-5.2v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const eyeSvg = `<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M2.2 10S5.3 4.8 10 4.8 17.8 10 17.8 10s-3.1 5.2-7.8 5.2S2.2 10 2.2 10z"/><circle cx="10" cy="10" r="2.4"/></svg>`;
 const micSvg = `<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><rect x="7.5" y="2.8" width="5" height="8.6" rx="2.5"/><path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.4M7.2 17.4h5.6"/></svg>`;
-const headRingSvg = `<svg class="head-ring" viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
-  <circle class="ring-track" cx="60" cy="60" r="48"/>
-  <path id="arcVertical" class="ring-arc" d="M34.56 19.3 A48 48 0 0 1 85.44 19.3"/>
-  <path id="arcRight" class="ring-arc" d="M100.7 34.56 A48 48 0 0 1 100.7 85.44"/>
-  <path id="arcDepth" class="ring-arc" d="M85.44 100.7 A48 48 0 0 1 34.56 100.7"/>
-  <path id="arcLeft" class="ring-arc" d="M19.3 85.44 A48 48 0 0 1 19.3 34.56"/>
-  <circle id="pursuitArc" class="pursuit-arc" cx="60" cy="60" r="30" pathLength="100" hidden/>
+const headRingSvg = `<svg id="headRing" class="head-ring" viewBox="0 0 120 120" width="120" height="120" aria-hidden="true" hidden>
+  <circle class="ring-track" cx="60" cy="60" r="46"/>
+  <circle id="headRingArc" class="ring-progress" cx="60" cy="60" r="46" pathLength="100"/>
 </svg>`;
 
 const css = `:root{
@@ -322,7 +266,6 @@ const css = `:root{
   --bg:#f8f8fa;
   --surface:#ffffff;
   --well:#f2f3f6;
-  --bar-bg:rgba(248,248,250,.84);
   --fg:#111216;
   --muted:#5c6070;
   --line:rgba(17,18,22,.09);
@@ -340,7 +283,6 @@ const css = `:root{
   --bad-hover:#ad1436;
   --bad-soft:color-mix(in srgb,var(--bad) 11%,transparent);
   --warn:#9c5200;
-  --warn-soft:color-mix(in srgb,var(--warn) 11%,transparent);
   --shadow:0 1px 2px rgba(17,18,22,.04),0 10px 28px -12px rgba(17,18,22,.1);
 }
 @media (prefers-color-scheme:dark){
@@ -348,7 +290,6 @@ const css = `:root{
     --bg:#0e0f12;
     --surface:#16171d;
     --well:#111217;
-    --bar-bg:rgba(14,15,18,.84);
     --fg:#f2f3f5;
     --muted:#9397a8;
     --line:rgba(255,255,255,.09);
@@ -366,7 +307,6 @@ const css = `:root{
     --bad-hover:#c41e3d;
     --bad-soft:color-mix(in srgb,var(--bad) 14%,transparent);
     --warn:#f59e0b;
-    --warn-soft:color-mix(in srgb,var(--warn) 14%,transparent);
     --shadow:inset 0 1px 0 rgba(255,255,255,.05),0 14px 36px -14px rgba(0,0,0,.6);
   }
 }
@@ -383,7 +323,7 @@ body{
   text-rendering:optimizeLegibility;
   padding:24px 20px 64px;
 }
-main{max-width:980px;margin:0 auto}
+main{max-width:940px;margin:0 auto}
 svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
 
@@ -426,8 +366,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-l
 .step.done{color:var(--ok)}
 
 /* Headers & cards */
-header.head{margin-bottom:20px}
-h1{font-size:22px;font-weight:650;letter-spacing:-.025em;line-height:1.25;margin:0 0 6px}
+header.head{margin-bottom:18px}
+header.head.center{text-align:center}
+h1{font-size:22px;font-weight:650;letter-spacing:-.025em;line-height:1.25;margin:0 0 5px}
 .intro{margin:0;color:var(--muted);font-size:14px}
 .card{
   background:var(--surface);
@@ -451,18 +392,25 @@ button{
 }
 button:hover:not(:disabled){background:var(--accent-hover)}
 button:active:not(:disabled),.btn-link:active{transform:scale(.985)}
-button:disabled{
-  opacity:.5;cursor:not-allowed;box-shadow:none;
-}
+button:disabled{opacity:.48;cursor:not-allowed;box-shadow:none}
 button.ghost,.btn-link{
   background:var(--surface);color:var(--fg);
   border-color:var(--line-strong);box-shadow:none;
 }
 button.ghost:hover:not(:disabled),.btn-link:hover{background:var(--well)}
-button.danger{
+button.quiet{
+  background:transparent;color:var(--muted);
+  border-color:transparent;box-shadow:none;
+  min-height:32px;padding:4px 8px;font-size:12.5px;font-weight:500;
+}
+button.quiet:hover:not(:disabled){color:var(--fg);background:var(--well)}
+button.quiet.danger,button.danger{
   background:var(--bad-bg);color:#ffffff;border-color:var(--bad-bg);
 }
-button.danger:hover:not(:disabled){background:var(--bad-hover);border-color:var(--bad-hover)}
+button.quiet.danger:hover:not(:disabled),button.danger:hover:not(:disabled){
+  background:var(--bad-hover);border-color:var(--bad-hover);color:#ffffff;
+}
+button.lg{min-height:44px;padding:10px 22px;font-size:14.5px;border-radius:9px}
 button.sm,.btn-link.sm{min-height:32px;padding:5px 12px;font-size:12.5px;border-radius:7px}
 a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
@@ -487,12 +435,9 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
   font-size:12.5px;color:var(--fg);
 }
 
-/* Stage 1 layout */
-.setup-grid{
-  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(260px,.85fr);gap:16px;
-  align-items:start;
-}
-.cam-card{overflow:hidden;position:relative;padding:0}
+/* Stage 1 — Clean single-column setup */
+.setup-shell{max-width:600px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.cam-card{overflow:hidden;padding:0}
 .cam-frame{
   position:relative;aspect-ratio:4/3;width:100%;
   background:var(--well);overflow:hidden;
@@ -507,36 +452,27 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
   padding:24px;text-align:center;color:var(--muted);font-size:13px;
   background:var(--well);
 }
-.cam-badge{
-  position:absolute;top:12px;left:12px;
-  display:inline-flex;align-items:center;gap:6px;
-  padding:4px 10px;border-radius:999px;
-  background:color-mix(in srgb,var(--bg) 82%,transparent);
-  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-  border:1px solid var(--line);
-  font-size:12px;font-weight:500;color:var(--fg);
+.status-bar{
+  padding:11px 14px;border-top:1px solid var(--line);
+  display:flex;align-items:center;gap:9px;
+  font-size:13px;font-weight:500;color:var(--fg);
 }
-.dot-ind{width:7px;height:7px;border-radius:999px;background:var(--muted);flex:none}
+.dot-ind{width:8px;height:8px;border-radius:999px;background:var(--muted);flex:none}
 .dot-ind.ok{background:var(--ok)}
 .dot-ind.warn{background:var(--warn)}
 .dot-ind.bad{background:var(--bad)}
-.cam-foot{
-  padding:11px 14px;border-top:1px solid var(--line);
-  font-size:12.5px;color:var(--muted);
-  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
-}
 
-.status-panel{padding:18px;display:flex;flex-direction:column;gap:14px}
 .progress-box{
-  padding:12px;border-radius:10px;
-  background:var(--well);border:1px solid var(--line);
+  padding:11px 14px;border-radius:10px;
+  background:var(--surface);border:1px solid var(--line);
+  box-shadow:var(--shadow);
 }
 .progress-head{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
-  font-size:12.5px;font-weight:500;margin-bottom:8px;
+  font-size:12.5px;font-weight:500;margin-bottom:7px;color:var(--fg);
 }
 .progress-track{
-  height:6px;border-radius:999px;overflow:hidden;
+  height:5px;border-radius:999px;overflow:hidden;
   background:color-mix(in srgb,var(--fg) 8%,transparent);
 }
 .progress-fill{
@@ -551,99 +487,83 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
   font-size:12px;color:var(--bad);
 }
 
-.pills{display:grid;gap:8px}
-.pill-row{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:9px 12px;border-radius:9px;
-  background:var(--well);border:1px solid var(--line);
-  font-size:13px;
-}
-.pill-label{color:var(--muted);font-weight:500}
-.pill-val{
-  display:inline-flex;align-items:center;gap:6px;
-  font-weight:600;color:var(--fg);font-size:12.5px;
-  font-variant-numeric:tabular-nums;
-}
-.pill-val.ok{color:var(--ok)}
-.pill-val.warn{color:var(--warn)}
-.pill-val.bad{color:var(--bad)}
-
-.pose-viz{
-  padding:10px 12px;border-radius:9px;
-  background:var(--well);border:1px solid var(--line);
-  display:flex;flex-direction:column;gap:8px;
-}
-.pose-viz-head{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
-  font-size:12.5px;color:var(--muted);font-weight:500;
-}
-.pose-bars{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.pose-axis{display:flex;flex-direction:column;gap:4px}
-.pose-axis-top{
+.setup-bar{
+  padding:10px 14px;border-top:1px solid var(--line);
+  background:var(--well);
   display:flex;align-items:center;justify-content:space-between;
-  font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;
+  flex-wrap:wrap;gap:10px 14px;
 }
-.axis-track{
-  position:relative;height:5px;border-radius:999px;
-  background:color-mix(in srgb,var(--fg) 10%,transparent);overflow:hidden;
+.toggle-btn{
+  display:inline-flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:6px 12px;min-height:34px;
+  background:var(--surface);color:var(--fg);
+  border:1px solid var(--line);border-radius:999px;
+  font-size:12.5px;font-weight:600;box-shadow:none;
 }
-.axis-marker{
-  position:absolute;top:0;bottom:0;width:8px;margin-left:-4px;border-radius:999px;
-  background:var(--accent);left:50%;
-  transition:left .08s linear;
+.toggle-btn:hover:not(:disabled){border-color:var(--line-strong)}
+.toggle-btn.on{
+  background:var(--accent-soft);color:var(--accent-text);
+  border-color:color-mix(in srgb,var(--accent) 32%,transparent);
 }
-.axis-marker.dist{width:auto;margin-left:0;left:0;background:var(--ok)}
+.toggle-state{
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:11.5px;font-weight:600;
+}
+.toggle-track{
+  width:28px;height:16px;border-radius:999px;padding:2px;
+  background:color-mix(in srgb,var(--fg) 18%,transparent);
+  display:inline-flex;align-items:center;
+  transition:background .15s ease;
+}
+.toggle-btn.on .toggle-track{background:var(--accent)}
+.toggle-thumb{
+  width:12px;height:12px;border-radius:999px;
+  background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.22);
+  transition:transform .15s ease;
+}
+.toggle-btn.on .toggle-thumb{transform:translateX(12px)}
 
-.setup-actions{display:flex;flex-direction:column;gap:8px;margin-top:2px}
-.setup-hint{font-size:12px;color:var(--muted);text-align:center;min-height:18px}
+.eye-preview-wrap{
+  display:inline-flex;align-items:center;gap:8px;
+}
+.eye-preview-label{font-size:11.5px;font-weight:500;color:var(--muted)}
+#eyePreview{
+  display:block;width:180px;height:56px;max-width:100%;
+  border-radius:7px;border:1px solid var(--line-strong);
+  background:#0e0f12;flex:none;
+}
 
-/* Stage 2 — Fullscreen Calibration Overlay */
+.setup-actions{
+  display:flex;align-items:center;justify-content:center;
+  flex-wrap:wrap;gap:10px;padding-top:2px;
+}
+.setup-toast{
+  min-height:18px;text-align:center;font-size:12.5px;font-weight:500;color:var(--bad);
+}
+
+/* Stage 2 — Fullscreen Continuous Flow */
 #cal{
   position:fixed;inset:0;z-index:50;
   background:var(--bg);
-  display:flex;flex-direction:column;
   user-select:none;overflow:hidden;
 }
 .cal-progress-line{
   position:absolute;top:0;left:0;right:0;height:3px;
-  background:color-mix(in srgb,var(--fg) 6%,transparent);
+  background:color-mix(in srgb,var(--fg) 8%,transparent);
 }
 .cal-progress-bar{
   height:100%;width:0%;background:var(--accent);
-  transition:width .25s ease;
 }
 .cal-hud{
   position:relative;z-index:2;
-  display:flex;align-items:flex-start;justify-content:space-between;gap:14px;
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;
   padding:20px 24px 0;pointer-events:none;
 }
-.cal-info{max-width:460px}
-.cal-badge{
-  display:inline-flex;align-items:center;gap:8px;
-  padding:4px 10px;border-radius:999px;
-  background:var(--surface);border:1px solid var(--line);
-  font-size:12px;font-weight:600;color:var(--fg);margin-bottom:8px;
+.cal-prompt{
+  grid-column:2;text-align:center;margin:0;
+  font-size:17px;font-weight:600;letter-spacing:-.02em;color:var(--fg);
 }
-.cal-count{color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
-.cal-hint{margin:0;font-size:13.5px;color:var(--muted)}
-.cal-arcs-legend{
-  display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;
-}
-.arc-chip{
-  display:inline-flex;align-items:center;gap:5px;
-  padding:3px 9px;border-radius:999px;
-  background:var(--surface);border:1px solid var(--line);
-  font-size:11.5px;font-weight:600;color:var(--muted);
-  transition:color .18s ease,background .18s ease,border-color .18s ease;
-}
-.arc-chip.done{
-  color:var(--ok);background:var(--ok-soft);border-color:var(--ok-line);
-}
-.cal-cancel-wrap{pointer-events:auto}
-.cal-footer{
-  position:fixed;bottom:18px;left:0;right:0;text-align:center;
-  font-size:12px;color:var(--muted);pointer-events:none;
-}
+.cal-cancel-wrap{grid-column:3;justify-self:end;pointer-events:auto}
 
 #calTarget{
   position:fixed;left:50%;top:50%;
@@ -660,51 +580,44 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
 }
 .ring-track{
   stroke:color-mix(in srgb,var(--fg) 10%,transparent);
-  stroke-width:4;fill:none;
+  stroke-width:4.5;fill:none;
 }
-.ring-arc{
-  stroke:color-mix(in srgb,var(--fg) 14%,transparent);
-  stroke-width:5.5;stroke-linecap:round;fill:none;
-  transition:stroke .2s ease;
-}
-.ring-arc.done{stroke:var(--ok)}
-.pursuit-arc{
-  stroke:var(--accent);stroke-width:3.5;stroke-linecap:round;fill:none;
+.ring-progress{
+  stroke:var(--accent);stroke-width:4.5;stroke-linecap:round;fill:none;
   transform:rotate(-90deg);transform-origin:60px 60px;
   stroke-dasharray:100;stroke-dashoffset:100;
-  transition:stroke-dashoffset .12s linear;
 }
 .cal-dot{
-  width:22px;height:22px;border-radius:999px;
+  width:24px;height:24px;border-radius:999px;
   background:var(--accent);
-  box-shadow:0 0 0 6px var(--accent-soft),0 0 24px color-mix(in srgb,var(--accent) 48%,transparent);
+  box-shadow:0 0 0 7px var(--accent-soft),0 0 26px color-mix(in srgb,var(--accent) 50%,transparent);
   transition:transform .16s ease,background .2s ease;
 }
 .cal-dot.pulse{animation:cal-pulse 1.5s ease-in-out infinite}
-.cal-dot.saving{background:var(--ok);transform:scale(1.15)}
+.cal-dot.saving{background:var(--ok);transform:scale(1.18)}
 @keyframes cal-pulse{
-  0%,100%{box-shadow:0 0 0 6px var(--accent-soft),0 0 20px color-mix(in srgb,var(--accent) 42%,transparent)}
-  50%{box-shadow:0 0 0 11px var(--accent-soft),0 0 28px color-mix(in srgb,var(--accent) 55%,transparent)}
+  0%,100%{box-shadow:0 0 0 7px var(--accent-soft),0 0 20px color-mix(in srgb,var(--accent) 44%,transparent)}
+  50%{box-shadow:0 0 0 12px var(--accent-soft),0 0 30px color-mix(in srgb,var(--accent) 58%,transparent)}
 }
 
-/* Stage 3 — Live Test & Refinement Arena */
-.metrics-strip{
-  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;
-  margin-bottom:16px;
-}
-.metric-box{
-  padding:12px 14px;border-radius:11px;
+/* Stage 3 — Clean Live Test Arena */
+.arena-toolbar{
+  display:flex;align-items:center;justify-content:space-between;
+  flex-wrap:wrap;gap:10px 12px;
+  padding:10px 12px;margin-bottom:16px;
   background:var(--surface);border:1px solid var(--line);
-  box-shadow:var(--shadow);
-  display:flex;flex-direction:column;gap:4px;min-width:0;
+  border-radius:12px;box-shadow:var(--shadow);
 }
-.metric-label{font-size:11.5px;font-weight:600;color:var(--muted)}
-.metric-val{
-  font-size:17px;font-weight:650;letter-spacing:-.02em;
-  color:var(--fg);font-variant-numeric:tabular-nums;
-  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+.arena-toolbar-left,.arena-toolbar-right{
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;
 }
-.metric-sub{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.acc-pill{
+  display:inline-flex;align-items:center;gap:6px;
+  min-height:32px;padding:4px 12px;border-radius:999px;
+  background:var(--ok-soft);border:1px solid var(--ok-line);
+  font-size:12.5px;font-weight:650;color:var(--ok);
+  font-variant-numeric:tabular-nums;
+}
 
 .arena-grid{
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
@@ -744,7 +657,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
 
 /* Voice + Gaze Test Card */
 .voice-card{
-  padding:16px 18px;margin-bottom:16px;
+  padding:16px 18px;margin-bottom:14px;
   display:flex;flex-direction:column;gap:12px;
 }
 .voice-top{
@@ -781,12 +694,11 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
 }
 .vp-speech.muted{color:var(--muted);font-weight:400}
 
-/* Stage 3 action footer */
-.arena-actions{
+/* Quiet footer row */
+.arena-foot{
   display:flex;align-items:center;justify-content:space-between;
-  flex-wrap:wrap;gap:10px;
+  flex-wrap:wrap;gap:8px 12px;padding:0 2px;
 }
-.arena-actions-left{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .toast{
   font-size:12.5px;font-weight:500;color:var(--ok);
   min-height:18px;
@@ -814,23 +726,24 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
 }
 
 @media (max-width:860px){
-  .setup-grid{grid-template-columns:1fr}
-  .metrics-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
   .arena-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:540px){
   body{padding:16px 14px 48px}
   .arena-grid{grid-template-columns:1fr}
-  .metrics-strip{grid-template-columns:1fr 1fr}
-  .cal-hud{flex-direction:column;padding:16px 16px 0}
+  .setup-bar{justify-content:center}
+  .cal-hud{grid-template-columns:1fr;text-align:center;padding:16px 16px 0}
+  .cal-prompt{grid-column:1;font-size:15.5px}
+  .cal-cancel-wrap{grid-column:1;justify-self:center}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   .cal-dot.pulse,#confirmRing.flash{animation:none}
-  button,.btn-link,.test-card,.progress-fill,.axis-marker,.ring-arc{transition:none}
+  button,.btn-link,.test-card,.progress-fill{transition:none}
 }`;
 
 const clientScript = `
+import { GazeFramePreprocessor } from "/__midas/gaze/preprocess.js";
 import {
   extractGazeFeatures,
   extractPoseInfo,
@@ -839,7 +752,6 @@ import {
 } from "/__midas/gaze/math.js";
 
 const T = JSON.parse(document.getElementById("midas-i18n").textContent);
-const HAS_APP = document.documentElement.dataset.hasApp === "1";
 
 const SESSION_KEY = "midas:session";
 const STATUS_URL = "/__midas/gaze/status";
@@ -852,30 +764,37 @@ const MODEL_URL = "/__midas/gaze/assets/face_landmarker.task";
 
 const POLL_MS = 400;
 const CLICK_MAX_AGE_MS = 300;
-const SAVE_THROTTLE_MS = 1600;
-const MAX_ANCHOR_SAMPLES = 7;
-const SETTLE_MS = 350;
-const CHECKPOINT_HOLD_MS = 1100;
-const MAX_HEAD_SAMPLES = 40;
-const HEAD_ANCHOR_TIMEOUT_MS = 9000;
+const SAVE_THROTTLE_MS = 1500;
+const GLARE_CAPTURE_MAX = 0.40;
 
-// Snake order across 3x3 screen grid for smooth pursuit
-const PHASE_A_POINTS = [
-  [0.12, 0.12], [0.5, 0.12], [0.88, 0.12],
-  [0.88, 0.5],  [0.5, 0.5],  [0.12, 0.5],
-  [0.12, 0.88], [0.5, 0.88], [0.88, 0.88],
-];
-const PHASE_B_POINTS = [
+// Step A (~10s): Smooth Continuous Pursuit across perimeter + diagonals + center
+const PURSUIT_WAYPOINTS = [
   [0.5, 0.5],
-  [0.22, 0.5],
-  [0.78, 0.5],
+  [0.12, 0.12], [0.88, 0.12],
+  [0.88, 0.50], [0.12, 0.50],
+  [0.12, 0.88], [0.88, 0.88],
+  [0.70, 0.30], [0.30, 0.70],
+  [0.50, 0.50],
 ];
+const PURSUIT_DURATION_MS = 10000;
+const PURSUIT_GRACE_MS = 450;
+const PURSUIT_SAMPLE_GAP_MS = 80;
+
+// Step B (~5s): Natural Free Head Movement at center
+const HEAD_DURATION_MS = 5500;
+const HEAD_MIN_MS = 5000;
+const HEAD_MAX_MS = 6500;
+const HEAD_MAX_SAMPLES = 60;
+const HEAD_SAMPLE_GAP_MS = 85;
+const HEAD_YAW_GOAL = 0.28;
+const HEAD_PITCH_GOAL = 0.18;
+const HEAD_SCALE_GOAL = 0.09;
 
 const $ = (id) => document.getElementById(id);
 const fmt = (tpl, vars = {}) =>
   String(tpl).replace(/\\{(\\w+)\\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ""));
+const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
 
-// 1. Auth bootstrap
 function bootstrapToken() {
   const hash = location.hash || "";
   const m = hash.match(/#midas=([0-9a-f]{64})(?:&|$)/i);
@@ -919,7 +838,6 @@ function getPose(feat, landmarks, matrix) {
     return {
       yaw: p.yaw,
       pitch: p.pitch,
-      roll: Number.isFinite(p.roll) ? p.roll : (feat ? feat[15] : 0),
       scale: Number.isFinite(p.scale)
         ? p.scale
         : Number.isFinite(p.fs)
@@ -930,7 +848,7 @@ function getPose(feat, landmarks, matrix) {
     };
   }
   if (feat && feat.length >= 19) {
-    return { yaw: feat[13], pitch: feat[14], roll: feat[15], scale: feat[18] };
+    return { yaw: feat[13], pitch: feat[14], scale: feat[18] };
   }
   return null;
 }
@@ -949,28 +867,37 @@ function readCoverageScore(cov) {
   if (!cov || typeof cov !== "object") return 0;
   if (Number.isFinite(cov.score)) {
     const s = cov.score;
-    return Math.max(0, Math.min(100, Math.round(s <= 1 ? s * 100 : s)));
+    return clamp(Math.round(s <= 1 ? s * 100 : s), 0, 100);
   }
   return 0;
 }
 
-function radToDeg(r) {
-  return Math.round((r * 180) / Math.PI);
-}
-
-function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
+function samplePursuit(progress) {
+  const t = clamp(progress, 0, 1);
+  const segs = PURSUIT_WAYPOINTS.length - 1;
+  const scaled = t * segs;
+  const idx = Math.min(segs - 1, Math.floor(scaled));
+  const local = scaled - idx;
+  const eased = 0.5 - 0.5 * Math.cos(Math.PI * local);
+  const a = PURSUIT_WAYPOINTS[idx];
+  const b = PURSUIT_WAYPOINTS[idx + 1];
+  return [
+    a[0] + (b[0] - a[0]) * eased,
+    a[1] + (b[1] - a[1]) * eased,
+  ];
 }
 
 function boot() {
   const calibrator = new GazeCalibrator();
+  const preprocessor = new GazeFramePreprocessor();
   const filterX = new OneEuroFilter({ minCutoff: 1.0, beta: 0.008, dCutoff: 1.0 });
   const filterY = new OneEuroFilter({ minCutoff: 1.0, beta: 0.008, dCutoff: 1.0 });
 
-  let stage = 1; // 1 = setup, 2 = cal overlay, 3 = live test arena
+  let stage = 1; // 1 = setup, 2 = training overlay, 3 = live test arena
   let modelReady = false;
   let trackerReady = false;
   let cameraReady = false;
+  let glassesMode = true;
   let landmarker = null;
   let stream = null;
   let rafId = 0;
@@ -984,14 +911,14 @@ function boot() {
 
   // Live face/gaze state
   let faceDetected = false;
-  let eyesVisible = false;
+  let lastLandmarks = null;
+  let lastGlareRatio = 0;
   let lastFeatures = null;
   let lastFeatureAt = 0;
-  let lastPose = null;
   let gazedCardEl = null;
   let frozenCardEl = null;
 
-  // Calibration state
+  // Training state
   let cal = null;
   let backupProfile = null;
 
@@ -1008,75 +935,60 @@ function boot() {
   const video = $("webcam");
   const camPlaceholder = $("camPlaceholder");
   const camPlaceholderText = $("camPlaceholderText");
-  const camBadgeDot = $("camBadgeDot");
-  const camBadgeText = $("camBadgeText");
   const camRetryBtn = $("camRetryBtn");
+  const statusDot = $("statusDot");
+  const statusLine = $("statusLine");
 
-  const progressFill = $("modelFill");
+  const modelBox = $("modelBox");
+  const modelFill = $("modelFill");
   const modelStatusText = $("modelStatusText");
   const modelPctText = $("modelPctText");
   const modelErrBox = $("modelErrBox");
   const modelErrText = $("modelErrText");
   const modelRetryBtn = $("modelRetryBtn");
 
-  const valFace = $("valFace");
-  const valEyes = $("valEyes");
-  const valProfile = $("valProfile");
-  const yawText = $("yawText");
-  const pitchText = $("pitchText");
-  const distText = $("distText");
-  const yawMarker = $("yawMarker");
-  const pitchMarker = $("pitchMarker");
-  const distMarker = $("distMarker");
+  const glassesToggle = $("glassesToggle");
+  const glassesState = $("glassesState");
+  const eyePreviewWrap = $("eyePreviewWrap");
+  const eyePreview = $("eyePreview");
+  const s3GlassesToggle = $("s3GlassesToggle");
+  const s3GlassesState = $("s3GlassesState");
 
   const startBtn = $("startBtn");
   const goTestBtn = $("goTestBtn");
-  const setupHint = $("setupHint");
+  const setupToast = $("setupToast");
 
   const calOverlay = $("cal");
   const calProgressBar = $("calProgressBar");
-  const calPhaseLabel = $("calPhaseLabel");
-  const calCountLabel = $("calCountLabel");
-  const calHintText = $("calHintText");
-  const calArcsLegend = $("calArcsLegend");
+  const calPrompt = $("calPrompt");
   const calCancelBtn = $("calCancelBtn");
   const calTarget = $("calTarget");
   const calDot = $("calDot");
-  const pursuitArc = $("pursuitArc");
-  const arcLeft = $("arcLeft");
-  const arcRight = $("arcRight");
-  const arcVertical = $("arcVertical");
-  const arcDepth = $("arcDepth");
-  const chipLeft = $("chipLeft");
-  const chipRight = $("chipRight");
-  const chipVertical = $("chipVertical");
-  const chipDepth = $("chipDepth");
+  const headRing = $("headRing");
+  const headRingArc = $("headRingArc");
 
   const gazeDot = $("gazeDot");
   const confirmRing = $("confirmRing");
-  const metricAccVal = $("metricAccVal");
-  const metricFreedomVal = $("metricFreedomVal");
-  const metricSamplesVal = $("metricSamplesVal");
-  const metricHeadVal = $("metricHeadVal");
-  const metricHeadSub = $("metricHeadSub");
-  const testCards = [...document.querySelectorAll(".test-card")];
+  const accPill = $("accPill");
+  const quickTuneBtn = $("quickTuneBtn");
+  const redoBtn = $("redoBtn");
+  const resetBtn = $("resetBtn");
   const toastEl = $("arenaToast");
+  const testCards = [...document.querySelectorAll(".test-card")];
 
   const micBtn = $("micBtn");
   const voiceStatus = $("voiceStatus");
   const vpTarget = $("vpTarget");
   const vpSpeech = $("vpSpeech");
 
-  const trainHeadBtn = $("trainHeadBtn");
-  const redoBtn = $("redoBtn");
-  const resetBtn = $("resetBtn");
-
-  function showToast(msg, ms = 2200) {
+  function showToast(msg, ms = 2400) {
     clearTimeout(toastTimer);
     toastEl.textContent = msg;
+    if (stage === 1) setupToast.textContent = msg;
     if (ms > 0) {
       toastTimer = setTimeout(() => {
         if (toastEl.textContent === msg) toastEl.textContent = "";
+        if (setupToast.textContent === msg) setupToast.textContent = "";
       }, ms);
     }
   }
@@ -1097,11 +1009,12 @@ function boot() {
       clearGazedHighlight();
       if (voiceActive) stopVoice();
     } else {
+      setupToast.textContent = "";
       filterX.reset();
       filterY.reset();
-      updateMetrics();
+      updateAccuracyPill();
     }
-    updateSetupButtons();
+    updateSetupUI();
   }
 
   function formatAccuracyPx() {
@@ -1115,88 +1028,67 @@ function boot() {
     }
   }
 
-  function updateProfilePill() {
-    if (!calibrator.isReady()) {
-      valProfile.textContent = T.profileNone;
-      valProfile.className = "pill-val";
-      goTestBtn.hidden = true;
-      return;
-    }
-    const n = calibrator.sampleCount();
-    const px = formatAccuracyPx();
-    valProfile.textContent = px !== null
-      ? fmt(T.profileReadyAcc, { n, px })
-      : fmt(T.profileReady, { n });
-    valProfile.className = "pill-val ok";
-    goTestBtn.hidden = false;
+  function readHeadCoverage() {
+    if (typeof calibrator.headCoverage !== "function") return 0;
+    try { return readCoverageScore(calibrator.headCoverage()); } catch { return 0; }
   }
 
-  function updateSetupButtons() {
+  function updateAccuracyPill() {
+    const px = formatAccuracyPx();
+    const cov = readHeadCoverage();
+    accPill.textContent = px !== null ? fmt(T.accVal, { px }) : T.accEmpty;
+    accPill.title = fmt(T.accTitle, { cov });
+  }
+
+  function updateSetupUI() {
     const ready = modelReady && trackerReady && cameraReady;
     startBtn.disabled = !ready;
+    goTestBtn.hidden = !calibrator.isReady();
     goTestBtn.disabled = !ready || !calibrator.isReady();
-    if (!ready) {
-      setupHint.textContent = T.hintPrepare;
-    } else if (!faceDetected) {
-      setupHint.textContent = T.hintFaceFirst;
+
+    let dotCls = "";
+    const parts = [];
+    if (!cameraReady) {
+      parts.push(T.camWaiting);
     } else {
-      setupHint.textContent = "";
-    }
-  }
-
-  function updateMetrics() {
-    const px = formatAccuracyPx();
-    metricAccVal.textContent = px !== null ? fmt(T.metricAccVal, { px }) : "—";
-    let freedom = 0;
-    if (typeof calibrator.headCoverage === "function") {
-      try { freedom = readCoverageScore(calibrator.headCoverage()); } catch {}
-    }
-    metricFreedomVal.textContent = freedom + "%";
-    metricSamplesVal.textContent = String(calibrator.sampleCount());
-  }
-
-  function updatePoseUI(pose, detected) {
-    if (!detected || !pose) {
-      yawText.textContent = "—";
-      pitchText.textContent = "—";
-      distText.textContent = "—";
-      yawMarker.style.left = "50%";
-      pitchMarker.style.left = "50%";
-      distMarker.style.width = "0%";
-      if (stage === 3) {
-        metricHeadVal.textContent = "—";
-        metricHeadSub.textContent = T.gazePaused;
+      parts.push(T.camReady);
+      if (!trackerReady) {
+        parts.push(T.statusModelLoading);
+        dotCls = "warn";
+      } else if (faceDetected) {
+        parts.push(T.statusFaceOk);
+        dotCls = "ok";
+      } else {
+        parts.push(T.statusFaceMiss);
+        dotCls = "warn";
       }
-      return;
     }
-    const yawDeg = radToDeg(pose.yaw);
-    const pitchDeg = radToDeg(pose.pitch);
-    const distPct = clamp(Math.round(((pose.scale - 0.06) / 0.22) * 100), 5, 100);
-    yawText.textContent = (yawDeg > 0 ? "+" : "") + yawDeg + "°";
-    pitchText.textContent = (pitchDeg > 0 ? "+" : "") + pitchDeg + "°";
-    distText.textContent = distPct + "%";
-    yawMarker.style.left = clamp(50 + (yawDeg / 35) * 45, 5, 95) + "%";
-    pitchMarker.style.left = clamp(50 + (pitchDeg / 25) * 45, 5, 95) + "%";
-    distMarker.style.width = distPct + "%";
-    if (stage === 3) {
-      metricHeadVal.textContent =
-        (yawDeg > 0 ? "+" : "") + yawDeg + "° / " + (pitchDeg > 0 ? "+" : "") + pitchDeg + "°";
-      metricHeadSub.textContent = T.headEncourage;
-    }
+    parts.push(glassesMode ? T.statusAntiGlareOn : T.statusAntiGlareOff);
+    statusDot.className = "dot-ind" + (dotCls ? " " + dotCls : "");
+    statusLine.textContent = parts.join(" · ");
   }
 
-  function updateLivePills() {
-    valFace.textContent = faceDetected ? T.pillFaceOk : T.pillFaceMiss;
-    valFace.className = "pill-val " + (faceDetected ? "ok" : "warn");
-    valEyes.textContent = eyesVisible ? T.pillEyesOk : T.pillEyesBlink;
-    valEyes.className = "pill-val " + (eyesVisible ? "ok" : "warn");
-    camBadgeDot.className = "dot-ind " + (faceDetected ? "ok" : cameraReady ? "warn" : "");
-    camBadgeText.textContent = !cameraReady
-      ? T.camWaiting
-      : faceDetected
-        ? T.pillFaceOk
-        : T.pillFaceMiss;
-    updateSetupButtons();
+  function syncGlassesUI() {
+    const stateText = glassesMode ? T.glassesOn : T.glassesOff;
+    for (const [btn, labelEl] of [
+      [glassesToggle, glassesState],
+      [s3GlassesToggle, s3GlassesState],
+    ]) {
+      btn.classList.toggle("on", glassesMode);
+      btn.setAttribute("aria-pressed", glassesMode ? "true" : "false");
+      labelEl.textContent = stateText;
+    }
+    eyePreviewWrap.hidden = !glassesMode;
+    updateSetupUI();
+  }
+
+  async function toggleGlassesMode() {
+    glassesMode = !glassesMode;
+    calibrator.setSettings?.({ glassesMode });
+    syncGlassesUI();
+    if (calibrator.isReady()) {
+      await saveProfileNow();
+    }
   }
 
   // Profile persistence
@@ -1206,15 +1098,21 @@ function boot() {
       if (!res.ok || res.status === 204) return;
       const data = await res.json().catch(() => null);
       const profile = data && data.profile && typeof data.profile === "object" ? data.profile : data;
-      if (profile && calibrator.load(profile) && calibrator.isReady()) {
-        updateProfilePill();
-        updateMetrics();
+      if (!profile || typeof profile !== "object") return;
+      const loaded = calibrator.load(profile);
+      glassesMode = profile.settings?.glassesMode !== false;
+      calibrator.setSettings?.({ glassesMode });
+      syncGlassesUI();
+      if (loaded && calibrator.isReady()) {
+        updateAccuracyPill();
+        updateSetupUI();
       }
     } catch {}
   }
 
   async function saveProfileNow() {
     try {
+      calibrator.setSettings?.({ glassesMode });
       const res = await fetch(PROFILE_URL, {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
@@ -1240,11 +1138,12 @@ function boot() {
     } catch {}
   }
 
-  // Model download & tracker init
+  // Local model check & download
   async function ensureModel() {
     clearTimeout(pollTimer);
     modelErrBox.hidden = true;
-    progressFill.className = "progress-fill";
+    modelBox.hidden = false;
+    modelFill.className = "progress-fill";
     modelStatusText.textContent = T.modelChecking;
     modelPctText.textContent = "";
 
@@ -1267,35 +1166,36 @@ function boot() {
           if (destroyed) return;
           if (setupErr) throw setupErr;
           if (st.error) throw new Error(st.error);
-          const pct = Math.max(0, Math.min(99, Math.round(st.progress || 0)));
+          const pct = clamp(Math.round(st.progress || 0), 0, 99);
           modelStatusText.textContent = fmt(T.modelDownloading, { pct });
           modelPctText.textContent = pct + "%";
-          progressFill.style.width = pct + "%";
+          modelFill.style.width = pct + "%";
           await new Promise((r) => { pollTimer = setTimeout(r, POLL_MS); });
           if (destroyed) return;
           st = await readStatus();
         }
       }
       modelReady = true;
-      progressFill.style.width = "100%";
-      progressFill.className = "progress-fill ok";
+      modelFill.style.width = "100%";
+      modelFill.className = "progress-fill ok";
       modelPctText.textContent = "100%";
-      modelStatusText.textContent = T.camLoadingModel;
+      modelStatusText.textContent = T.statusModelLoading;
       await initLandmarker();
       if (destroyed) return;
       trackerReady = true;
-      modelStatusText.textContent = T.modelReady;
-      updateSetupButtons();
+      modelBox.hidden = true;
+      updateSetupUI();
       startLoop();
     } catch (err) {
       if (destroyed) return;
       modelReady = false;
       trackerReady = false;
-      progressFill.className = "progress-fill bad";
+      modelBox.hidden = false;
+      modelFill.className = "progress-fill bad";
       modelStatusText.textContent = T.modelError;
       modelErrText.textContent = String(err?.message || err);
       modelErrBox.hidden = false;
-      updateSetupButtons();
+      updateSetupUI();
     }
   }
 
@@ -1324,7 +1224,7 @@ function boot() {
     camRetryBtn.hidden = true;
     camPlaceholder.hidden = false;
     camPlaceholderText.textContent = T.camWaiting;
-    camBadgeText.textContent = T.camWaiting;
+    updateSetupUI();
 
     try {
       stopCamera();
@@ -1345,9 +1245,7 @@ function boot() {
       await video.play().catch(() => {});
       cameraReady = true;
       camPlaceholder.hidden = true;
-      camBadgeDot.className = "dot-ind warn";
-      camBadgeText.textContent = T.camReady;
-      updateSetupButtons();
+      updateSetupUI();
       startLoop();
     } catch (err) {
       if (destroyed) return;
@@ -1359,10 +1257,10 @@ function boot() {
           : name === "NotFoundError" || name === "DevicesNotFoundError"
             ? T.camUnavailable
             : T.camError + ": " + (err?.message || name);
-      camBadgeDot.className = "dot-ind bad";
-      camBadgeText.textContent = T.camError;
       camRetryBtn.hidden = false;
-      updateSetupButtons();
+      statusDot.className = "dot-ind bad";
+      statusLine.textContent = T.camError;
+      updateSetupUI();
     }
   }
 
@@ -1373,9 +1271,12 @@ function boot() {
     }
     if (video) video.srcObject = null;
     cameraReady = false;
+    lastLandmarks = null;
+    lastGlareRatio = 0;
+    try { preprocessor.reset(); } catch {}
   }
 
-  // Main rAF tracking loop
+  // Main rAF loop (dot animates smoothly every frame; face tracking runs per new video frame)
   function startLoop() {
     if (rafId || destroyed || !cameraReady || !trackerReady) return;
     lastVideoTime = -1;
@@ -1385,37 +1286,43 @@ function boot() {
         return;
       }
       rafId = requestAnimationFrame(tick);
+
+      if (stage === 2 && cal) {
+        tickCalVisuals(now);
+      }
+
       if (!video || video.readyState < 2 || video.currentTime === lastVideoTime) return;
       lastVideoTime = video.currentTime;
 
+      const proc = preprocessor.process(video, lastLandmarks, { glassesMode });
+      lastGlareRatio = Number.isFinite(proc?.glareRatio) ? proc.glareRatio : 0;
+      if (stage === 1 && glassesMode && eyePreview) {
+        try { preprocessor.drawEyePreview(eyePreview); } catch {}
+      }
+
       let res;
       try {
-        res = landmarker.detectForVideo(video, now);
+        res = landmarker.detectForVideo(proc?.source || video, now);
       } catch {
         return;
       }
-      const landmarks = res?.faceLandmarks?.[0];
+      const landmarks = res?.faceLandmarks?.[0] || null;
+      lastLandmarks = landmarks;
       if (!landmarks) {
         faceDetected = false;
-        eyesVisible = false;
-        lastPose = null;
-        if (stage === 1) {
-          updateLivePills();
-          updatePoseUI(null, false);
-        } else if (stage === 3) {
-          gazeDot.hidden = true;
-          updatePoseUI(null, false);
-        }
+        if (stage === 1) updateSetupUI();
+        else if (stage === 3) gazeDot.hidden = true;
         return;
       }
 
       faceDetected = true;
       const matrix = res.facialTransformationMatrixes?.[0]?.data || null;
       const blendshapes = res.faceBlendshapes?.[0]?.categories || null;
-      const feat = extractGazeFeatures(landmarks, matrix, blendshapes);
+      const feat = extractGazeFeatures(landmarks, matrix, blendshapes, {
+        glareLeft: proc?.glareLeft ?? 0,
+        glareRight: proc?.glareRight ?? 0,
+      });
       const pose = getPose(feat, landmarks, matrix);
-      eyesVisible = Boolean(feat);
-      lastPose = pose;
 
       if (feat) {
         lastFeatures = feat;
@@ -1423,105 +1330,87 @@ function boot() {
       }
 
       if (stage === 1) {
-        updateLivePills();
-        updatePoseUI(pose, true);
+        updateSetupUI();
       } else if (stage === 2 && cal) {
-        tickCalibration(now, feat, pose);
-      } else if (stage === 3) {
-        updatePoseUI(pose, true);
-        if (feat && calibrator.isReady()) {
-          const pred = calibrator.predict(feat);
-          if (pred) {
-            const tSec = now / 1000;
-            const sx = clamp(filterX.filter(pred.x, tSec), 0, 1) * innerWidth;
-            const sy = clamp(filterY.filter(pred.y, tSec), 0, 1) * innerHeight;
-            gazeDot.hidden = false;
-            gazeDot.style.transform = "translate3d(" + sx.toFixed(1) + "px," + sy.toFixed(1) + "px,0)";
-            updateGazedCard(sx, sy);
-          }
+        tickCalCapture(now, feat, pose);
+      } else if (stage === 3 && feat && calibrator.isReady()) {
+        const pred = calibrator.predict(feat);
+        if (pred) {
+          const tSec = now / 1000;
+          const sx = clamp(filterX.filter(pred.x, tSec), 0, 1) * innerWidth;
+          const sy = clamp(filterY.filter(pred.y, tSec), 0, 1) * innerHeight;
+          gazeDot.hidden = false;
+          gazeDot.style.transform = "translate3d(" + sx.toFixed(1) + "px," + sy.toFixed(1) + "px,0)";
+          updateGazedCard(sx, sy);
         }
       }
     };
     rafId = requestAnimationFrame(tick);
   }
 
-  // Stage 2 — 2-Phase Calibration
+  // Stage 2 — Continuous ~15s Flow (Step A: 10s pursuit, Step B: 5s natural head movement)
   function setTargetPos(px, py) {
     const x = px * innerWidth;
     const y = py * innerHeight;
-    calTarget.style.transform = "translate3d(" + (x - innerWidth / 2).toFixed(1) + "px," + (y - innerHeight / 2).toFixed(1) + "px,0)";
+    calTarget.style.transform =
+      "translate3d(" + (x - innerWidth / 2).toFixed(1) + "px," + (y - innerHeight / 2).toFixed(1) + "px,0)";
   }
 
-  function setRingVisibility(isPhaseB) {
-    arcLeft.style.display = isPhaseB ? "" : "none";
-    arcRight.style.display = isPhaseB ? "" : "none";
-    arcVertical.style.display = isPhaseB ? "" : "none";
-    arcDepth.style.display = isPhaseB ? "" : "none";
-    pursuitArc.hidden = isPhaseB;
-    calArcsLegend.hidden = !isPhaseB;
-  }
-
-  function resetArcs() {
-    for (const el of [arcLeft, arcRight, arcVertical, arcDepth, chipLeft, chipRight, chipVertical, chipDepth]) {
-      el.classList.remove("done");
-    }
-  }
-
-  function updateCalHeader() {
+  function enterHeadStep(now) {
     if (!cal) return;
-    if (cal.phase === "A") {
-      const total = PHASE_A_POINTS.length;
-      calPhaseLabel.textContent = T.phaseATitle;
-      calCountLabel.textContent = fmt(T.phaseAPoint, { i: cal.index + 1, n: total });
-      calHintText.textContent = T.phaseAHint;
-      calProgressBar.style.width = Math.round(((cal.index) / (total + PHASE_B_POINTS.length)) * 100) + "%";
-    } else {
-      const total = PHASE_B_POINTS.length;
-      calPhaseLabel.textContent = cal.headOnly ? T.phaseBOnlyTitle : T.phaseBTitle;
-      calCountLabel.textContent = fmt(T.phaseBPoint, { i: cal.index + 1, n: total });
-      calHintText.textContent = T.phaseBHint;
-      const doneSteps = cal.headOnly ? cal.index : PHASE_A_POINTS.length + cal.index;
-      const allSteps = cal.headOnly ? total : PHASE_A_POINTS.length + total;
-      calProgressBar.style.width = Math.round((doneSteps / allSteps) * 100) + "%";
-    }
+    cal.step = "B";
+    cal.stepStart = now;
+    cal.lastSampleAt = 0;
+    cal.headSamples = 0;
+    cal.minYaw = Infinity;
+    cal.maxYaw = -Infinity;
+    cal.minPitch = Infinity;
+    cal.maxPitch = -Infinity;
+    cal.minScale = Infinity;
+    cal.maxScale = -Infinity;
+    calPrompt.textContent = T.headPrompt;
+    headRing.hidden = false;
+    headRingArc.style.strokeDashoffset = "100";
+    calDot.className = "cal-dot pulse";
   }
 
-  function startCalibration({ headOnly = false, returnStage = 1 } = {}) {
+  function startTraining({ headOnly = false, returnStage = 1 } = {}) {
     if (!cameraReady || !trackerReady) return;
     backupProfile = calibrator.isReady() ? calibrator.serialize() : null;
     if (!headOnly) {
       calibrator.reset();
     }
-    const startPhase = headOnly ? "B" : "A";
-    const [sx, sy] = startPhase === "A" ? PHASE_A_POINTS[0] : PHASE_B_POINTS[0];
+    calibrator.setSettings?.({ glassesMode });
+
+    const now = performance.now();
     cal = {
       headOnly,
       returnStage,
-      phase: startPhase,
-      index: 0,
-      curX: sx,
-      curY: sy,
-      targetX: sx,
-      targetY: sy,
-      enteredAt: performance.now(),
-      samples: 0,
+      step: headOnly ? "B" : "A",
+      stepStart: now,
+      curX: 0.5,
+      curY: 0.5,
       lastSampleAt: 0,
-      lastSamplePose: null,
-      basePose: null,
-      cov: { left: false, right: false, vertical: false, depth: false },
-      advancing: false,
+      headSamples: 0,
+      minYaw: Infinity,
+      maxYaw: -Infinity,
+      minPitch: Infinity,
+      maxPitch: -Infinity,
+      minScale: Infinity,
+      maxScale: -Infinity,
       saving: false,
     };
+
     calDot.className = "cal-dot pulse";
-    pursuitArc.style.strokeDashoffset = "100";
-    resetArcs();
-    setRingVisibility(startPhase === "B");
-    setTargetPos(sx, sy);
-    updateCalHeader();
+    calProgressBar.style.width = "0%";
+    headRingArc.style.strokeDashoffset = "100";
+    headRing.hidden = !headOnly;
+    calPrompt.textContent = headOnly ? T.headPrompt : T.pursuitPrompt;
+    setTargetPos(0.5, 0.5);
     setStage(2);
   }
 
-  function cancelCalibration() {
+  function cancelTraining() {
     if (!cal) return;
     const ret = cal.returnStage;
     cal = null;
@@ -1531,164 +1420,135 @@ function boot() {
     } else {
       calibrator.reset();
     }
-    updateProfilePill();
+    calibrator.setSettings?.({ glassesMode });
+    updateSetupUI();
     setStage(ret === 3 && calibrator.isReady() ? 3 : 1);
   }
 
-  function advanceCalPoint(now) {
-    if (!cal || cal.advancing || cal.saving) return;
-    cal.advancing = true;
-
-    if (cal.phase === "A") {
-      if (cal.index + 1 < PHASE_A_POINTS.length) {
-        cal.index++;
-        const [nx, ny] = PHASE_A_POINTS[cal.index];
-        cal.targetX = nx;
-        cal.targetY = ny;
-        cal.enteredAt = now;
-        cal.samples = 0;
-        cal.lastSampleAt = 0;
-        pursuitArc.style.strokeDashoffset = "100";
-        updateCalHeader();
-        cal.advancing = false;
-        return;
-      }
-      // Transition to Phase B
-      cal.phase = "B";
-      cal.index = 0;
-      const [bx, by] = PHASE_B_POINTS[0];
-      cal.targetX = bx;
-      cal.targetY = by;
-      cal.enteredAt = now;
-      cal.samples = 0;
-      cal.lastSampleAt = 0;
-      cal.lastSamplePose = null;
-      cal.basePose = null;
-      cal.cov = { left: false, right: false, vertical: false, depth: false };
-      resetArcs();
-      setRingVisibility(true);
-      updateCalHeader();
-      cal.advancing = false;
-      return;
+  function computeHeadProgress(elapsed) {
+    const timeFrac = clamp(elapsed / HEAD_DURATION_MS, 0, 1);
+    let motionFrac = 0;
+    if (Number.isFinite(cal.minYaw) && cal.maxYaw >= cal.minYaw) {
+      const yawFrac = clamp((cal.maxYaw - cal.minYaw) / HEAD_YAW_GOAL, 0, 1);
+      const pitchFrac = clamp((cal.maxPitch - cal.minPitch) / HEAD_PITCH_GOAL, 0, 1);
+      const scaleFrac = clamp((cal.maxScale - cal.minScale) / HEAD_SCALE_GOAL, 0, 1);
+      motionFrac = (yawFrac + pitchFrac + scaleFrac) / 3;
     }
-
-    // Phase B
-    if (cal.index + 1 < PHASE_B_POINTS.length) {
-      cal.index++;
-      const [bx, by] = PHASE_B_POINTS[cal.index];
-      cal.targetX = bx;
-      cal.targetY = by;
-      cal.enteredAt = now;
-      cal.samples = 0;
-      cal.lastSampleAt = 0;
-      cal.lastSamplePose = null;
-      cal.basePose = null;
-      cal.cov = { left: false, right: false, vertical: false, depth: false };
-      resetArcs();
-      updateCalHeader();
-      cal.advancing = false;
-      return;
-    }
-
-    finishCalibration();
+    return clamp(0.72 * timeFrac + 0.28 * motionFrac, 0, 1);
   }
 
-  async function finishCalibration() {
+  function tickCalVisuals(now) {
     if (!cal || cal.saving) return;
+    const elapsed = now - cal.stepStart;
+
+    if (cal.step === "A") {
+      const p = clamp(elapsed / PURSUIT_DURATION_MS, 0, 1);
+      const [x, y] = samplePursuit(p);
+      cal.curX = x;
+      cal.curY = y;
+      setTargetPos(x, y);
+      const overall = (elapsed / (PURSUIT_DURATION_MS + HEAD_DURATION_MS)) * 100;
+      calProgressBar.style.width = clamp(overall, 0, 100).toFixed(2) + "%";
+      if (elapsed >= PURSUIT_DURATION_MS) {
+        enterHeadStep(now);
+      }
+      return;
+    }
+
+    // Step B: dot rests smoothly at center with one circular SVG progress ring
+    cal.curX += (0.5 - cal.curX) * 0.16;
+    cal.curY += (0.5 - cal.curY) * 0.16;
+    setTargetPos(cal.curX, cal.curY);
+
+    const ringFrac = computeHeadProgress(elapsed);
+    headRingArc.style.strokeDashoffset = (100 - ringFrac * 100).toFixed(2);
+    const overall = cal.headOnly
+      ? ringFrac * 100
+      : ((PURSUIT_DURATION_MS + ringFrac * HEAD_DURATION_MS) / (PURSUIT_DURATION_MS + HEAD_DURATION_MS)) * 100;
+    calProgressBar.style.width = clamp(overall, 0, 100).toFixed(2) + "%";
+
+    if (
+      (elapsed >= HEAD_MIN_MS && cal.headSamples >= 4) ||
+      elapsed >= HEAD_MAX_MS
+    ) {
+      finishTraining();
+    }
+  }
+
+  function tickCalCapture(now, feat, pose) {
+    if (!cal || cal.saving) return;
+    const elapsed = now - cal.stepStart;
+
+    if (cal.step === "A") {
+      if (
+        feat &&
+        elapsed >= PURSUIT_GRACE_MS &&
+        lastGlareRatio < GLARE_CAPTURE_MAX &&
+        now - cal.lastSampleAt >= PURSUIT_SAMPLE_GAP_MS
+      ) {
+        calibrator.addAnchor(feat, cal.curX, cal.curY);
+        cal.lastSampleAt = now;
+      }
+      return;
+    }
+
+    if (pose) {
+      if (pose.yaw < cal.minYaw) cal.minYaw = pose.yaw;
+      if (pose.yaw > cal.maxYaw) cal.maxYaw = pose.yaw;
+      if (pose.pitch < cal.minPitch) cal.minPitch = pose.pitch;
+      if (pose.pitch > cal.maxPitch) cal.maxPitch = pose.pitch;
+      if (pose.scale < cal.minScale) cal.minScale = pose.scale;
+      if (pose.scale > cal.maxScale) cal.maxScale = pose.scale;
+    }
+
+    if (
+      feat &&
+      lastGlareRatio < GLARE_CAPTURE_MAX &&
+      cal.headSamples < HEAD_MAX_SAMPLES &&
+      now - cal.lastSampleAt >= HEAD_SAMPLE_GAP_MS
+    ) {
+      calibrator.addHeadSample(feat, 0.5, 0.5);
+      cal.headSamples++;
+      cal.lastSampleAt = now;
+    }
+  }
+
+  async function finishTraining() {
+    if (!cal || cal.saving) return;
+    const ret = cal.returnStage;
     cal.saving = true;
     calProgressBar.style.width = "100%";
+    headRingArc.style.strokeDashoffset = "0";
     calDot.className = "cal-dot saving";
-    calHintText.textContent = T.calSaving;
+    calPrompt.textContent = T.calSaving;
 
+    calibrator.setSettings?.({ glassesMode });
     const ok = calibrator.fit();
     if (!ok) {
       if (backupProfile) calibrator.load(backupProfile);
+      else calibrator.reset();
       backupProfile = null;
       cal = null;
-      setStage(1);
-      showToast(T.calSaveError);
+      setStage(ret === 3 && calibrator.isReady() ? 3 : 1);
+      showToast(T.calSaveError, 3400);
       return;
     }
+
+    // Evaluate fit quality & head coverage right after fitting
+    try { calibrator.evaluateError(); } catch {}
+    try { calibrator.headCoverage(); } catch {}
 
     backupProfile = null;
     const saved = await saveProfileNow();
     if (destroyed) return;
     cal = null;
-    updateProfilePill();
+    updateAccuracyPill();
+    updateSetupUI();
     setStage(3);
     if (!saved) showToast(T.calSaveError, 3200);
   }
 
-  function tickCalibration(now, feat, pose) {
-    if (!cal || cal.saving) return;
-
-    // Smoothly glide dot toward current target
-    const lerp = cal.phase === "A" ? 0.14 : 0.18;
-    cal.curX += (cal.targetX - cal.curX) * lerp;
-    cal.curY += (cal.targetY - cal.curY) * lerp;
-    setTargetPos(cal.curX, cal.curY);
-
-    const elapsed = now - cal.enteredAt;
-
-    if (cal.phase === "A") {
-      if (elapsed >= SETTLE_MS && feat && cal.samples < MAX_ANCHOR_SAMPLES && now - cal.lastSampleAt >= 110) {
-        calibrator.addAnchor(feat, cal.targetX, cal.targetY);
-        cal.samples++;
-        cal.lastSampleAt = now;
-        const pct = Math.round((cal.samples / MAX_ANCHOR_SAMPLES) * 100);
-        pursuitArc.style.strokeDashoffset = String(100 - pct);
-      }
-      if (elapsed >= SETTLE_MS + CHECKPOINT_HOLD_MS || (cal.samples >= MAX_ANCHOR_SAMPLES && elapsed >= SETTLE_MS + 350)) {
-        advanceCalPoint(now);
-      }
-      return;
-    }
-
-    // Phase B — Free Head Movement (VOR)
-    if (pose && !cal.basePose && elapsed >= 200) {
-      cal.basePose = { ...pose };
-    }
-
-    if (pose && cal.basePose) {
-      const dyaw = pose.yaw - cal.basePose.yaw;
-      const dpitch = pose.pitch - cal.basePose.pitch;
-      const dscale = cal.basePose.scale > 1e-4
-        ? Math.abs(pose.scale - cal.basePose.scale) / cal.basePose.scale
-        : 0;
-
-      if (dyaw <= -0.085) { cal.cov.left = true; arcLeft.classList.add("done"); chipLeft.classList.add("done"); }
-      if (dyaw >= 0.085)  { cal.cov.right = true; arcRight.classList.add("done"); chipRight.classList.add("done"); }
-      if (Math.abs(dpitch) >= 0.055) { cal.cov.vertical = true; arcVertical.classList.add("done"); chipVertical.classList.add("done"); }
-      if (dscale >= 0.075) { cal.cov.depth = true; arcDepth.classList.add("done"); chipDepth.classList.add("done"); }
-    }
-
-    if (feat && pose && cal.samples < MAX_HEAD_SAMPLES && elapsed >= 250) {
-      const timeOk = now - cal.lastSampleAt >= 120;
-      const poseDiff = cal.lastSamplePose
-        ? Math.hypot(pose.yaw - cal.lastSamplePose.yaw, pose.pitch - cal.lastSamplePose.pitch) +
-          (cal.lastSamplePose.scale > 1e-4
-            ? Math.abs(pose.scale - cal.lastSamplePose.scale) / cal.lastSamplePose.scale
-            : 0)
-        : 1;
-      if (timeOk && (poseDiff >= 0.025 || now - cal.lastSampleAt >= 360)) {
-        if (typeof calibrator.addHeadSample === "function") {
-          calibrator.addHeadSample(feat, cal.targetX, cal.targetY);
-        } else {
-          calibrator.addAnchor(feat, cal.targetX, cal.targetY);
-        }
-        cal.samples++;
-        cal.lastSampleAt = now;
-        cal.lastSamplePose = { ...pose };
-      }
-    }
-
-    const allDone = cal.cov.left && cal.cov.right && cal.cov.vertical && cal.cov.depth;
-    if ((allDone && cal.samples >= 8) || elapsed >= HEAD_ANCHOR_TIMEOUT_MS) {
-      advanceCalPoint(now);
-    }
-  }
-
-  // Stage 3 — Gaze Snapping & Click Refinement
+  // Stage 3 — Gaze highlight & click refinement
   function clearGazedHighlight() {
     if (gazedCardEl) {
       gazedCardEl.classList.remove("gazed");
@@ -1735,9 +1595,9 @@ function boot() {
       if (calibrator.addClick(lastFeatures, nx, ny) && calibrator.fit()) {
         scheduleSave();
         flashConfirm(e.clientX, e.clientY);
-        updateMetrics();
-        updateProfilePill();
-        showToast(fmt(T.clickRefined, { n: calibrator.sampleCount() }));
+        updateAccuracyPill();
+        const px = formatAccuracyPx();
+        showToast(px !== null ? fmt(T.clickRefined, { px }) : T.clickRefinedPlain);
       }
     });
   }
@@ -1827,7 +1687,6 @@ function boot() {
       } catch {}
     }
 
-    // Fallback: MediaRecorder -> POST /__midas/transcribe
     (async () => {
       let media;
       try {
@@ -1936,25 +1795,27 @@ function boot() {
   // Event bindings
   modelRetryBtn.addEventListener("click", () => ensureModel());
   camRetryBtn.addEventListener("click", () => startCamera());
+  glassesToggle.addEventListener("click", () => toggleGlassesMode());
+  s3GlassesToggle.addEventListener("click", () => toggleGlassesMode());
 
-  startBtn.addEventListener("click", () => startCalibration({ headOnly: false, returnStage: 1 }));
+  startBtn.addEventListener("click", () => startTraining({ headOnly: false, returnStage: 1 }));
   goTestBtn.addEventListener("click", () => {
     if (calibrator.isReady()) setStage(3);
   });
 
-  calCancelBtn.addEventListener("click", () => cancelCalibration());
+  calCancelBtn.addEventListener("click", () => cancelTraining());
   calTarget.addEventListener("click", () => {
-    if (stage === 2 && cal) advanceCalPoint(performance.now());
+    if (stage === 2 && cal && cal.step === "B" && !cal.saving) finishTraining();
   });
   calTarget.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
+    if ((e.key === "Enter" || e.key === " ") && stage === 2 && cal && cal.step === "B" && !cal.saving) {
       e.preventDefault();
-      if (stage === 2 && cal) advanceCalPoint(performance.now());
+      finishTraining();
     }
   });
 
-  trainHeadBtn.addEventListener("click", () => startCalibration({ headOnly: true, returnStage: 3 }));
-  redoBtn.addEventListener("click", () => startCalibration({ headOnly: false, returnStage: 3 }));
+  quickTuneBtn.addEventListener("click", () => startTraining({ headOnly: true, returnStage: 3 }));
+  redoBtn.addEventListener("click", () => startTraining({ headOnly: false, returnStage: 3 }));
 
   function disarmReset() {
     clearTimeout(resetArmTimer);
@@ -1977,8 +1838,9 @@ function boot() {
     saveTimer = 0;
     await deleteProfile();
     calibrator.reset();
-    updateProfilePill();
-    updateMetrics();
+    calibrator.setSettings?.({ glassesMode });
+    updateAccuracyPill();
+    updateSetupUI();
     setStage(1);
     showToast(T.resetDone);
   });
@@ -1992,7 +1854,7 @@ function boot() {
     if (e.key === "Escape") {
       if (stage === 2) {
         e.preventDefault();
-        cancelCalibration();
+        cancelTraining();
       } else if (resetArmed) {
         disarmReset();
       }
@@ -2025,15 +1887,16 @@ function boot() {
     stopVoice();
     releaseMicStream();
     stopCamera();
+    try { preprocessor.reset(); } catch {}
     try { landmarker?.close?.(); } catch {}
   });
 
-  // Start everything cleanly in parallel
+  // Boot in parallel
+  syncGlassesUI();
   loadProfile();
   ensureModel();
   startCamera();
   setStage(1);
-  void HAS_APP;
 }
 `;
 
@@ -2044,7 +1907,7 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
     ? `<a class="btn-link sm" href="/">${esc(t.backApp)}</a>`
     : "";
   const openAppLink = hasApp
-    ? `<a class="btn-link" href="/">${esc(t.openApp)}</a>`
+    ? `<a class="btn-link sm" href="/">${esc(t.openApp)}</a>`
     : "";
 
   const cardsHtml = t.cards
@@ -2066,7 +1929,7 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
   const i18nJson = JSON.stringify(t).replace(/</g, "\\u003c");
 
   const html = `<!doctype html>
-<html lang="${t.lang}" data-has-app="${hasApp ? "1" : "0"}">
+<html lang="${t.lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -2099,12 +1962,26 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
 
   <div id="studio" hidden>
     <section id="stage1">
-      <header class="head">
+      <header class="head center">
         <h1>${esc(t.s1Title)}</h1>
         <p class="intro">${esc(t.s1Subtitle)}</p>
       </header>
 
-      <div class="setup-grid">
+      <div class="setup-shell">
+        <div id="modelBox" class="progress-box">
+          <div class="progress-head">
+            <span id="modelStatusText">${esc(t.modelChecking)}</span>
+            <span id="modelPctText" class="mono"></span>
+          </div>
+          <div class="progress-track">
+            <div id="modelFill" class="progress-fill"></div>
+          </div>
+          <div id="modelErrBox" class="progress-err" hidden>
+            <span id="modelErrText"></span>
+            <button id="modelRetryBtn" type="button" class="ghost sm">${esc(t.retry)}</button>
+          </div>
+        </div>
+
         <div class="card cam-card">
           <div class="cam-frame">
             <video id="webcam" playsinline muted autoplay></video>
@@ -2113,72 +1990,31 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
               <span id="camPlaceholderText">${esc(t.camPlaceholder)}</span>
               <button id="camRetryBtn" type="button" class="ghost sm" hidden>${esc(t.retry)}</button>
             </div>
-            <div class="cam-badge">
-              <span id="camBadgeDot" class="dot-ind"></span>
-              <span id="camBadgeText">${esc(t.camWaiting)}</span>
-            </div>
           </div>
-          <div class="cam-foot">
-            <span>${esc(t.tipLight)}</span>
+          <div class="status-bar">
+            <span id="statusDot" class="dot-ind"></span>
+            <span id="statusLine">${esc(t.camWaiting)} · ${esc(t.statusAntiGlareOn)}</span>
           </div>
-        </div>
-
-        <div class="card status-panel">
-          <div class="progress-box">
-            <div class="progress-head">
-              <span id="modelStatusText">${esc(t.modelChecking)}</span>
-              <span id="modelPctText" class="mono"></span>
+          <div class="setup-bar">
+            <button id="glassesToggle" type="button" class="toggle-btn on" aria-pressed="true">
+              <span>${esc(t.glassesLabel)}</span>
+              <span class="toggle-state">
+                <span id="glassesState">${esc(t.glassesOn)}</span>
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+              </span>
+            </button>
+            <div id="eyePreviewWrap" class="eye-preview-wrap">
+              <span class="eye-preview-label">${esc(t.eyePreviewLabel)}</span>
+              <canvas id="eyePreview" width="180" height="56"></canvas>
             </div>
-            <div class="progress-track">
-              <div id="modelFill" class="progress-fill"></div>
-            </div>
-            <div id="modelErrBox" class="progress-err" hidden>
-              <span id="modelErrText"></span>
-              <button id="modelRetryBtn" type="button" class="ghost sm">${esc(t.retry)}</button>
-            </div>
-          </div>
-
-          <div class="pills">
-            <div class="pill-row">
-              <span class="pill-label">${esc(t.pillFace)}</span>
-              <span id="valFace" class="pill-val warn">${esc(t.pillFaceMiss)}</span>
-            </div>
-            <div class="pill-row">
-              <span class="pill-label">${esc(t.pillEyes)}</span>
-              <span id="valEyes" class="pill-val warn">${esc(t.pillEyesBlink)}</span>
-            </div>
-            <div class="pose-viz">
-              <div class="pose-viz-head">
-                <span>${esc(t.pillPose)}</span>
-                <span class="mono">${esc(t.poseYaw)} / ${esc(t.posePitch)} / ${esc(t.poseDist)}</span>
-              </div>
-              <div class="pose-bars">
-                <div class="pose-axis">
-                  <div class="pose-axis-top"><span>${esc(t.poseYaw)}</span><span id="yawText">—</span></div>
-                  <div class="axis-track"><div id="yawMarker" class="axis-marker"></div></div>
-                </div>
-                <div class="pose-axis">
-                  <div class="pose-axis-top"><span>${esc(t.posePitch)}</span><span id="pitchText">—</span></div>
-                  <div class="axis-track"><div id="pitchMarker" class="axis-marker"></div></div>
-                </div>
-                <div class="pose-axis">
-                  <div class="pose-axis-top"><span>${esc(t.poseDist)}</span><span id="distText">—</span></div>
-                  <div class="axis-track"><div id="distMarker" class="axis-marker dist"></div></div>
-                </div>
-              </div>
-            </div>
-            <div class="pill-row">
-              <span class="pill-label">${esc(t.pillProfile)}</span>
-              <span id="valProfile" class="pill-val">${esc(t.profileNone)}</span>
-            </div>
-          </div>
-
-          <div class="setup-actions">
-            <button id="startBtn" type="button" disabled>${esc(t.btnStart)}</button>
-            <button id="goTestBtn" type="button" class="ghost" hidden>${esc(t.btnGoTest)}</button>
-            <div id="setupHint" class="setup-hint">${esc(t.hintPrepare)}</div>
           </div>
         </div>
+
+        <div class="setup-actions">
+          <button id="startBtn" type="button" class="lg" disabled>${esc(t.btnStart)}</button>
+          <button id="goTestBtn" type="button" class="ghost lg" hidden>${esc(t.btnGoTest)}</button>
+        </div>
+        <div id="setupToast" class="setup-toast" role="status" aria-live="polite"></div>
       </div>
     </section>
 
@@ -2188,23 +2024,21 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
         <p class="intro">${esc(t.s3Subtitle)}</p>
       </header>
 
-      <div class="metrics-strip">
-        <div class="metric-box">
-          <span class="metric-label">${esc(t.metricAcc)}</span>
-          <span id="metricAccVal" class="metric-val">—</span>
+      <div class="arena-toolbar">
+        <div class="arena-toolbar-left">
+          <span id="accPill" class="acc-pill">${esc(t.accEmpty)}</span>
+          <button id="quickTuneBtn" type="button" class="sm">${esc(t.btnQuickTune)}</button>
+          <button id="redoBtn" type="button" class="ghost sm">${esc(t.btnRedo)}</button>
+          <button id="s3GlassesToggle" type="button" class="toggle-btn on" aria-pressed="true">
+            <span>${esc(t.s3GlassesLabel)}</span>
+            <span class="toggle-state">
+              <span id="s3GlassesState">${esc(t.glassesOn)}</span>
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            </span>
+          </button>
         </div>
-        <div class="metric-box">
-          <span class="metric-label">${esc(t.metricFreedom)}</span>
-          <span id="metricFreedomVal" class="metric-val">0%</span>
-        </div>
-        <div class="metric-box">
-          <span class="metric-label">${esc(t.metricSamples)}</span>
-          <span id="metricSamplesVal" class="metric-val">0</span>
-        </div>
-        <div class="metric-box">
-          <span class="metric-label">${esc(t.metricHead)}</span>
-          <span id="metricHeadVal" class="metric-val mono">—</span>
-          <span id="metricHeadSub" class="metric-sub">${esc(t.headEncourage)}</span>
+        <div class="arena-toolbar-right">
+          ${openAppLink}
         </div>
       </div>
 
@@ -2232,14 +2066,9 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
         </div>
       </section>
 
-      <div class="arena-actions">
-        <div class="arena-actions-left">
-          <button id="trainHeadBtn" type="button">${esc(t.btnTrainHead)}</button>
-          <button id="redoBtn" type="button" class="ghost">${esc(t.btnRedo)}</button>
-          <button id="resetBtn" type="button" class="ghost">${esc(t.btnReset)}</button>
-          <span id="arenaToast" class="toast" role="status" aria-live="polite"></span>
-        </div>
-        ${openAppLink}
+      <div class="arena-foot">
+        <span id="arenaToast" class="toast" role="status" aria-live="polite"></span>
+        <button id="resetBtn" type="button" class="quiet">${esc(t.btnReset)}</button>
       </div>
     </section>
   </div>
@@ -2248,28 +2077,15 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
 <div id="cal" role="dialog" aria-modal="true" hidden>
   <div class="cal-progress-line"><div id="calProgressBar" class="cal-progress-bar"></div></div>
   <div class="cal-hud">
-    <div class="cal-info">
-      <div class="cal-badge">
-        <span id="calPhaseLabel">${esc(t.phaseATitle)}</span>
-        <span id="calCountLabel" class="cal-count"></span>
-      </div>
-      <p id="calHintText" class="cal-hint">${esc(t.phaseAHint)}</p>
-      <div id="calArcsLegend" class="cal-arcs-legend" hidden>
-        <span id="chipLeft" class="arc-chip">← ${esc(t.arcLeft)}</span>
-        <span id="chipRight" class="arc-chip">→ ${esc(t.arcRight)}</span>
-        <span id="chipVertical" class="arc-chip">↕ ${esc(t.arcVertical)}</span>
-        <span id="chipDepth" class="arc-chip">⊕ ${esc(t.arcDepth)}</span>
-      </div>
-    </div>
+    <p id="calPrompt" class="cal-prompt">${esc(t.pursuitPrompt)}</p>
     <div class="cal-cancel-wrap">
       <button id="calCancelBtn" type="button" class="ghost sm">${esc(t.calCancel)}</button>
     </div>
   </div>
-  <div id="calTarget" role="button" tabindex="0" aria-label="${esc(t.calSkipHint)}">
+  <div id="calTarget" role="button" tabindex="0" aria-label="${esc(t.headPrompt)}">
     ${headRingSvg}
     <div id="calDot" class="cal-dot pulse"></div>
   </div>
-  <div class="cal-footer">${esc(t.calSkipHint)}</div>
 </div>
 
 <div id="gazeDot" hidden aria-hidden="true"></div>

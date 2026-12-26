@@ -3,6 +3,7 @@ import {
   GazeCalibrator,
   OneEuroFilter,
 } from "./gaze-math.js";
+import { GazeFramePreprocessor } from "../gaze-preprocess.js";
 import { hitTarget } from "./icons.js";
 import { visible, draw } from "./geometry.js";
 import { t } from "./i18n.js";
@@ -57,6 +58,7 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
   const bar = $("gazeBar");
   const barText = $("gazeBarText");
   const recalBtn = $("gazeRecal");
+  const glassesBtn = $("gazeGlasses");
   const studio = $("gazeStudio");
   const dot = $("gazeDot");
   const targetBox = $("gazeTarget");
@@ -68,8 +70,11 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
   const defaultBarText = barText?.textContent || "Gaze · Alt+G";
 
   const calibrator = new GazeCalibrator();
+  const preprocessor = new GazeFramePreprocessor();
   const filterX = new OneEuroFilter();
   const filterY = new OneEuroFilter();
+  let glassesMode = true;
+  let lastLandmarks = null;
   let landmarker = null;
   let stream = null;
   let video = null;
@@ -139,20 +144,30 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     btn.setAttribute("aria-pressed", String(on));
   }
 
+  function syncGlassesBtn() {
+    if (!glassesBtn) return;
+    glassesBtn.classList.toggle("on", glassesMode);
+    glassesBtn.setAttribute("aria-pressed", String(glassesMode));
+  }
+
   async function loadModel() {
     if (token) {
       try {
         const res = await fetch(PROFILE_URL, { headers: authHeaders() });
         if (res.ok) {
           const { profile } = await res.json();
-          if (profile && calibrator.load(profile) && calibrator.isReady()) {
-            try {
-              localStorage.setItem(
-                MODEL_KEY,
-                JSON.stringify(calibrator.serialize()),
-              );
-            } catch {}
-            return true;
+          if (profile && calibrator.load(profile)) {
+            glassesMode = Boolean(calibrator.settings?.glassesMode);
+            syncGlassesBtn();
+            if (calibrator.isReady()) {
+              try {
+                localStorage.setItem(
+                  MODEL_KEY,
+                  JSON.stringify(calibrator.serialize()),
+                );
+              } catch {}
+              return true;
+            }
           }
         }
       } catch {}
@@ -160,7 +175,12 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     try {
       const raw = localStorage.getItem(MODEL_KEY);
       if (!raw) return false;
-      return calibrator.load(JSON.parse(raw)) && calibrator.isReady();
+      const loaded = calibrator.load(JSON.parse(raw));
+      if (loaded) {
+        glassesMode = Boolean(calibrator.settings?.glassesMode);
+        syncGlassesBtn();
+      }
+      return loaded && calibrator.isReady();
     } catch {
       return false;
     }
@@ -389,16 +409,19 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     if (!video || !landmarker || video.readyState < 2) return;
     if (video.currentTime === lastVideoTime) return;
     lastVideoTime = video.currentTime;
+    const proc = preprocessor.process(video, lastLandmarks, { glassesMode });
     let res;
     try {
-      res = landmarker.detectForVideo(video, now);
+      res = landmarker.detectForVideo(proc.source, now);
     } catch {
       return;
     }
+    lastLandmarks = res.faceLandmarks?.[0] || null;
     const feat = extractGazeFeatures(
-      res.faceLandmarks?.[0],
+      lastLandmarks,
       res.facialTransformationMatrixes?.[0]?.data,
       res.faceBlendshapes?.[0]?.categories,
+      { glareLeft: proc.glareLeft, glareRight: proc.glareRight },
     );
     if (feat) {
       lastFeatures = feat;
@@ -462,8 +485,10 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     lastVideoTime = -1;
     lastFeatures = null;
     lastFeatureAt = 0;
+    lastLandmarks = null;
     featureRing = [];
     candidates = [];
+    preprocessor.reset();
     resetFilters();
     hideOverlays();
     cal.hidden = true;
@@ -566,6 +591,16 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
     recalibrate();
   });
   recalBtn.addEventListener("click", () => recalibrate());
+  if (glassesBtn) {
+    syncGlassesBtn();
+    glassesBtn.addEventListener("click", () => {
+      if (isClosed?.() || !token) return;
+      glassesMode = !glassesMode;
+      calibrator.setSettings?.({ glassesMode });
+      syncGlassesBtn();
+      if (calibrated) scheduleSave();
+    });
+  }
   studio?.addEventListener("click", syncStudioHref);
   calDot.addEventListener("click", handleCalClick);
   calCancel.addEventListener("click", cancelCalibration);

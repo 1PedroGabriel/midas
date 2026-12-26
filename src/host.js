@@ -32,6 +32,7 @@ const gazeStatusPath = "/__midas/gaze/status";
 const gazeSetupPath = "/__midas/gaze/setup";
 const gazeProfilePath = "/__midas/gaze/profile";
 const gazeMathPath = "/__midas/gaze/math.js";
+const gazePreprocessPath = "/__midas/gaze/preprocess.js";
 const gazeAssetsPrefix = "/__midas/gaze/assets/";
 const visionPath = "/__midas/vision";
 const transcribePath = "/__midas/transcribe";
@@ -476,6 +477,7 @@ export async function createHost({
     [overlayPath]: scriptEntry("./overlay.js"),
     [earlyPath]: scriptEntry("./early.js"),
     [gazeMathPath]: scriptEntry("./gaze-math.js"),
+    [gazePreprocessPath]: scriptEntry("./gaze-preprocess.js"),
   };
   const proxyAgent = upstream
     ? new http.Agent({

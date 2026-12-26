@@ -26,7 +26,9 @@ import {
   FEATURE_DIM,
   OneEuroFilter,
   GazeCalibrator,
+  trimAnchorBurst,
 } from "../src/inspector/gaze-math.js";
+import { preprocessEyeRoiPixels } from "../src/gaze-preprocess.js";
 import {
   GAZE_ASSETS,
   gazeStatus,
@@ -2201,8 +2203,74 @@ function makeSyntheticLandmarks(
   return { lm, matrix };
 }
 
-test("gaze-math: extractGazeFeatures returns finite 27-dim vector, extractPoseInfo works, and blinks/invalid landmarks are rejected", () => {
-  assert.equal(FEATURE_DIM, 27);
+test("gaze-preprocess: removes specular glare and increases sclera-vs-iris contrast", () => {
+  const width = 40;
+  const height = 24;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const lumaAt = (x, y) => {
+    const o = (y * width + x) * 4;
+    return 0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2];
+  };
+  const meanLuma = (pred) => {
+    let sum = 0;
+    let count = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!pred(x, y)) continue;
+        sum += lumaAt(x, y);
+        count++;
+      }
+    }
+    return count > 0 ? sum / count : 0;
+  };
+
+  const isIrisBox = (x, y) => x >= 14 && x < 26 && y >= 6 && y < 18;
+  const isGlare = (x, y) => x >= 18 && x < 22 && y >= 10 && y < 14;
+  const isIrisClean = (x, y) => isIrisBox(x, y) && !isGlare(x, y);
+  const isSclera = (x, y) => !isIrisBox(x, y);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4;
+      if (isGlare(x, y)) {
+        rgba[o] = 250;
+        rgba[o + 1] = 250;
+        rgba[o + 2] = 250;
+      } else if (isIrisBox(x, y)) {
+        rgba[o] = 85;
+        rgba[o + 1] = 85;
+        rgba[o + 2] = 90;
+      } else {
+        rgba[o] = 140;
+        rgba[o + 1] = 140;
+        rgba[o + 2] = 145;
+      }
+      rgba[o + 3] = 255;
+    }
+  }
+
+  const glareBefore = meanLuma(isGlare);
+  const contrastBefore = meanLuma(isSclera) - meanLuma(isIrisClean);
+
+  const stats = preprocessEyeRoiPixels(rgba, width, height);
+  assert(stats.glareRatio > 0, `expected glareRatio > 0, got ${stats.glareRatio}`);
+  assert(stats.clippedPixels > 0, `expected clippedPixels > 0, got ${stats.clippedPixels}`);
+
+  const glareAfter = meanLuma(isGlare);
+  const contrastAfter = meanLuma(isSclera) - meanLuma(isIrisClean);
+
+  assert(
+    glareAfter < 195 && glareAfter < glareBefore - 55,
+    `expected glare luma to drop below 195 from ${glareBefore}, got ${glareAfter}`,
+  );
+  assert(
+    contrastAfter > contrastBefore,
+    `expected sclera-vs-iris contrast to increase from ${contrastBefore}, got ${contrastAfter}`,
+  );
+});
+
+test("gaze-math: extractGazeFeatures returns finite 18-dim pupil-first vector, extractPoseInfo works, and blinks/invalid landmarks are rejected", () => {
+  assert.equal(FEATURE_DIM, 18);
   const { lm, matrix } = makeSyntheticLandmarks(0.2, -0.3, {
     yaw: 0.08,
     pitch: -0.05,
@@ -2216,9 +2284,46 @@ test("gaze-math: extractGazeFeatures returns finite 27-dim vector, extractPoseIn
   assert.equal(feat.length, FEATURE_DIM);
   assert(feat.every(Number.isFinite));
   assert.equal(feat[0], 1);
-  assert(Math.abs(feat[13] - 0.08) < 0.02);
-  assert(Math.abs(feat[14] - -0.05) < 0.02);
-  assert(Math.abs(feat[15] - 0.04) < 0.02);
+  assert(Math.abs(feat[14] - 0.08) < 0.02);
+  assert(Math.abs(feat[15] - -0.05) < 0.02);
+  assert(Math.abs(feat[16] - 0.04) < 0.02);
+
+  // MediaPipe neural eyeLook* blendshapes map to bx (feat[7]) and by (feat[8])
+  const lookLeftDown = extractGazeFeatures(lm, matrix, [
+    { categoryName: "eyeLookOutLeft", score: 0.8 },
+    { categoryName: "eyeLookInRight", score: 0.6 },
+    { categoryName: "eyeLookDownLeft", score: 0.7 },
+    { categoryName: "eyeLookUpLeft", score: 0.1 },
+  ]);
+  assert(lookLeftDown[7] > 0, `expected positive bx for left look, got ${lookLeftDown[7]}`);
+  assert(Math.abs(lookLeftDown[7] - ((0.8 + 0.6) / 2) * 1.5) < 1e-6);
+  assert(lookLeftDown[8] > 0, `expected positive by for down look, got ${lookLeftDown[8]}`);
+  assert(Math.abs(lookLeftDown[8] - ((0.7 - 0.1) / 2) * 1.5) < 1e-6);
+
+  const lookRightUp = extractGazeFeatures(lm, matrix, [
+    { categoryName: "eyeLookOutLeft", score: 0.0 },
+    { categoryName: "eyeLookInRight", score: 0.0 },
+    { categoryName: "eyeLookInLeft", score: 0.6 },
+    { categoryName: "eyeLookOutRight", score: 0.4 },
+    { categoryName: "eyeLookUpLeft", score: 0.8 },
+    { categoryName: "eyeLookDownLeft", score: 0.0 },
+  ]);
+  assert(lookRightUp[7] < 0, `expected negative bx for right look, got ${lookRightUp[7]}`);
+  assert(lookRightUp[8] < 0, `expected negative by for up look, got ${lookRightUp[8]}`);
+
+  // Single-eye glare fallback & dual-eye glare rejection
+  const singleGlare = extractGazeFeatures(lm, matrix, [], {
+    glareLeft: 0.5,
+    glareRight: 0.02,
+  });
+  assert(Array.isArray(singleGlare) && singleGlare.length === FEATURE_DIM);
+  assert.equal(singleGlare[1], singleGlare[3]);
+  assert.equal(singleGlare[2], singleGlare[4]);
+
+  assert.equal(
+    extractGazeFeatures(lm, matrix, [], { glareLeft: 0.6, glareRight: 0.6 }),
+    null,
+  );
 
   const pose = extractPoseInfo(lm, matrix);
   assert(pose && typeof pose === "object");
@@ -2243,6 +2348,74 @@ test("gaze-math: extractGazeFeatures returns finite 27-dim vector, extractPoseIn
   );
   assert.equal(extractGazeFeatures(lm.slice(0, 100), matrix, []), null);
   assert.equal(extractGazeFeatures(null, matrix, []), null);
+});
+
+test("gaze-math: extractPoseInfo matches row-major and column-major 4x4 matrices", () => {
+  const { lm } = makeSyntheticLandmarks(0, 0);
+  const yaw = 0.21;
+  const pitch = -0.14;
+  const roll = 0.09;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  // R = Ry(yaw) * Rx(pitch) * Rz(roll)
+  const r00 = cy * cr + sy * sp * sr;
+  const r01 = -cy * sr + sy * sp * cr;
+  const r02 = sy * cp;
+  const r10 = cp * sr;
+  const r11 = cp * cr;
+  const r12 = -sp;
+  const r20 = -sy * cr + cy * sp * sr;
+  const r21 = sy * sr + cy * sp * cr;
+  const r22 = cy * cp;
+  const tx = 1.2, ty = -0.7, tz = -42.5;
+
+  const rowMajor = [
+    r00, r01, r02, tx,
+    r10, r11, r12, ty,
+    r20, r21, r22, tz,
+    0, 0, 0, 1,
+  ];
+  const colMajor = [
+    r00, r10, r20, 0,
+    r01, r11, r21, 0,
+    r02, r12, r22, 0,
+    tx, ty, tz, 1,
+  ];
+
+  const poseRow = extractPoseInfo(lm, rowMajor);
+  const poseCol = extractPoseInfo(lm, colMajor);
+  assert(poseRow && poseCol);
+  assert(Math.abs(poseRow.yaw - poseCol.yaw) < 1e-6);
+  assert(Math.abs(poseRow.pitch - poseCol.pitch) < 1e-6);
+  assert(Math.abs(poseRow.roll - poseCol.roll) < 1e-6);
+});
+
+test("gaze-math: trimAnchorBurst drops gross outlier frames", () => {
+  const mk = (mx, my) => {
+    const f = new Array(FEATURE_DIM).fill(0);
+    f[0] = 1;
+    f[5] = mx;
+    f[6] = my;
+    return f;
+  };
+  const burst = [
+    mk(0.1, 0.1),
+    mk(0.11, 0.09),
+    mk(0.09, 0.11),
+    mk(0.1, 0.12),
+    mk(0.12, 0.1),
+    mk(0.08, 0.09),
+    mk(0.1, 0.08),
+    mk(2.5, -2.5),
+    mk(-3.0, 2.8),
+    mk(4.0, 4.0),
+  ];
+  const trimmed = trimAnchorBurst(burst, 0.7);
+  assert.equal(trimmed.length, 7);
+  for (const f of trimmed) {
+    assert(Math.hypot(f[5] - 0.1, f[6] - 0.1) < 0.1);
+  }
 });
 
 test("gaze-math: OneEuroFilter reduces high-frequency jitter while tracking step changes", () => {
@@ -2270,8 +2443,9 @@ test("gaze-math: OneEuroFilter reduces high-frequency jitter while tracking step
   assert.equal(f.filter(0.25, 10), 0.25);
 });
 
-test("gaze-math: GazeCalibrator handles free head movement, evaluates error/coverage, rejects legacy 19-dim and round-trips v2", () => {
+test("gaze-math: GazeCalibrator handles translation & head invariance, Huber-IRLS outliers, distracted clicks, settings round-trip, and rejects legacy profiles", () => {
   const cal = new GazeCalibrator();
+  assert.equal(cal.settings.glassesMode, true);
   const grid = [0.12, 0.5, 0.88];
   for (const gy of grid) {
     for (const gx of grid) {
@@ -2320,6 +2494,36 @@ test("gaze-math: GazeCalibrator handles free head movement, evaluates error/cove
   assert.equal(cal.fit(), true);
   assert.equal(cal.isReady(), true);
 
+  // Translation invariance: ±0.18 fx/fy shift produces identical features & prediction (< 1e-9)
+  const shiftA = makeSyntheticLandmarks(0.25, -0.2, {
+    yaw: 0.05,
+    pitch: -0.03,
+    roll: 0.02,
+    fx: 0.5 - 0.18,
+    fy: 0.45 - 0.18,
+    fs: 0.21,
+  });
+  const shiftB = makeSyntheticLandmarks(0.25, -0.2, {
+    yaw: 0.05,
+    pitch: -0.03,
+    roll: 0.02,
+    fx: 0.5 + 0.18,
+    fy: 0.45 + 0.18,
+    fs: 0.21,
+  });
+  const featA = extractGazeFeatures(shiftA.lm, shiftA.matrix, []);
+  const featB = extractGazeFeatures(shiftB.lm, shiftB.matrix, []);
+  for (let i = 0; i < FEATURE_DIM; i++) {
+    assert(
+      Math.abs(featA[i] - featB[i]) < 1e-12,
+      `feature[${i}] differed across translation: ${featA[i]} vs ${featB[i]}`,
+    );
+  }
+  const predA = cal.predict(featA);
+  const predB = cal.predict(featB);
+  assert(Math.abs(predA.x - predB.x) < 1e-9);
+  assert(Math.abs(predA.y - predB.y) < 1e-9);
+
   // Held-out moved-head gaze points
   const heldOut = [
     { gx: 0.3, gy: 0.3, yaw: -0.18, pitch: 0.09, fx: 0.45, fy: 0.47, fs: 0.21 },
@@ -2329,18 +2533,21 @@ test("gaze-math: GazeCalibrator handles free head movement, evaluates error/cove
     { gx: 0.5, gy: 0.25, yaw: 0.22, pitch: -0.14, fx: 0.57, fy: 0.4, fs: 0.24 },
     { gx: 0.25, gy: 0.5, yaw: -0.22, pitch: 0.12, fx: 0.43, fy: 0.49, fs: 0.17 },
   ];
-  let errSum = 0;
-  for (const pt of heldOut) {
-    const { lm, matrix } = makeSyntheticLandmarks(
-      (pt.gx - 0.5) * 2,
-      (pt.gy - 0.5) * 2,
-      pt,
-    );
-    const pred = cal.predict(extractGazeFeatures(lm, matrix, []));
-    assert(pred);
-    errSum += (Math.abs(pred.x - pt.gx) + Math.abs(pred.y - pt.gy)) / 2;
-  }
-  const mae = errSum / heldOut.length;
+  const calcHeldOutMae = (model) => {
+    let errSum = 0;
+    for (const pt of heldOut) {
+      const { lm, matrix } = makeSyntheticLandmarks(
+        (pt.gx - 0.5) * 2,
+        (pt.gy - 0.5) * 2,
+        pt,
+      );
+      const pred = model.predict(extractGazeFeatures(lm, matrix, []));
+      assert(pred);
+      errSum += (Math.abs(pred.x - pt.gx) + Math.abs(pred.y - pt.gy)) / 2;
+    }
+    return errSum / heldOut.length;
+  };
+  const mae = calcHeldOutMae(cal);
   assert(mae < 0.04, `expected held-out moved-head MAE < 0.04, got ${mae}`);
 
   // Cross-validated error & head coverage
@@ -2357,32 +2564,65 @@ test("gaze-math: GazeCalibrator handles free head movement, evaluates error/cove
   assert(Number.isFinite(cov.scaleSpan) && cov.scaleSpan > 0);
   assert(cov.score > 50, `expected headCoverage score > 50, got ${cov.score}`);
 
-  // Refinement via addClick
+  // Model-assisted distracted-click rejection
   const extra = makeSyntheticLandmarks(0, 0);
+  const centerFeat = extractGazeFeatures(extra.lm, extra.matrix, []);
   const beforeCount = cal.sampleCount();
-  assert.equal(cal.addClick(extractGazeFeatures(extra.lm, extra.matrix, []), 0.5, 0.5), true);
+  assert.equal(cal.addClick(centerFeat, 0.98, 0.98), false);
+  assert.equal(cal.sampleCount(), beforeCount);
+  assert.equal(cal.addClick(centerFeat, 0.52, 0.48), true);
   assert.equal(cal.sampleCount(), beforeCount + 1);
   assert.equal(cal.fit(), true);
 
-  // Serialize & load round-trip (v2, dim 27)
+  // Serialize & load round-trip (v4, dim 18, settings.glassesMode)
   const snap = cal.serialize();
-  assert.equal(snap.version, 2);
-  assert.equal(snap.dim, 27);
+  assert.equal(snap.version, 4);
+  assert.equal(snap.dim, 18);
+  assert.deepEqual(snap.settings, { glassesMode: true });
   const loaded = new GazeCalibrator();
   assert.equal(loaded.load(snap), true);
-  const probe = extractGazeFeatures(extra.lm, extra.matrix, []);
-  assert.deepEqual(loaded.predict(probe), cal.predict(probe));
+  assert.equal(loaded.settings.glassesMode, true);
+  assert.deepEqual(loaded.predict(centerFeat), cal.predict(centerFeat));
 
-  // Legacy 19-dim profile rejected
-  const legacy19DimProfile = {
-    version: 1,
-    dim: 19,
-    anchors: [{ features: new Array(19).fill(0.1), x: 0.5, y: 0.5 }],
-    clicks: [],
-    wx: new Array(19).fill(0),
-    wy: new Array(19).fill(0),
-  };
-  assert.equal(loaded.load(legacy19DimProfile), false);
+  cal.setSettings({ glassesMode: false });
+  const snapOff = cal.serialize();
+  assert.equal(snapOff.settings.glassesMode, false);
+  const loadedOff = new GazeCalibrator();
+  assert.equal(loadedOff.load(snapOff), true);
+  assert.equal(loadedOff.settings.glassesMode, false);
+
+  // Legacy dim 19, 27, and 31 profiles rejected
+  for (const [version, dim] of [
+    [1, 19],
+    [2, 27],
+    [3, 31],
+  ]) {
+    assert.equal(
+      loaded.load({
+        version,
+        dim,
+        anchors: [{ features: new Array(dim).fill(0.1), x: 0.5, y: 0.5 }],
+        clicks: [],
+        wx: new Array(dim).fill(0),
+        wy: new Array(dim).fill(0),
+      }),
+      false,
+      `expected legacy dim ${dim} profile to be rejected`,
+    );
+  }
+
+  // Huber-IRLS outlier immunity: 3 corrupted glare-spike outlier anchors keep held-out MAE < 0.05
+  const robustCal = new GazeCalibrator();
+  robustCal.load(snap);
+  for (let i = 0; i < 3; i++) {
+    assert(robustCal.addAnchor(centerFeat, 0.99, 0.99));
+  }
+  assert.equal(robustCal.fit(), true);
+  const robustMae = calcHeldOutMae(robustCal);
+  assert(
+    robustMae < 0.05,
+    `expected Huber-IRLS held-out MAE < 0.05 with 3 outliers, got ${robustMae}`,
+  );
 
   // Malformed payloads rejected
   assert.equal(loaded.load(null), false);
@@ -2493,6 +2733,11 @@ test("host: gaze, vision and transcribe routes enforce auth, block traversal, an
     assert.equal(mathRes.status, 200);
     assert.match(mathRes.headers.get("content-type"), /javascript/);
     assert.match(await mathRes.text(), /FEATURE_DIM/);
+
+    const prepRes = await fetch(new URL("/__midas/gaze/preprocess.js", host.url));
+    assert.equal(prepRes.status, 200);
+    assert.match(prepRes.headers.get("content-type"), /javascript/);
+    assert.match(await prepRes.text(), /preprocessEyeRoiPixels/);
 
     const visionRes = await fetch(new URL("/__midas/vision", host.url));
     assert.equal(visionRes.status, 200);

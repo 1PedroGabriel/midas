@@ -1118,6 +1118,11 @@ footer small {
 #gazeBar a:hover {
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
+#gazeGlasses[aria-pressed="true"] {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
 #gazeDot,
 #gazeTarget,
 #gazeCal {

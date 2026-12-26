@@ -1,4 +1,4 @@
-export const FEATURE_DIM = 27;
+export const FEATURE_DIM = 18;
 
 const ANCHOR_WEIGHT = 3.0;
 const HEAD_SAMPLE_WEIGHT = 3.5;
@@ -8,8 +8,13 @@ const MAX_ANCHORS = 180;
 const MAX_HEAD_SAMPLES = 180;
 const MAX_CLICKS = 100;
 
-const MIN_WEIGHTED_COUNT_FULL_REG = 28;
-const DEFAULT_LAMBDA = 0.015;
+const HUBER_DELTA = 0.08;
+const IRLS_ITERS = 3;
+
+const PUPIL_SCALE_X = 5.0;
+const PUPIL_SCALE_Y = 8.0;
+const BLENDSHAPE_SCALE = 1.5;
+const SCALE_CENTER = 0.15;
 
 const BIN_YAW = 0.12;
 const BIN_PITCH = 0.1;
@@ -53,22 +58,26 @@ function eyeMetrics(landmarks, outerIdx, innerIdx, topIdx, bottomIdx, irisStart)
   const h = Math.hypot(bottom.y - top.y, bottom.x - top.x);
   if (h / w < 0.08) return null;
 
-  const cx = (outer.x + inner.x) / 2;
-  const cy = (outer.y + inner.y) / 2;
+  const cornerMidX = (outer.x + inner.x) / 2;
+  const cornerMidY = (outer.y + inner.y) / 2;
+  const lidMidY = (top.y + bottom.y) / 2;
+  // Blend corner midpoint with eyelid aperture midpoint for stable vertical tracking.
+  const refY = 0.6 * cornerMidY + 0.4 * lidMidY;
 
   let angle = Math.atan2(inner.y - outer.y, inner.x - outer.x);
   if (angle > Math.PI / 2) angle -= Math.PI;
   else if (angle < -Math.PI / 2) angle += Math.PI;
 
-  const dx = iris.x - cx;
-  const dy = iris.y - cy;
+  const dx = iris.x - cornerMidX;
+  const dy = iris.y - refY;
   const cos = Math.cos(-angle);
   const sin = Math.sin(-angle);
   return {
-    cx,
-    cy,
-    x: (dx * cos - dy * sin) / w,
-    y: (dx * sin + dy * cos) / w,
+    cx: cornerMidX,
+    cy: cornerMidY,
+    x: ((dx * cos - dy * sin) / w) * PUPIL_SCALE_X,
+    y: ((dx * sin + dy * cos) / w) * PUPIL_SCALE_Y,
+    w,
   };
 }
 
@@ -82,12 +91,47 @@ function eyeCenter(landmarks, outerIdx, innerIdx) {
   };
 }
 
+function extractEyeLookBlendshapes(blendshapes) {
+  if (!Array.isArray(blendshapes) || blendshapes.length === 0) {
+    return { bx: 0, by: 0 };
+  }
+  const scores = Object.create(null);
+  for (let i = 0; i < blendshapes.length; i++) {
+    const b = blendshapes[i];
+    if (!b || typeof b.categoryName !== "string" || !Number.isFinite(b.score)) continue;
+    scores[b.categoryName] = b.score;
+  }
+  const outL = scores.eyeLookOutLeft ?? 0;
+  const inL = scores.eyeLookInLeft ?? 0;
+  const upL = scores.eyeLookUpLeft ?? 0;
+  const downL = scores.eyeLookDownLeft ?? 0;
+  const outR = scores.eyeLookOutRight ?? 0;
+  const inR = scores.eyeLookInRight ?? 0;
+  const upR = scores.eyeLookUpRight ?? 0;
+  const downR = scores.eyeLookDownRight ?? 0;
+
+  // Consistent horizontal sign: positive looking toward user's left (camera right).
+  const lx = outL - inL;
+  const rx = inR - outR;
+  const ly = downL - upL;
+  const ry = downR - upR;
+  return {
+    bx: ((lx + rx) / 2) * BLENDSHAPE_SCALE,
+    by: ((ly + ry) / 2) * BLENDSHAPE_SCALE,
+  };
+}
+
 function headPose(matrix, landmarks, leftCenter, rightCenter, fx, fy, fs) {
   if (matrix && matrix.length >= 16) {
-    const r10 = matrix[1];
+    // Auto-detect row-major vs column-major 4x4 matrix via translation entries.
+    const rowTrans = Math.abs(matrix[3]) + Math.abs(matrix[7]) + Math.abs(matrix[11]);
+    const colTrans = Math.abs(matrix[12]) + Math.abs(matrix[13]) + Math.abs(matrix[14]);
+    const isRowMajor = rowTrans > colTrans + 1e-6;
+
+    const r10 = isRowMajor ? matrix[4] : matrix[1];
     const r11 = matrix[5];
-    const r02 = matrix[8];
-    const r12 = matrix[9];
+    const r02 = isRowMajor ? matrix[2] : matrix[8];
+    const r12 = isRowMajor ? matrix[6] : matrix[9];
     const r22 = matrix[10];
     if (
       Number.isFinite(r10) &&
@@ -136,8 +180,12 @@ export function extractPoseInfo(landmarks, matrix) {
   return { yaw, pitch, roll, fx, fy, fs };
 }
 
-export function extractGazeFeatures(landmarks, matrix, blendshapes) {
+export function extractGazeFeatures(landmarks, matrix, blendshapes, quality = {}) {
   if (!landmarks || landmarks.length < 478) return null;
+
+  const glareLeft = Number.isFinite(quality?.glareLeft) ? quality.glareLeft : 0;
+  const glareRight = Number.isFinite(quality?.glareRight) ? quality.glareRight : 0;
+  if (glareLeft > 0.55 && glareRight > 0.55) return null;
 
   if (Array.isArray(blendshapes)) {
     for (let i = 0; i < blendshapes.length; i++) {
@@ -158,12 +206,26 @@ export function extractGazeFeatures(landmarks, matrix, blendshapes) {
   const fs = Math.hypot(right.cx - left.cx, right.cy - left.cy);
   if (fs < 1e-5) return null;
 
-  const lx = left.x;
-  const ly = left.y;
-  const rx = right.x;
-  const ry = right.y;
-  const mx = (lx + rx) / 2;
-  const my = (ly + ry) / 2;
+  let lx = left.x;
+  let ly = left.y;
+  let rx = right.x;
+  let ry = right.y;
+
+  // Single-eye glare fallback keeps binocular average accurate when one lens catches specular glare.
+  if (glareLeft > 0.35 && glareRight < 0.15) {
+    lx = rx;
+    ly = ry;
+  } else if (glareRight > 0.35 && glareLeft < 0.15) {
+    rx = lx;
+    ry = ly;
+  }
+
+  const wl2 = left.w * left.w;
+  const wr2 = right.w * right.w;
+  const wSum = wl2 + wr2;
+  const mx = wSum > 0 ? (lx * wl2 + rx * wr2) / wSum : (lx + rx) / 2;
+  const my = wSum > 0 ? (ly * wl2 + ry * wr2) / wSum : (ly + ry) / 2;
+  const { bx, by } = extractEyeLookBlendshapes(blendshapes);
   const { yaw, pitch, roll } = headPose(
     matrix,
     landmarks,
@@ -173,7 +235,9 @@ export function extractGazeFeatures(landmarks, matrix, blendshapes) {
     fy,
     fs,
   );
+  const sc = fs - SCALE_CENTER;
 
+  // Pupil-first, translation-invariant 18-dim feature vector (no raw fx/fy).
   const features = [
     1,
     lx,
@@ -182,28 +246,44 @@ export function extractGazeFeatures(landmarks, matrix, blendshapes) {
     ry,
     mx,
     my,
-    lx * lx,
-    ly * ly,
-    rx * rx,
-    ry * ry,
-    lx * ly,
-    rx * ry,
+    bx,
+    by,
+    mx * mx,
+    my * my,
+    mx * my,
+    mx * mx * mx,
+    my * my * my,
     yaw,
     pitch,
     roll,
-    fx,
-    fy,
-    fs,
-    mx * fs,
-    my * fs,
-    yaw * fs,
-    pitch * fs,
-    mx * yaw,
-    my * pitch,
-    fx * fs,
-    fy * fs,
+    sc,
   ];
   return features.every(Number.isFinite) ? features : null;
+}
+
+function isFeatureVector(vec) {
+  return Array.isArray(vec) && vec.length === FEATURE_DIM && vec.every(Number.isFinite);
+}
+
+export function trimAnchorBurst(featuresList, keepRatio = 0.7) {
+  if (!Array.isArray(featuresList)) return [];
+  const valid = featuresList.filter(isFeatureVector);
+  if (valid.length <= 3) return valid;
+
+  const mxs = valid.map((f) => f[5]).sort((a, b) => a - b);
+  const mys = valid.map((f) => f[6]).sort((a, b) => a - b);
+  const mid = Math.floor(valid.length / 2);
+  const medX = valid.length % 2 === 1 ? mxs[mid] : (mxs[mid - 1] + mxs[mid]) / 2;
+  const medY = valid.length % 2 === 1 ? mys[mid] : (mys[mid - 1] + mys[mid]) / 2;
+
+  const ratio = Number.isFinite(keepRatio) ? Math.max(0.1, Math.min(1, keepRatio)) : 0.7;
+  const keepCount = Math.max(3, Math.ceil(valid.length * ratio));
+
+  return valid
+    .map((f) => ({ f, d: Math.hypot(f[5] - medX, f[6] - medY) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, keepCount)
+    .map((entry) => entry.f);
 }
 
 function smoothingAlpha(cutoff, dt) {
@@ -252,10 +332,6 @@ export class OneEuroFilter {
   }
 }
 
-function isFeatureVector(vec) {
-  return Array.isArray(vec) && vec.length === FEATURE_DIM && vec.every(Number.isFinite);
-}
-
 function isValidSample(sample) {
   return Boolean(
     sample &&
@@ -281,31 +357,35 @@ function dot(a, b) {
 }
 
 function poseBinKey(features) {
-  return `${Math.round(features[13] / BIN_YAW)}:${Math.round(features[14] / BIN_PITCH)}:${Math.round(features[18] / BIN_SCALE)}`;
+  const yb = Math.floor(features[14] / BIN_YAW);
+  const pb = Math.floor(features[15] / BIN_PITCH);
+  const sb = Math.floor(features[17] / BIN_SCALE);
+  return `${yb},${pb},${sb}`;
 }
 
 function evictPoseDiverse(bucket, maxSize) {
   while (bucket.length > maxSize) {
-    const bins = new Map();
+    const counts = new Map();
     for (let i = 0; i < bucket.length; i++) {
-      const key = poseBinKey(bucket[i].features);
-      const entry = bins.get(key);
-      if (entry) {
-        entry.count++;
-      } else {
-        bins.set(key, { count: 1, firstIdx: i });
+      const k = poseBinKey(bucket[i].features);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    let worstBin = null;
+    let worstCount = -1;
+    for (const [k, c] of counts) {
+      if (c > worstCount) {
+        worstCount = c;
+        worstBin = k;
       }
     }
-
-    let evictIdx = 0;
-    let maxCount = -1;
-    for (const entry of bins.values()) {
-      if (entry.count > maxCount || (entry.count === maxCount && entry.firstIdx < evictIdx)) {
-        maxCount = entry.count;
-        evictIdx = entry.firstIdx;
+    let removeIdx = 0;
+    for (let i = 0; i < bucket.length; i++) {
+      if (poseBinKey(bucket[i].features) === worstBin) {
+        removeIdx = i;
+        break;
       }
     }
-    bucket.splice(evictIdx, 1);
+    bucket.splice(removeIdx, 1);
   }
 }
 
@@ -352,21 +432,39 @@ function solveLinear(matrix, rhs) {
   return sol;
 }
 
-function regDiagWeight(index, sampleCount) {
-  if (index === 0) return 0;
-  const isHigherOrder = (index >= 7 && index <= 12) || index >= 19;
-  if (isHigherOrder && sampleCount < MIN_WEIGHTED_COUNT_FULL_REG) return 2;
-  return 1;
+// Tiered regularization: keep pupil terms responsive while preventing head terms from dominating.
+function regDiagonal(hasRichHead) {
+  const headLambda = hasRichHead ? 0.06 : 0.18;
+  return [
+    0,      // 0: bias
+    0.008,  // 1: lx
+    0.008,  // 2: ly
+    0.008,  // 3: rx
+    0.008,  // 4: ry
+    0.008,  // 5: mx
+    0.008,  // 6: my
+    0.008,  // 7: bx
+    0.008,  // 8: by
+    0.06,   // 9: mx^2
+    0.06,   // 10: my^2
+    0.06,   // 11: mx*my
+    0.08,   // 12: mx^3
+    0.08,   // 13: my^3
+    headLambda, // 14: yaw
+    headLambda, // 15: pitch
+    headLambda, // 16: roll
+    headLambda, // 17: fs - 0.15
+  ];
 }
 
-function solveRidge(weighted, lambda) {
-  if (weighted.length < 4) return null;
-
+function solveRidgeOnce(weighted, scales, diag) {
   const A = Array.from({ length: FEATURE_DIM }, () => new Array(FEATURE_DIM).fill(0));
   const bx = new Array(FEATURE_DIM).fill(0);
   const by = new Array(FEATURE_DIM).fill(0);
 
-  for (const { s, w } of weighted) {
+  for (let idx = 0; idx < weighted.length; idx++) {
+    const { s, w: baseW } = weighted[idx];
+    const w = baseW * scales[idx];
     const f = s.features;
     for (let i = 0; i < FEATURE_DIM; i++) {
       const wf = w * f[i];
@@ -378,9 +476,8 @@ function solveRidge(weighted, lambda) {
     }
   }
 
-  const count = weighted.length;
   for (let i = 0; i < FEATURE_DIM; i++) {
-    A[i][i] += lambda * regDiagWeight(i, count);
+    A[i][i] += diag[i];
     for (let j = 0; j < i; j++) {
       A[i][j] = A[j][i];
     }
@@ -392,13 +489,42 @@ function solveRidge(weighted, lambda) {
   return { wx, wy };
 }
 
+function solveRidge(weighted, hasRichHead = false) {
+  if (weighted.length < 4) return null;
+  const diag = regDiagonal(hasRichHead);
+  let scales = new Array(weighted.length).fill(1);
+  let model = null;
+
+  for (let iter = 0; iter < IRLS_ITERS; iter++) {
+    const next = solveRidgeOnce(weighted, scales, diag);
+    if (!next) return model;
+    model = next;
+    if (iter + 1 >= IRLS_ITERS) break;
+    scales = new Array(weighted.length);
+    for (let idx = 0; idx < weighted.length; idx++) {
+      const s = weighted[idx].s;
+      const r = Math.hypot(dot(model.wx, s.features) - s.x, dot(model.wy, s.features) - s.y);
+      scales[idx] = r <= HUBER_DELTA ? 1 : HUBER_DELTA / r;
+    }
+  }
+  return model;
+}
+
 export class GazeCalibrator {
   constructor() {
     this.anchors = [];
     this.headSamples = [];
     this.clicks = [];
+    this.settings = { glassesMode: true };
     this.wx = null;
     this.wy = null;
+  }
+
+  setSettings(partial) {
+    if (!partial || typeof partial !== "object") return;
+    if (typeof partial.glassesMode === "boolean") {
+      this.settings.glassesMode = partial.glassesMode;
+    }
   }
 
   setAnchors(samples) {
@@ -428,23 +554,27 @@ export class GazeCalibrator {
     this.headSamples = [];
   }
 
-  addClick(features, x, y) {
+  addClick(features, x, y, { force = false } = {}) {
     if (!isFeatureVector(features) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    if (!force && this.isReady()) {
+      const pred = this.predict(features);
+      if (pred && Math.hypot(pred.x - x, pred.y - y) > 0.35) return false;
+    }
     this.clicks.push({ features: [...features], x, y });
     evictPoseDiverse(this.clicks, MAX_CLICKS);
     return true;
   }
 
-  fit(lambda = DEFAULT_LAMBDA) {
+  fit() {
     const weighted = [];
     for (const s of this.anchors) weighted.push({ s, w: ANCHOR_WEIGHT });
     for (const s of this.headSamples) weighted.push({ s, w: HEAD_SAMPLE_WEIGHT });
     for (const s of this.clicks) weighted.push({ s, w: CLICK_WEIGHT });
 
-    const sol = solveRidge(weighted, lambda);
-    if (!sol) return false;
-    this.wx = sol.wx;
-    this.wy = sol.wy;
+    const model = solveRidge(weighted, this.headSamples.length >= 15);
+    if (!model) return false;
+    this.wx = model.wx;
+    this.wy = model.wy;
     return true;
   }
 
@@ -463,41 +593,41 @@ export class GazeCalibrator {
     if (all.length < 10) return null;
 
     const folds = 5;
-    let sumErr = 0;
-    let sumSq = 0;
+    let absErrSum = 0;
+    let sqErrSum = 0;
     let evaluated = 0;
 
-    for (let k = 0; k < folds; k++) {
+    for (let fold = 0; fold < folds; fold++) {
       const train = [];
       const test = [];
       for (let i = 0; i < all.length; i++) {
-        if (i % folds === k) test.push(all[i].s);
+        if (i % folds === fold) test.push(all[i]);
         else train.push(all[i]);
       }
-      const sol = solveRidge(train, DEFAULT_LAMBDA);
-      if (!sol) continue;
-
-      for (const s of test) {
-        const px = clamp01(dot(sol.wx, s.features));
-        const py = clamp01(dot(sol.wy, s.features));
-        const err = Math.hypot(px - s.x, py - s.y);
-        sumErr += err;
-        sumSq += err * err;
-        evaluated++;
+      const model = solveRidge(train, this.headSamples.length >= 15);
+      if (!model) continue;
+      for (const { s } of test) {
+        const px = clamp01(dot(model.wx, s.features));
+        const py = clamp01(dot(model.wy, s.features));
+        const dx = px - s.x;
+        const dy = py - s.y;
+        absErrSum += Math.abs(dx) + Math.abs(dy);
+        sqErrSum += dx * dx + dy * dy;
+        evaluated += 1;
       }
     }
 
     if (evaluated === 0) return null;
     return {
-      mae: sumErr / evaluated,
-      rmse: Math.sqrt(sumSq / evaluated),
-      samples: all.length,
+      mae: absErrSum / (2 * evaluated),
+      rmse: Math.sqrt(sqErrSum / (2 * evaluated)),
+      samples: evaluated,
     };
   }
 
   headCoverage() {
-    const all = [...this.anchors, ...this.headSamples, ...this.clicks];
-    if (all.length < 2) {
+    const total = this.anchors.length + this.headSamples.length + this.clicks.length;
+    if (total < 2) {
       return { yawSpan: 0, pitchSpan: 0, scaleSpan: 0, score: 0 };
     }
 
@@ -508,26 +638,32 @@ export class GazeCalibrator {
     let minScale = Infinity;
     let maxScale = -Infinity;
 
-    for (const s of all) {
-      const f = s.features;
-      const yaw = f[13];
-      const pitch = f[14];
-      const scale = f[18];
-      if (yaw < minYaw) minYaw = yaw;
-      if (yaw > maxYaw) maxYaw = yaw;
-      if (pitch < minPitch) minPitch = pitch;
-      if (pitch > maxPitch) maxPitch = pitch;
-      if (scale < minScale) minScale = scale;
-      if (scale > maxScale) maxScale = scale;
-    }
+    const scan = (bucket) => {
+      for (let i = 0; i < bucket.length; i++) {
+        const f = bucket[i].features;
+        const yaw = f[14];
+        const pitch = f[15];
+        const scale = f[17];
+        if (yaw < minYaw) minYaw = yaw;
+        if (yaw > maxYaw) maxYaw = yaw;
+        if (pitch < minPitch) minPitch = pitch;
+        if (pitch > maxPitch) maxPitch = pitch;
+        if (scale < minScale) minScale = scale;
+        if (scale > maxScale) maxScale = scale;
+      }
+    };
+    scan(this.anchors);
+    scan(this.headSamples);
+    scan(this.clicks);
 
     const yawSpan = maxYaw - minYaw;
     const pitchSpan = maxPitch - minPitch;
     const scaleSpan = maxScale - minScale;
-    const yawFrac = clamp01(yawSpan / TARGET_YAW_SPAN);
-    const pitchFrac = clamp01(pitchSpan / TARGET_PITCH_SPAN);
-    const scaleFrac = clamp01(scaleSpan / TARGET_SCALE_SPAN);
-    const score = Math.round(((yawFrac + pitchFrac + scaleFrac) / 3) * 100);
+    const yawRatio = Math.min(1, yawSpan / TARGET_YAW_SPAN);
+    const pitchRatio = Math.min(1, pitchSpan / TARGET_PITCH_SPAN);
+    const scaleRatio = Math.min(1, scaleSpan / TARGET_SCALE_SPAN);
+    const score = Math.round(((yawRatio + pitchRatio + scaleRatio) / 3) * 100);
+
     return { yawSpan, pitchSpan, scaleSpan, score };
   }
 
@@ -541,8 +677,9 @@ export class GazeCalibrator {
 
   serialize() {
     return {
-      version: 2,
+      version: 4,
       dim: FEATURE_DIM,
+      settings: { ...this.settings },
       anchors: cloneSamples(this.anchors),
       headSamples: cloneSamples(this.headSamples),
       clicks: cloneSamples(this.clicks),
@@ -553,15 +690,15 @@ export class GazeCalibrator {
 
   load(obj) {
     if (!obj || typeof obj !== "object") return false;
-    if (obj.dim !== undefined && obj.dim !== FEATURE_DIM) return false;
+    if (obj.dim !== FEATURE_DIM) return false;
     if (!Array.isArray(obj.anchors) || !Array.isArray(obj.clicks)) return false;
 
-    const rawHead = obj.headSamples === undefined ? [] : obj.headSamples;
-    if (!Array.isArray(rawHead)) return false;
+    const headSamples = obj.headSamples === undefined ? [] : obj.headSamples;
+    if (!Array.isArray(headSamples)) return false;
 
     if (
       !obj.anchors.every(isValidSample) ||
-      !rawHead.every(isValidSample) ||
+      !headSamples.every(isValidSample) ||
       !obj.clicks.every(isValidSample)
     ) {
       return false;
@@ -571,15 +708,10 @@ export class GazeCalibrator {
     const weightsBothValid = isFeatureVector(obj.wx) && isFeatureVector(obj.wy);
     if (!weightsBothNull && !weightsBothValid) return false;
 
-    const nextAnchors = cloneSamples(obj.anchors.slice(-MAX_ANCHORS));
-    const nextHead = cloneSamples(rawHead);
-    evictPoseDiverse(nextHead, MAX_HEAD_SAMPLES);
-    const nextClicks = cloneSamples(obj.clicks);
-    evictPoseDiverse(nextClicks, MAX_CLICKS);
-
-    this.anchors = nextAnchors;
-    this.headSamples = nextHead;
-    this.clicks = nextClicks;
+    this.settings = { glassesMode: obj.settings?.glassesMode !== false };
+    this.anchors = cloneSamples(obj.anchors.slice(-MAX_ANCHORS));
+    this.headSamples = cloneSamples(headSamples.slice(-MAX_HEAD_SAMPLES));
+    this.clicks = cloneSamples(obj.clicks.slice(-MAX_CLICKS));
     this.wx = obj.wx ? [...obj.wx] : null;
     this.wy = obj.wy ? [...obj.wy] : null;
     return true;
