@@ -15,6 +15,8 @@ import { connect } from "./connection.js";
 import { isIcon, paintTargets } from "./icons.js";
 import { t, localize } from "./i18n.js";
 import { watchProblems } from "./problems.js";
+import { attachVoice } from "./voice.js";
+import { attachGaze } from "./gaze.js";
 if (!document.querySelector("midas-panel")) {
   if (document.body) mount();
   else
@@ -359,6 +361,11 @@ function mount() {
     select(
       items.map((n) => n.parentElement).filter((n) => n && n !== document.body),
     );
+  $("tweaksToggle").onclick = () => {
+    const open = $("tweaks").hidden;
+    $("tweaks").hidden = !open;
+    $("tweaksToggle").setAttribute("aria-expanded", String(open));
+  };
   $("compare").onclick = () => {
     before = !before;
     preview();
@@ -390,7 +397,7 @@ function mount() {
   });
   attachExport($, payload);
   let sending = false;
-  const { token, saveDraft, restoreDraft } = attachDraft(
+  const { token, saveDraft, restoreDraft, autoVision } = attachDraft(
     $,
     () => original,
     () => changes,
@@ -436,14 +443,18 @@ function mount() {
     // A refresh rewrites the fields, so skip it while the user types in one.
     preview(!$("fields").contains(ui.activeElement));
   }
+  let voice, gaze;
   const { rpc, error, start } = connect(
     $,
     token,
     () => {
       closed = $("send").disabled = true;
+      voice?.stop();
+      gaze?.stop();
       releasePending([...pendingPreviews.keys()]);
       $("browse").click();
-      for (const id of ["browse", "pick", "crop"]) $(id).disabled = true;
+      for (const id of ["browse", "pick", "crop", "mic", "gaze"])
+        $(id).disabled = true;
     },
     onJobs,
   );
@@ -507,14 +518,39 @@ function mount() {
       $("send").disabled = closed;
     }
   };
+  gaze = attachGaze({
+    $,
+    ui,
+    host,
+    panel,
+    token,
+    select,
+    isClosed: () => closed,
+  });
+  voice = attachVoice({
+    $,
+    ui,
+    panel,
+    token,
+    onBeforeStart: () => {
+      if (gaze?.isActive()) gaze.freezeAndSelect();
+    },
+    onSubmit: () => {
+      if ($("prompt").value.trim()) $("send").click();
+    },
+    isClosed: () => closed,
+  });
   if (token) {
     watchProblems();
     $("send").disabled = false;
     if (document.readyState === "complete") restoreDraft();
     else window.addEventListener("load", () => restoreDraft(), { once: true });
+    if (autoVision) gaze?.start();
     start();
   } else {
     // Without a session this tab cannot send, so leave the app clickable.
+    $("mic").disabled = true;
+    $("gaze").disabled = true;
     $("notice").textContent = t("offline");
     $("browse").click();
   }

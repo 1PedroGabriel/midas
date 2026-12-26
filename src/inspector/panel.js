@@ -41,7 +41,7 @@ export function attachPanel(ui, $, panel) {
     } catch {}
   }
   function expand(wide) {
-    panel.style.setProperty("--panel-width", wide ? "468px" : "396px");
+    panel.style.setProperty("--panel-width", wide ? "420px" : "340px");
     $("expand").setAttribute("aria-pressed", String(wide));
     $("expand").title = t(wide ? "narrow" : "widen");
     $("expand").setAttribute("aria-label", $("expand").title);

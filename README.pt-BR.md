@@ -46,6 +46,7 @@ A partir de um clone local ou ZIP extraído, rode `node cli.js install <agente>`
 | `npx -y midas-ui update [agentes]` | Atualiza o runtime, a entrada MCP e a skill |
 | `npx -y midas-ui doctor [agentes]` | Verifica a configuração sem alterar nada |
 | `npx -y midas-ui uninstall [agentes]` | Remove a entrada MCP e a skill |
+| `npx -y midas-ui vision` | Baixa os modelos locais de olhar e abre o estúdio de adaptação e teste ao vivo |
 | `--project` | Grava a configuração na pasta atual em vez do perfil |
 
 O instalador guarda uma cópia versionada do Midas em `~/.midas/runtime`, para que a configuração dos agentes sobreviva à limpeza do cache do npm. Cópias que nenhuma configuração usa mais são apagadas após 7 dias.
@@ -97,6 +98,7 @@ O repositório também traz um manifesto de plugin do Cursor (`.cursor-plugin/`)
 | Claude Code, Antigravity | `/midas`, ou peça no chat |
 | Codex | Escolha `$midas` nas skills, ou peça no chat |
 | Cursor | Escolha `midas` no menu de barra, ou peça no chat |
+| Modo Vision | `/midas vision` no agente (ou `npx -y midas-ui vision`) para adaptar o olhar com cabeça livre e testar olhar + voz |
 
 ### Fluxo A — Rascunho gerenciado (padrão para HTML puro e projetos com script `dev`/`start`)
 
@@ -156,6 +158,8 @@ As mudanças atualizam ao vivo sem apertar F5: o HMR nativo continua ativo quand
 | Alt+clique | Seleciona o elemento exato sob o ponteiro, como o traço de um ícone |
 | Alt+S | Seleciona o elemento com foco (chegue nele com Tab); de novo, devolve o foco à página |
 | Alt+↑ / Alt+↓ | Seleciona o pai / o primeiro filho |
+| Alt+V | Segure para falar (*push-to-talk*; congela o alvo do olhar quando ativo) e envie ao soltar |
+| Alt+G | Seleciona o elemento sob o olhar quando o rastreamento estiver ativo |
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Desfaz / refaz o CSS em prévia (com o foco na página) |
 | Ctrl/Cmd+Enter | Envia o pedido (a partir do painel) |
 | Esc | Cancela o recorte ou limpa a seleção (com o foco na página) |

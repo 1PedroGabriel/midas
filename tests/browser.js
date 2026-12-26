@@ -140,9 +140,9 @@ try {
     });
     assert.equal(bad.status, 400);
     const panel = ui.locator("section");
-    assert.equal((await panel.boundingBox()).width, 396);
+    assert.equal((await panel.boundingBox()).width, 340);
     await btn("expand").click();
-    assert.equal((await panel.boundingBox()).width, 468);
+    assert.equal((await panel.boundingBox()).width, 420);
     await btn("expand").click();
     const grip = await btn("grip").boundingBox();
     await p.mouse.move(grip.x + 5, grip.y + 5);
@@ -197,6 +197,7 @@ try {
       "button",
     );
     assert.equal((await iconTarget("button:nth-of-type(2) svg")).tag, "svg");
+    await btn("tweaksToggle").click();
     await btn("fill").fill("#118844");
     const iconFill = () =>
       p
@@ -347,6 +348,7 @@ try {
       return (job.note ? await call("wait_for_request", { seconds: 3 }) : job)
         .id;
     };
+    await btn("tweaksToggle").click();
     const older = await sendColor("#0000ff");
     const newer = await sendColor("#ff00ff");
     await btn("color").fill("banana");
@@ -475,6 +477,7 @@ try {
         "background-color: #ff00ff",
     );
     assert.equal(await color(), "rgb(255, 0, 255)");
+    await btn("tweaksToggle").click();
     await btn("background-color").fill("");
     assert.equal(await color(), plain);
     await p.locator("#table").scrollIntoViewIfNeeded();
@@ -871,10 +874,88 @@ try {
       "PASS keyboard selection, grouped undo, invalid reason, hover label, clear finished, idle state",
     );
   }
+  assert(await ui.locator("#gaze").isVisible(), "#gaze button should be visible");
+  assert(await ui.locator("#gazeBar").isHidden(), "#gazeBar should be hidden by default");
+  const voicePage = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    locale: "en-US",
+  });
+  try {
+    await voicePage.addInitScript(() => {
+      window.__origSpeechRec = window.SpeechRecognition;
+      window.__origWebkitSpeechRec = window.webkitSpeechRecognition;
+      window.SpeechRecognition = undefined;
+      window.__mockRec = { starts: 0, stops: 0, last: null };
+      window.webkitSpeechRecognition = class MockSpeechRecognition {
+        constructor() {
+          this.continuous = false;
+          this.interimResults = false;
+          this.lang = "en-US";
+          this.onresult = null;
+          this.onerror = null;
+          this.onend = null;
+          window.__mockRec.last = this;
+        }
+        start() {
+          window.__mockRec.starts++;
+        }
+        stop() {
+          window.__mockRec.stops++;
+          this.onend?.();
+        }
+      };
+    });
+    await voicePage.goto(url);
+    const vUi = voicePage.locator("midas-panel");
+    const vMic = vUi.locator("#mic");
+    const vPrompt = vUi.locator("#prompt");
+    await vUi.locator("#status[data-online]").waitFor({ timeout: 10000 });
+    await vPrompt.fill("");
+    await vMic.click();
+    assert.equal(await vMic.getAttribute("aria-pressed"), "true");
+    await voicePage.evaluate(() => {
+      const rec = window.__mockRec.last;
+      rec.onresult({
+        results: [Object.assign([{ transcript: "Make the title blue" }], { isFinal: true })],
+      });
+    });
+    assert.equal(await vPrompt.inputValue(), "Make the title blue");
+    await vMic.click();
+    assert.equal(await vMic.getAttribute("aria-pressed"), "false");
+    assert.equal(await voicePage.evaluate(() => window.__mockRec.stops), 1);
+    assert.equal(await vPrompt.inputValue(), "Make the title blue");
+
+    // Push-to-talk via Alt+V auto-submits on keyup
+    await vPrompt.fill("");
+    const pttWait = call("wait_for_request", { seconds: 3 });
+    await voicePage.keyboard.down("Alt");
+    await voicePage.keyboard.down("KeyV");
+    await waitUntil(async () => (await vMic.getAttribute("aria-pressed")) === "true");
+    await voicePage.evaluate(() => {
+      const rec = window.__mockRec.last;
+      rec.onresult({
+        results: [Object.assign([{ transcript: "Tighten hero spacing" }], { isFinal: true })],
+      });
+    });
+    await voicePage.keyboard.up("KeyV");
+    await voicePage.keyboard.up("Alt");
+    const pttJob = await pttWait;
+    assert.equal(pttJob.prompt, "Tighten hero spacing");
+    await call("finish_request", { id: pttJob.id, feedback: "Voice applied" });
+    console.log("PASS gaze default visibility, #mic click dictation, Alt+V push-to-talk");
+  } finally {
+    await voicePage.evaluate(() => {
+      window.SpeechRecognition = window.__origSpeechRec;
+      window.webkitSpeechRecognition = window.__origWebkitSpeechRec;
+    }).catch(() => {});
+    await voicePage.close();
+  }
   assert.deepEqual(errors, []);
   await call("close_design");
   await ui.locator("#status").getByText("Closed").waitFor({ timeout: 10000 });
   assert(await ui.locator("#send").isDisabled());
+  assert(await ui.locator("#mic").isDisabled());
+  assert(await ui.locator("#gaze").isDisabled());
   if (!process.env.MIDAS_PROJECT) {
     assert(await btn("notice").isVisible());
     assert.match(await btn("notice").textContent(), /Design mode ended/);

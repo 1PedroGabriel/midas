@@ -14,6 +14,7 @@ Commands:
   doctor     Check the configuration without changing it
   uninstall  Remove the MCP entry and skill
   serve      Run the MCP server on stdio (what agents launch)
+  vision     Download local gaze models and open the Vision calibration & test studio
 
 Agents: claude, codex, cursor, agy. Default: every detected agent.
 
@@ -37,10 +38,14 @@ try {
     console.log(help);
     process.exit(0);
   }
-  if (!["install", "update", "uninstall", "doctor", "serve"].includes(command))
+  if (
+    !["install", "update", "uninstall", "doctor", "serve", "vision"].includes(
+      command,
+    )
+  )
     throw Error(`Unknown command "${command}". Run: npx -y midas-ui --help`);
   const bad =
-    command === "serve"
+    command === "serve" || command === "vision"
       ? options[0]
       : options.find(
           (o) => !["--project", "codex", "claude", "cursor", "agy"].includes(o),
@@ -55,7 +60,15 @@ try {
   });
   // npx, global installs, checkouts with node_modules and managed runtimes already
   // have the dependencies. Only a bare copy (a git plugin clone) needs the runtime.
-  if (command === "serve" && resolves) await import("./src/server.js");
+  if (command === "vision" && resolves) {
+    const { runVisionCli } = await import("./src/vision-cli.js");
+    await runVisionCli();
+  } else if (command === "vision") {
+    const { runVisionCli } = await import(
+      pathToFileURL(join(runtime(src), "src", "vision-cli.js"))
+    );
+    await runVisionCli();
+  } else if (command === "serve" && resolves) await import("./src/server.js");
   else
     await import(
       pathToFileURL(

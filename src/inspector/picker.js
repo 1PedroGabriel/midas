@@ -407,6 +407,8 @@ export function attachPicker({
         setMode("pick");
         select([el]);
         if ($("body").hidden) $("fold").click();
+        $("tweaks").hidden = false;
+        $("tweaksToggle")?.setAttribute("aria-expanded", "true");
         const field =
           el instanceof SVGElement
             ? $("vector")?.querySelector("input:not([type='color'])") ||

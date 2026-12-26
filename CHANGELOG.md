@@ -2,6 +2,19 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `/midas vision` (`open_design({ vision: true })` and `npx -y midas-ui vision` CLI): downloads local MediaPipe Face Landmarker models on demand into `~/.midas/models/gaze/` and opens the Vision adaptation & live test studio (`/__midas/vision`).
+- 2-phase free-head-movement (VOR) eye-tracking training with a 27-feature head-invariant Ridge Regression model (`src/gaze-math.js`), One-Euro smoothing, 5-fold cross-validation error/coverage metrics, pose-diverse online click refinement, and global persistent profile sync (`~/.midas/models/gaze/profile.json`).
+- Voice dictation (`#mic`) and push-to-talk (`Alt+V`, freezing the gazed target when eye tracking is active) in the inspector composer, using Web Speech API with optional local offline Whisper CLI fallback (`src/transcribe.js` / `/__midas/transcribe`).
+
+### Changed
+
+- Zero-friction `/midas` startup instructions and MCP server metadata: auto-prepare missing dependencies, `.env.example` defaults, backend services, containers, and Docker Desktop (`docker desktop start` / direct launch with ~60s polling), without excuses or jargon, offering crisp actionable choices only when genuinely blocked.
+- Cleaner minimalist inspector UI with progressive disclosure (`Styles` collapsed by default, `340px`/`420px` panel widths, borderless activity feed, hover-reveal grip, and subtle header/composer controls for Vision and voice).
+
 ## 0.3.0
 
 ### Added

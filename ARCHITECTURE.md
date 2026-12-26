@@ -26,6 +26,11 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | `src/wait.js` | Longest wait each client allows. |
 | `src/diagnostics.js` | Collects up to 50 distinct problems from the page, HTTP responses and the dev server, and delivers each one to the agent once. Drops URL query strings. |
 | `src/draft.js` | Working copy under `.midas-drafts/` (ignoring build/cache dirs including `.astro` and `.angular`) with a PID-aware lockfile, persisted baselines, atomic writes, bounded unified `diff()`, reviewed, conflict-checked batch apply, and `snapshot()`/`restore()` for cancelled requests. Cached hashes serve only the panel's file count; review, apply and close read every file. |
+| `src/gaze-math.js` | Pure zero-dep ESM (shared by Node and browser): 27-feature head-invariant iris/pose extractor, blink rejection, `OneEuroFilter` smoothing, and `GazeCalibrator` (weighted Ridge Regression with VOR head-movement samples, pose-diverse eviction, 5-fold CV error, and coverage metrics). |
+| `src/gaze-models.js` | On-demand downloader and local cache for official MediaPipe Face Landmarker assets (`~/.midas/models/gaze/`), strict asset allowlist, and atomic global profile persistence (`profile.json`). |
+| `src/vision.js` | Self-contained CSP-nonce Vision adaptation & live test studio (`/__midas/vision`) with auto model download, 2-phase free-head-movement training, and live gaze + voice arena. |
+| `src/vision-cli.js` | Standalone CLI entry (`midas-ui vision`) that downloads models if missing and opens the Vision studio without needing an app server. |
+| `src/transcribe.js` | Zero-dep local offline Whisper CLI bridge (`whisper-cli`, `whisper-cpp`, `whisper`, or `faster_whisper`) for `/__midas/transcribe` fallback. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
 
 ## Installer and runtimes
@@ -40,7 +45,7 @@ The server sends `instructions` that describe the loop, so agents without the sk
 
 | Tool | Purpose |
 | --- | --- |
-| `open_design` | Accepts `{ project, url?, command?, browser? }` and returns `{ status, url, draft, resumed?, next }`. `draft` is the folder to edit (absent in external proxy mode); `resumed` lists files changed by an earlier session; `next` tells the agent what to do. |
+| `open_design` | Accepts `{ project, url?, command?, browser?, vision? }` and returns `{ status, url, visionUrl?, draft, resumed?, next }`. `draft` is the folder to edit (absent in external proxy or standalone vision mode); `resumed` lists files changed by an earlier session; `next` tells the agent what to do. |
 | `wait_for_request` | Blocks until a request arrives, for as long as the client allows (30 minutes in Claude Code and in installed Codex and Antigravity, 25 seconds in unknown clients); returns a claimed request, `idle` or `closed`. |
 | `send_feedback`, `finish_request` | Progress note and final status shown in the panel. |
 | `get_selection`, `get_pending_requests` | Current selection and request list, to resume after an interruption. |

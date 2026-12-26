@@ -46,6 +46,7 @@ From a local checkout or extracted ZIP, run `node cli.js install <agent>` instea
 | `npx -y midas-ui update [agents]` | Refresh the runtime, MCP entry and skill |
 | `npx -y midas-ui doctor [agents]` | Check the configuration without changing it |
 | `npx -y midas-ui uninstall [agents]` | Remove the MCP entry and skill |
+| `npx -y midas-ui vision` | Download local eye-tracking models and open the Vision adaptation & live test studio |
 | `--project` | Write workspace configuration in the current folder instead |
 
 The installer keeps a versioned copy of Midas under `~/.midas/runtime` so agent configs survive npm cache cleanup. Copies no config uses any more are deleted after 7 days.
@@ -97,6 +98,7 @@ The repository also carries a Cursor plugin manifest (`.cursor-plugin/`). To ins
 | Claude Code, Antigravity | `/midas`, or ask in chat |
 | Codex | Choose `$midas` from skills, or ask in chat |
 | Cursor | Pick `midas` in the slash menu, or ask in chat |
+| Vision mode | `/midas vision` in your agent (or `npx -y midas-ui vision`) to adapt free-head eye tracking and test gaze + voice |
 
 ### Workflow A — Managed drafts (default for HTML folders and projects with a `dev`/`start` script)
 
@@ -156,6 +158,8 @@ Changes update live without pressing F5: native HMR stays intact when active, an
 | Alt+click | Select the exact element under the pointer, such as an icon path |
 | Alt+S | Select the focused element (Tab to it first); press again to return focus to the page |
 | Alt+↑ / Alt+↓ | Select the parent / the first child |
+| Alt+V | Hold for push-to-talk voice (freezes gazed target when eye tracking is active) and send on release |
+| Alt+G | Select the element under your gaze when eye tracking is active |
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo / redo previewed CSS (with focus on the page) |
 | Ctrl/Cmd+Enter | Send the request (from the panel) |
 | Esc | Cancel a crop, or clear the selection (with focus on the page) |

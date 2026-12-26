@@ -21,6 +21,21 @@ import {
 } from "../src/inspector/identity.js";
 import { createDraft } from "../src/draft.js";
 import {
+  extractGazeFeatures,
+  extractPoseInfo,
+  FEATURE_DIM,
+  OneEuroFilter,
+  GazeCalibrator,
+} from "../src/inspector/gaze-math.js";
+import {
+  GAZE_ASSETS,
+  gazeStatus,
+  readGazeAsset,
+  readGazeProfile,
+  writeGazeProfile,
+  deleteGazeProfile,
+} from "../src/gaze-models.js";
+import {
   hasDevScript,
   detectPackageManager,
   stripAnsi,
@@ -2134,5 +2149,474 @@ test("proxy mode isolates git repo edits on a temporary branch, auto-reloads, an
     upstream.closeAllConnections();
     upstream.close();
     fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+function makeSyntheticLandmarks(
+  gx,
+  gy,
+  { yaw = 0, pitch = 0, roll = 0, fx = 0.5, fy = 0.45, fs = 0.2 } = {},
+) {
+  const lm = Array.from({ length: 478 }, () => ({ x: fx, y: fy, z: 0 }));
+  const scale = fs / 0.2;
+  const cos = Math.cos(roll);
+  const sin = Math.sin(roll);
+  const set = (idx, dx, dy) => {
+    const sx = dx * scale;
+    const sy = dy * scale;
+    lm[idx] = {
+      x: fx + sx * cos - sy * sin,
+      y: fy + sx * sin + sy * cos,
+      z: 0,
+    };
+  };
+  // Left eye (center at -0.1 * scale)
+  set(33, -0.15, 0);
+  set(133, -0.05, 0);
+  set(159, -0.1, -0.03);
+  set(145, -0.1, 0.03);
+  const lix = -0.1 + gx * 0.028 + yaw * 0.006;
+  const liy = gx * 0 + gy * 0.016 + pitch * 0.006;
+  for (let i = 468; i < 473; i++) set(i, lix, liy);
+  // Right eye (center at +0.1 * scale)
+  set(263, 0.15, 0);
+  set(362, 0.05, 0);
+  set(386, 0.1, -0.03);
+  set(374, 0.1, 0.03);
+  const rix = 0.1 + gx * 0.028 + yaw * 0.006;
+  const riy = gy * 0.016 + pitch * 0.006;
+  for (let i = 473; i < 478; i++) set(i, rix, riy);
+  // Nose tip
+  set(1, yaw * 0.02, 0.07 + pitch * 0.02);
+
+  // Column-major 4x4 matrix matching headPose() reads: [1],[5],[8],[9],[10]
+  const matrix = new Array(16).fill(0);
+  matrix[0] = Math.cos(yaw) * Math.cos(roll);
+  matrix[1] = Math.sin(roll);
+  matrix[5] = Math.cos(roll);
+  matrix[8] = Math.sin(yaw);
+  matrix[9] = -Math.sin(pitch) * Math.cos(yaw);
+  matrix[10] = Math.cos(pitch) * Math.cos(yaw);
+  matrix[15] = 1;
+  return { lm, matrix };
+}
+
+test("gaze-math: extractGazeFeatures returns finite 27-dim vector, extractPoseInfo works, and blinks/invalid landmarks are rejected", () => {
+  assert.equal(FEATURE_DIM, 27);
+  const { lm, matrix } = makeSyntheticLandmarks(0.2, -0.3, {
+    yaw: 0.08,
+    pitch: -0.05,
+    roll: 0.04,
+    fx: 0.48,
+    fy: 0.42,
+    fs: 0.24,
+  });
+  const feat = extractGazeFeatures(lm, matrix, []);
+  assert(Array.isArray(feat));
+  assert.equal(feat.length, FEATURE_DIM);
+  assert(feat.every(Number.isFinite));
+  assert.equal(feat[0], 1);
+  assert(Math.abs(feat[13] - 0.08) < 0.02);
+  assert(Math.abs(feat[14] - -0.05) < 0.02);
+  assert(Math.abs(feat[15] - 0.04) < 0.02);
+
+  const pose = extractPoseInfo(lm, matrix);
+  assert(pose && typeof pose === "object");
+  for (const k of ["yaw", "pitch", "roll", "fx", "fy", "fs"]) {
+    assert(Number.isFinite(pose[k]), `pose.${k} should be finite`);
+  }
+  assert(Math.abs(pose.yaw - 0.08) < 0.02);
+  assert(Math.abs(pose.pitch - -0.05) < 0.02);
+  assert(Math.abs(pose.roll - 0.04) < 0.02);
+  assert(Math.abs(pose.fx - 0.48) < 0.01);
+  assert(Math.abs(pose.fy - 0.42) < 0.01);
+  assert(Math.abs(pose.fs - 0.24) < 0.01);
+  assert.equal(extractPoseInfo(null, matrix), null);
+  assert.equal(extractPoseInfo([], matrix), null);
+  assert.equal(extractPoseInfo(lm.slice(0, 10), matrix), null);
+
+  assert.equal(
+    extractGazeFeatures(lm, matrix, [
+      { categoryName: "eyeBlinkLeft", score: 0.9 },
+    ]),
+    null,
+  );
+  assert.equal(extractGazeFeatures(lm.slice(0, 100), matrix, []), null);
+  assert.equal(extractGazeFeatures(null, matrix, []), null);
+});
+
+test("gaze-math: OneEuroFilter reduces high-frequency jitter while tracking step changes", () => {
+  const f = new OneEuroFilter({ minCutoff: 1.0, beta: 0.007, dCutoff: 1.0 });
+  const dt = 1 / 60;
+  let t = 0;
+  let maxDev = 0;
+  for (let i = 0; i < 60; i++) {
+    t += dt;
+    const raw = 0.5 + (i % 2 === 0 ? 0.05 : -0.05);
+    const out = f.filter(raw, t);
+    if (i >= 30) maxDev = Math.max(maxDev, Math.abs(out - 0.5));
+  }
+  assert(
+    maxDev < 0.025,
+    `expected jitter damped below 0.025, got ${maxDev}`,
+  );
+  let last = 0;
+  for (let i = 0; i < 30; i++) {
+    t += dt;
+    last = f.filter(1.5, t);
+  }
+  assert(last > 1.35 && last <= 1.5, `expected step tracking >1.35, got ${last}`);
+  f.reset();
+  assert.equal(f.filter(0.25, 10), 0.25);
+});
+
+test("gaze-math: GazeCalibrator handles free head movement, evaluates error/coverage, rejects legacy 19-dim and round-trips v2", () => {
+  const cal = new GazeCalibrator();
+  const grid = [0.12, 0.5, 0.88];
+  for (const gy of grid) {
+    for (const gx of grid) {
+      const { lm, matrix } = makeSyntheticLandmarks(
+        (gx - 0.5) * 2,
+        (gy - 0.5) * 2,
+        { yaw: (gx - 0.5) * 0.04, pitch: (gy - 0.5) * 0.04 },
+      );
+      const feat = extractGazeFeatures(lm, matrix, []);
+      assert(cal.addAnchor(feat, gx, gy));
+    }
+  }
+
+  // Varying head pose samples added via addHeadSample while gazing at known anchors
+  const poses = [
+    { yaw: -0.25, pitch: 0, fx: 0.42, fy: 0.45, fs: 0.18 },
+    { yaw: 0.25, pitch: 0, fx: 0.58, fy: 0.45, fs: 0.22 },
+    { yaw: 0, pitch: -0.18, fx: 0.5, fy: 0.39, fs: 0.17 },
+    { yaw: 0, pitch: 0.18, fx: 0.5, fy: 0.51, fs: 0.25 },
+    { yaw: -0.2, pitch: -0.14, fx: 0.44, fy: 0.41, fs: 0.23 },
+    { yaw: 0.2, pitch: 0.14, fx: 0.56, fy: 0.49, fs: 0.19 },
+    { yaw: -0.15, pitch: 0.15, fx: 0.46, fy: 0.48, fs: 0.24 },
+    { yaw: 0.15, pitch: -0.15, fx: 0.54, fy: 0.42, fs: 0.16 },
+  ];
+  const headTargets = [
+    [0.5, 0.5],
+    [0.12, 0.12],
+    [0.88, 0.88],
+    [0.12, 0.88],
+    [0.88, 0.12],
+  ];
+  for (let i = 0; i < poses.length; i++) {
+    const p = poses[i];
+    for (let j = 0; j < headTargets.length; j++) {
+      const [gx, gy] = headTargets[j];
+      const { lm, matrix } = makeSyntheticLandmarks(
+        (gx - 0.5) * 2,
+        (gy - 0.5) * 2,
+        p,
+      );
+      const feat = extractGazeFeatures(lm, matrix, []);
+      assert(cal.addHeadSample(feat, gx, gy));
+    }
+  }
+
+  assert.equal(cal.fit(), true);
+  assert.equal(cal.isReady(), true);
+
+  // Held-out moved-head gaze points
+  const heldOut = [
+    { gx: 0.3, gy: 0.3, yaw: -0.18, pitch: 0.09, fx: 0.45, fy: 0.47, fs: 0.21 },
+    { gx: 0.7, gy: 0.3, yaw: 0.16, pitch: -0.11, fx: 0.55, fy: 0.42, fs: 0.19 },
+    { gx: 0.3, gy: 0.7, yaw: 0.12, pitch: 0.13, fx: 0.53, fy: 0.48, fs: 0.23 },
+    { gx: 0.7, gy: 0.7, yaw: -0.14, pitch: -0.08, fx: 0.47, fy: 0.43, fs: 0.18 },
+    { gx: 0.5, gy: 0.25, yaw: 0.22, pitch: -0.14, fx: 0.57, fy: 0.4, fs: 0.24 },
+    { gx: 0.25, gy: 0.5, yaw: -0.22, pitch: 0.12, fx: 0.43, fy: 0.49, fs: 0.17 },
+  ];
+  let errSum = 0;
+  for (const pt of heldOut) {
+    const { lm, matrix } = makeSyntheticLandmarks(
+      (pt.gx - 0.5) * 2,
+      (pt.gy - 0.5) * 2,
+      pt,
+    );
+    const pred = cal.predict(extractGazeFeatures(lm, matrix, []));
+    assert(pred);
+    errSum += (Math.abs(pred.x - pt.gx) + Math.abs(pred.y - pt.gy)) / 2;
+  }
+  const mae = errSum / heldOut.length;
+  assert(mae < 0.04, `expected held-out moved-head MAE < 0.04, got ${mae}`);
+
+  // Cross-validated error & head coverage
+  const evalRes = cal.evaluateError();
+  assert(evalRes && typeof evalRes === "object");
+  assert(Number.isFinite(evalRes.mae) && evalRes.mae < 0.04, `expected evaluateError mae < 0.04, got ${evalRes.mae}`);
+  assert(Number.isFinite(evalRes.rmse));
+  assert(Number.isFinite(evalRes.samples) && evalRes.samples === 9 + poses.length * headTargets.length);
+
+  const cov = cal.headCoverage();
+  assert(cov && typeof cov === "object");
+  assert(Number.isFinite(cov.yawSpan) && cov.yawSpan > 0);
+  assert(Number.isFinite(cov.pitchSpan) && cov.pitchSpan > 0);
+  assert(Number.isFinite(cov.scaleSpan) && cov.scaleSpan > 0);
+  assert(cov.score > 50, `expected headCoverage score > 50, got ${cov.score}`);
+
+  // Refinement via addClick
+  const extra = makeSyntheticLandmarks(0, 0);
+  const beforeCount = cal.sampleCount();
+  assert.equal(cal.addClick(extractGazeFeatures(extra.lm, extra.matrix, []), 0.5, 0.5), true);
+  assert.equal(cal.sampleCount(), beforeCount + 1);
+  assert.equal(cal.fit(), true);
+
+  // Serialize & load round-trip (v2, dim 27)
+  const snap = cal.serialize();
+  assert.equal(snap.version, 2);
+  assert.equal(snap.dim, 27);
+  const loaded = new GazeCalibrator();
+  assert.equal(loaded.load(snap), true);
+  const probe = extractGazeFeatures(extra.lm, extra.matrix, []);
+  assert.deepEqual(loaded.predict(probe), cal.predict(probe));
+
+  // Legacy 19-dim profile rejected
+  const legacy19DimProfile = {
+    version: 1,
+    dim: 19,
+    anchors: [{ features: new Array(19).fill(0.1), x: 0.5, y: 0.5 }],
+    clicks: [],
+    wx: new Array(19).fill(0),
+    wy: new Array(19).fill(0),
+  };
+  assert.equal(loaded.load(legacy19DimProfile), false);
+
+  // Malformed payloads rejected
+  assert.equal(loaded.load(null), false);
+  assert.equal(loaded.load({}), false);
+  assert.equal(loaded.load({ anchors: [], clicks: [], wx: [1, 2], wy: [1, 2] }), false);
+  assert.equal(
+    loaded.load({
+      anchors: [{ features: new Array(FEATURE_DIM).fill(NaN), x: 0.5, y: 0.5 }],
+      clicks: [],
+      wx: null,
+      wy: null,
+    }),
+    false,
+  );
+});
+
+test("gaze-models: profile persistence reads, writes atomically, deletes and rejects invalid payloads", () => {
+  const dir = fs.mkdtempSync(join(os.tmpdir(), "midas-gaze-profile-"));
+  try {
+    assert.equal(readGazeProfile(dir), null);
+
+    const saved = writeGazeProfile({ version: 2, dim: 27, label: "desk" }, dir);
+    assert.equal(saved.ok, true);
+    assert.equal(typeof saved.updatedAt, "string");
+    assert(saved.updatedAt.length > 0);
+
+    const readBack = readGazeProfile(dir);
+    assert.equal(readBack.version, 2);
+    assert.equal(readBack.dim, 27);
+    assert.equal(readBack.label, "desk");
+    assert.equal(readBack.updatedAt, saved.updatedAt);
+
+    assert.deepEqual(deleteGazeProfile(dir), { ok: true });
+    assert.equal(readGazeProfile(dir), null);
+
+    assert.throws(() => writeGazeProfile(null, dir));
+    assert.throws(() => writeGazeProfile("string", dir));
+    assert.throws(() => writeGazeProfile(42, dir));
+    assert.throws(() => writeGazeProfile([1, 2, 3], dir));
+    assert.throws(() => writeGazeProfile({ blob: "x".repeat(600 * 1024) }, dir));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gaze-models: gazeStatus and readGazeAsset validate temp dir and block traversal", () => {
+  const dir = fs.mkdtempSync(join(os.tmpdir(), "midas-gaze-"));
+  try {
+    const initial = gazeStatus(dir);
+    assert.equal(initial.ready, false);
+    assert.equal(initial.downloading, false);
+    assert.equal(initial.missing.length, 4);
+    assert.equal(initial.progress, 0);
+
+    assert.equal(readGazeAsset("../package.json", dir), null);
+    assert.equal(readGazeAsset("unknown.js", dir), null);
+    assert.equal(readGazeAsset("wasm\\vision_wasm_internal.js", dir), null);
+
+    fs.writeFileSync(join(dir, "vision_bundle.mjs"), "export default 1;\n");
+    const asset = readGazeAsset("vision_bundle.mjs", dir);
+    assert(asset);
+    assert.equal(asset.path, resolve(dir, "vision_bundle.mjs"));
+    assert.match(asset.type, /javascript/);
+    assert.equal(asset.size, Buffer.byteLength("export default 1;\n"));
+
+    const after = gazeStatus(dir);
+    assert.equal(after.ready, false);
+    assert.equal(after.missing.length, 3);
+    assert.equal(after.progress, 25);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("host: gaze, vision and transcribe routes enforce auth, block traversal, and strip permissions-policy", async () => {
+  const tmpModels = fs.mkdtempSync(join(os.tmpdir(), "midas-host-models-"));
+  const prevModelsDir = process.env.MIDAS_MODELS_DIR;
+  process.env.MIDAS_MODELS_DIR = tmpModels;
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "permissions-policy": "camera=(), microphone=()",
+      "content-security-policy": "default-src 'none'; script-src 'self'",
+    });
+    res.end("<!doctype html><html><head></head><body>ok</body></html>");
+  });
+  await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+  const token = "a".repeat(64);
+  const host = await createHost({
+    queue: new Queue(),
+    token,
+    upstream: new URL("http://127.0.0.1:" + upstream.address().port),
+  });
+  try {
+    const hostOrigin = host.url.slice(0, -1);
+    const statusNoAuth = await fetch(new URL("/__midas/gaze/status", host.url));
+    assert.equal(statusNoAuth.status, 403);
+
+    const statusAuth = await fetch(new URL("/__midas/gaze/status", host.url), {
+      headers: { Authorization: "Bearer " + token },
+    });
+    assert.equal(statusAuth.status, 200);
+    const statusJson = await statusAuth.json();
+    assert.equal(typeof statusJson.ready, "boolean");
+    assert(Array.isArray(statusJson.missing));
+
+    const mathRes = await fetch(new URL("/__midas/gaze/math.js", host.url));
+    assert.equal(mathRes.status, 200);
+    assert.match(mathRes.headers.get("content-type"), /javascript/);
+    assert.match(await mathRes.text(), /FEATURE_DIM/);
+
+    const visionRes = await fetch(new URL("/__midas/vision", host.url));
+    assert.equal(visionRes.status, 200);
+    assert.match(visionRes.headers.get("content-type"), /text\/html/);
+    assert.match(await visionRes.text(), /Midas/);
+    const visionCsp = visionRes.headers.get("content-security-policy");
+    assert(visionCsp && visionCsp.includes("nonce-"));
+    assert(visionCsp.includes("'wasm-unsafe-eval'"));
+
+    const profileNoAuth = await fetch(new URL("/__midas/gaze/profile", host.url));
+    assert.equal(profileNoAuth.status, 403);
+
+    const profileEmpty = await fetch(new URL("/__midas/gaze/profile", host.url), {
+      headers: { Authorization: "Bearer " + token },
+    });
+    assert.equal(profileEmpty.status, 200);
+    assert.deepEqual(await profileEmpty.json(), { profile: null });
+
+    const profilePost = await fetch(new URL("/__midas/gaze/profile", host.url), {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        Origin: hostOrigin,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ version: 2, dim: 27, test: true }),
+    });
+    assert.equal(profilePost.status, 200);
+    const postJson = await profilePost.json();
+    assert.equal(postJson.ok, true);
+
+    const profileGet = await fetch(new URL("/__midas/gaze/profile", host.url), {
+      headers: { Authorization: "Bearer " + token },
+    });
+    assert.equal(profileGet.status, 200);
+    const gotJson = await profileGet.json();
+    assert.equal(gotJson.profile.version, 2);
+    assert.equal(gotJson.profile.dim, 27);
+    assert.equal(gotJson.profile.test, true);
+
+    const profileDel = await fetch(new URL("/__midas/gaze/profile", host.url), {
+      method: "DELETE",
+      headers: {
+        Authorization: "Bearer " + token,
+        Origin: hostOrigin,
+      },
+    });
+    assert.equal(profileDel.status, 200);
+    assert.deepEqual(await profileDel.json(), { ok: true });
+
+    const profileAfterDel = await fetch(new URL("/__midas/gaze/profile", host.url), {
+      headers: { Authorization: "Bearer " + token },
+    });
+    assert.equal(profileAfterDel.status, 200);
+    assert.deepEqual(await profileAfterDel.json(), { profile: null });
+
+    const travRes = await fetch(
+      new URL("/__midas/gaze/assets/..%2Fpackage.json", host.url),
+    );
+    assert.equal(travRes.status, 404);
+    const unknownRes = await fetch(
+      new URL("/__midas/gaze/assets/nope.js", host.url),
+    );
+    assert.equal(unknownRes.status, 404);
+
+    const transcribeNoAuth = await fetch(
+      new URL("/__midas/transcribe", host.url),
+      {
+        method: "POST",
+        headers: { Origin: hostOrigin },
+        body: Buffer.from("fake"),
+      },
+    );
+    assert.equal(transcribeNoAuth.status, 403);
+
+    const pageRes = await fetch(host.url);
+    assert.equal(pageRes.status, 200);
+    assert.equal(pageRes.headers.get("permissions-policy"), null);
+    const csp = pageRes.headers.get("content-security-policy");
+    assert(csp && csp.includes("'wasm-unsafe-eval'"));
+    assert(csp.includes("connect-src 'self'"));
+  } finally {
+    if (prevModelsDir === undefined) delete process.env.MIDAS_MODELS_DIR;
+    else process.env.MIDAS_MODELS_DIR = prevModelsDir;
+    await host.close();
+    upstream.closeAllConnections();
+    upstream.close();
+    fs.rmSync(tmpModels, { recursive: true, force: true });
+  }
+});
+
+test("MCP: open_design({ vision: true }) opens standalone Vision studio offline", async () => {
+  const empty = fs.mkdtempSync(join(os.tmpdir(), "midas-vision-empty-"));
+  const tmpModels = fs.mkdtempSync(join(os.tmpdir(), "midas-vision-models-"));
+  for (const key of Object.keys(GAZE_ASSETS)) {
+    const dest = join(tmpModels, key);
+    fs.mkdirSync(dirnameFallback(dest), { recursive: true });
+    fs.writeFileSync(dest, "dummy");
+  }
+  const client = new Client({ name: "midas-vision-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+      env: { ...process.env, MIDAS_MODELS_DIR: tmpModels },
+    }),
+  );
+  try {
+    const res = await client.callTool({
+      name: "open_design",
+      arguments: { project: empty, vision: true, browser: false },
+    });
+    assert(!res.isError, res.content?.[0]?.text);
+    const body = JSON.parse(res.content[0].text);
+    assert(body.url.includes("/__midas/vision#midas="), body.url);
+    assert(body.visionUrl.endsWith("/__midas/vision"), body.visionUrl);
+    const pageRes = await fetch(body.visionUrl);
+    assert.equal(pageRes.status, 200, `GET ${body.visionUrl} returned ${pageRes.status}`);
+    assert.match(pageRes.headers.get("content-type"), /text\/html/);
+    assert.match(await pageRes.text(), /Midas/);
+    await client.callTool({ name: "close_design" });
+  } finally {
+    await client.close();
+    fs.rmSync(empty, { recursive: true, force: true });
+    fs.rmSync(tmpModels, { recursive: true, force: true });
   }
 });

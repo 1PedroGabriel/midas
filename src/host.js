@@ -14,10 +14,27 @@ import { isUtf8 } from "node:buffer";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { basename, resolve, sep, extname, relative } from "node:path";
 import { instrumentHtml } from "./instrument.js";
+import {
+  gazeStatus,
+  ensureGazeModels,
+  readGazeAsset,
+  readGazeProfile,
+  writeGazeProfile,
+  deleteGazeProfile,
+} from "./gaze-models.js";
+import { createTranscriber } from "./transcribe.js";
+import { renderVisionPage } from "./vision.js";
 
 const overlayPath = "/__midas/overlay.js";
 const earlyPath = "/__midas/early.js";
 const eventsPath = "/__midas/events";
+const gazeStatusPath = "/__midas/gaze/status";
+const gazeSetupPath = "/__midas/gaze/setup";
+const gazeProfilePath = "/__midas/gaze/profile";
+const gazeMathPath = "/__midas/gaze/math.js";
+const gazeAssetsPrefix = "/__midas/gaze/assets/";
+const visionPath = "/__midas/vision";
+const transcribePath = "/__midas/transcribe";
 const ignoredWatchDirs = new Set([
   ".git",
   ".midas-drafts",
@@ -142,6 +159,7 @@ function adaptCspPolicy(policy) {
     if (/^script-src(?:-elem)?\b/i.test(d)) {
       hasScript = true;
       if (!nonce) d = allow(d, ["'self'"]);
+      if (/^script-src\b/i.test(d)) d = allow(d, ["'wasm-unsafe-eval'"]);
     } else if (/^connect-src\b/i.test(d)) {
       hasConnect = true;
       d = allow(d, ["'self'"]);
@@ -336,6 +354,7 @@ export async function createHost({
   onResponse,
 }) {
   const bridge = queue.middleware(token);
+  const transcriber = createTranscriber();
   let rev = 0,
     revTimer,
     watcher,
@@ -456,6 +475,7 @@ export async function createHost({
   const scripts = {
     [overlayPath]: scriptEntry("./overlay.js"),
     [earlyPath]: scriptEntry("./early.js"),
+    [gazeMathPath]: scriptEntry("./gaze-math.js"),
   };
   const proxyAgent = upstream
     ? new http.Agent({
@@ -496,6 +516,219 @@ export async function createHost({
             ...(useGz && { "Content-Encoding": "gzip" }),
           })
           .end(req.method === "HEAD" ? undefined : payload);
+      }
+      if (req.url === gazeProfilePath) {
+        if (req.method === "GET") {
+          if (
+            !allowedOrigin(req, false) ||
+            !sameToken(req.headers.authorization, token)
+          )
+            return res.writeHead(403).end("Forbidden");
+          return res
+            .writeHead(200, {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store",
+            })
+            .end(JSON.stringify({ profile: readGazeProfile() }));
+        }
+        if (req.method === "POST") {
+          if (
+            !allowedOrigin(req, true) ||
+            !sameToken(req.headers.authorization, token)
+          )
+            return res.writeHead(403).end("Forbidden");
+          const maxProfile = 512 * 1024;
+          const chunks = [];
+          let size = 0,
+            tooBig = false;
+          req.on("data", (c) => {
+            if (tooBig) return;
+            if ((size += c.length) > maxProfile) {
+              tooBig = true;
+              res
+                .writeHead(413, {
+                  "Content-Type": "application/json; charset=utf-8",
+                  Connection: "close",
+                })
+                .end(JSON.stringify({ error: "Profile payload too large" }));
+              res.once("finish", () => req.destroy());
+              return;
+            }
+            chunks.push(c);
+          });
+          req.on("end", () => {
+            if (tooBig || res.writableEnded) return;
+            try {
+              const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+              const saved = writeGazeProfile(data);
+              res
+                .writeHead(200, {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "no-store",
+                })
+                .end(JSON.stringify(saved));
+            } catch (err) {
+              res
+                .writeHead(400, {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "no-store",
+                })
+                .end(JSON.stringify({ error: String(err?.message || err) }));
+            }
+          });
+          return;
+        }
+        if (req.method === "DELETE") {
+          if (
+            !allowedOrigin(req, true) ||
+            !sameToken(req.headers.authorization, token)
+          )
+            return res.writeHead(403).end("Forbidden");
+          return res
+            .writeHead(200, {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store",
+            })
+            .end(JSON.stringify(deleteGazeProfile()));
+        }
+        return res.writeHead(405, { Allow: "GET, POST, DELETE" }).end();
+      }
+      if (req.url.split("?")[0] === visionPath) {
+        if (req.method !== "GET" && req.method !== "HEAD")
+          return res.writeHead(405, { Allow: "GET, HEAD" }).end();
+        const { html, nonce } = renderVisionPage({
+          hasApp: Boolean(upstream || root),
+          acceptLanguage: req.headers["accept-language"] || "",
+        });
+        const body = Buffer.from(html, "utf8");
+        return res
+          .writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Length": body.length,
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}' 'self' 'wasm-unsafe-eval'; connect-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'`,
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+          })
+          .end(req.method === "HEAD" ? undefined : body);
+      }
+      if (req.url === gazeStatusPath) {
+        if (req.method !== "GET")
+          return res.writeHead(405, { Allow: "GET" }).end();
+        if (
+          !allowedOrigin(req, false) ||
+          !sameToken(req.headers.authorization, token)
+        )
+          return res.writeHead(403).end("Forbidden");
+        return res
+          .writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+          })
+          .end(JSON.stringify(gazeStatus()));
+      }
+      if (req.url === gazeSetupPath) {
+        if (req.method !== "POST")
+          return res.writeHead(405, { Allow: "POST" }).end();
+        if (
+          !allowedOrigin(req, true) ||
+          !sameToken(req.headers.authorization, token)
+        )
+          return res.writeHead(403).end("Forbidden");
+        return ensureGazeModels()
+          .then((status) => {
+            if (!res.writableEnded)
+              res
+                .writeHead(200, {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "no-store",
+                })
+                .end(JSON.stringify(status));
+          })
+          .catch((err) => {
+            if (!res.writableEnded)
+              res
+                .writeHead(502, {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "no-store",
+                })
+                .end(JSON.stringify({ error: String(err?.message || err) }));
+          });
+      }
+      if (req.url.startsWith(gazeAssetsPrefix)) {
+        if (req.method !== "GET" && req.method !== "HEAD")
+          return res.writeHead(405, { Allow: "GET, HEAD" }).end();
+        const rel = req.url.slice(gazeAssetsPrefix.length).split("?")[0];
+        const asset = readGazeAsset(rel);
+        if (!asset) return res.writeHead(404).end("Not found");
+        const headers = {
+          "Content-Type": asset.type,
+          "Content-Length": asset.size,
+          "Cache-Control": "public, max-age=86400",
+        };
+        if (req.method === "HEAD") return res.writeHead(200, headers).end();
+        res.writeHead(200, headers);
+        const stream = fs.createReadStream(asset.path);
+        stream.on("error", () => res.destroy());
+        res.on("close", () => stream.destroy());
+        return stream.pipe(res);
+      }
+      if (req.url === transcribePath) {
+        if (req.method !== "POST")
+          return res.writeHead(405, { Allow: "POST" }).end();
+        if (
+          !allowedOrigin(req, true) ||
+          !sameToken(req.headers.authorization, token)
+        )
+          return res.writeHead(403).end("Forbidden");
+        const maxAudio = 10 * 1024 * 1024;
+        const chunks = [];
+        let size = 0,
+          tooBig = false;
+        req.on("data", (c) => {
+          if (tooBig) return;
+          if ((size += c.length) > maxAudio) {
+            tooBig = true;
+            res
+              .writeHead(413, {
+                "Content-Type": "application/json; charset=utf-8",
+                Connection: "close",
+              })
+              .end(JSON.stringify({ error: "Audio payload too large" }));
+            res.once("finish", () => req.destroy());
+            return;
+          }
+          chunks.push(c);
+        });
+        req.on("end", async () => {
+          if (tooBig || res.writableEnded) return;
+          try {
+            const out = await transcriber.transcribe(
+              Buffer.concat(chunks),
+              req.headers["content-type"] || "audio/webm",
+              req.headers["x-midas-lang"] || "",
+            );
+            const code = out?.error
+              ? transcriber.available()
+                ? 400
+                : 501
+              : 200;
+            res
+              .writeHead(code, {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "no-store",
+              })
+              .end(JSON.stringify(out));
+          } catch (err) {
+            if (!res.writableEnded)
+              res
+                .writeHead(500, {
+                  "Content-Type": "application/json; charset=utf-8",
+                })
+                .end(JSON.stringify({ error: String(err?.message || err) }));
+          }
+        });
+        return;
       }
       if (req.url === eventsPath) {
         if (req.method !== "GET")
@@ -577,6 +810,7 @@ export async function createHost({
       (r) => {
         const h = { ...r.headers };
         delete h["strict-transport-security"];
+        delete h["permissions-policy"];
         if (h["set-cookie"])
           h["set-cookie"] = Array.isArray(h["set-cookie"])
             ? h["set-cookie"].map(rewriteCookie)

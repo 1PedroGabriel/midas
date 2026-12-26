@@ -23,11 +23,17 @@ export function attachExport($, payload) {
 export function attachDraft($, selection, changes, select) {
   const key = "midas:session";
   let token = null;
-  if (/^#midas=[a-f0-9]{64}$/.test(location.hash)) {
-    token = location.hash.slice("#midas=".length);
+  let autoVision = false;
+  const hashMatch = location.hash.match(
+    /^#midas=([a-f0-9]{64})(?:&vision=(1))?$/,
+  );
+  if (hashMatch) {
+    token = hashMatch[1];
     try {
       sessionStorage.setItem(key, token);
       sessionStorage.removeItem("midas:mode");
+      if (hashMatch[2] === "1")
+        sessionStorage.setItem("midas:autovision", "1");
     } catch {}
     try {
       history.replaceState(
@@ -41,12 +47,20 @@ export function attachDraft($, selection, changes, select) {
     try {
       token = sessionStorage.getItem(key);
     } catch {}
+  try {
+    if (sessionStorage.getItem("midas:autovision") === "1") {
+      autoVision = true;
+      sessionStorage.removeItem("midas:autovision");
+    }
+  } catch {}
   // Read on each use: a single-page app changes the address without a reload.
   const draftKey = () =>
     "midas:draft:" +
     location.pathname +
     location.search +
-    (/^#midas=[a-f0-9]{64}$/.test(location.hash) ? "" : location.hash);
+    (/^#midas=[a-f0-9]{64}(?:&vision=1)?$/.test(location.hash)
+      ? ""
+      : location.hash);
   let pendingTargets = null,
     pendingChanges = {},
     stored;
@@ -160,5 +174,5 @@ export function attachDraft($, selection, changes, select) {
     }
   }
 
-  return { token, saveDraft, restoreDraft };
+  return { token, saveDraft, restoreDraft, autoVision };
 }
