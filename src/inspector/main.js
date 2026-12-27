@@ -16,7 +16,7 @@ import { isIcon, paintTargets } from "./icons.js";
 import { t, localize } from "./i18n.js";
 import { watchProblems } from "./problems.js";
 import { attachVoice } from "./voice.js";
-import { visible, draw } from "./geometry.js";
+import { flashFinished, rememberTarget } from "./flash.js";
 if (!document.querySelector("midas-panel")) {
   if (document.body) mount();
   else
@@ -438,60 +438,8 @@ function mount() {
     for (const layer of pendingPreviews.values()) paint(layer);
     paint(restore);
   }
-  function flashNodes(nodes) {
-    const layer = $("flashes");
-    if (!layer || !nodes.length) return;
-    const boxes = [];
-    for (const n of nodes.slice(0, 6)) {
-      const box = visible(n);
-      if (!box) continue;
-      const el = document.createElement("div");
-      el.className = "flash";
-      draw(el, box);
-      boxes.push(el);
-    }
-    if (!boxes.length) return;
-    layer.replaceChildren(...boxes);
-    setTimeout(() => {
-      for (const el of boxes) if (el.parentNode === layer) el.remove();
-    }, 950);
-  }
   function onJobs(jobs) {
-    try {
-      const raw = sessionStorage.getItem("midas:lastTarget");
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (saved?.id && Date.now() - saved.at < 15000) {
-          const hit = jobs.find(
-            (j) => j.id === saved.id && j.status === "done",
-          );
-          if (hit) {
-            sessionStorage.removeItem("midas:lastTarget");
-            const connected = items.filter((n) => n.isConnected);
-            let targets = [];
-            if (saved.sources?.length) {
-              const wanted = new Set(saved.sources);
-              targets = connected.filter((n) => wanted.has(source(n)));
-              if (!targets.length) {
-                for (const n of document.querySelectorAll("body *")) {
-                  if (n === host) continue;
-                  const s = source(n);
-                  if (s && wanted.has(s)) {
-                    targets.push(n);
-                    if (targets.length >= 6) break;
-                  }
-                }
-              }
-            } else {
-              targets = connected;
-            }
-            if (targets.length) flashNodes(targets);
-          }
-        } else {
-          sessionStorage.removeItem("midas:lastTarget");
-        }
-      }
-    } catch {}
+    flashFinished(jobs, $("flashes"), items);
     // A job missing from the list is not finished: a poll older than the submit can answer late.
     const done = jobs
       .filter(
@@ -569,12 +517,7 @@ function mount() {
           .filter(Boolean);
       await rpc({ ...data, id: jobId });
       retry = null;
-      try {
-        sessionStorage.setItem(
-          "midas:lastTarget",
-          JSON.stringify({ id: jobId, sources: sentSources, at: Date.now() }),
-        );
-      } catch {}
+      rememberTarget(jobId, sentSources);
       if ($("prompt").value.trim() === prompt) $("prompt").value = "";
       // Clear composer chips immediately, but hold previewed CSS inline until the job finishes.
       // CSS or a selection changed while sending is not part of this request and stays.

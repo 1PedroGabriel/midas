@@ -8,7 +8,7 @@
 | `src/` | Runtime modules, see [ARCHITECTURE.md](ARCHITECTURE.md) |
 | `src/inspector/` | Browser overlay source; `npm run inspector` bundles it into `src/overlay.js` |
 | `skills/midas/` | Agent skill installed next to the MCP entry |
-| `tests/unit.js` | Fast checks without a browser (`node:test`) |
+| `tests/unit/` | Fast checks without a browser (`node:test`), one file per area, run in parallel |
 | `tests/browser.js` | End-to-end MCP and overlay suite against `tests/fixture/` |
 | `tests/integration.js`, `tests/download.js` | Installer, runtime cleanup and URL install in isolated profiles |
 | `scripts/` | Overlay build, packaging, manifest version sync and the README demo recorder |

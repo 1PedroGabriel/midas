@@ -1,16 +1,10 @@
 import fs from "node:fs";
-import { join, dirname, resolve, sep } from "node:path";
-import { uptime } from "node:os";
-import { createHash, randomBytes } from "node:crypto";
+import { join, resolve, sep } from "node:path";
+import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-
-const secretFile = (name) =>
-  (name.startsWith(".env") && !/^\.env\.(example|sample)$/.test(name)) ||
-  name === ".npmrc" ||
-  name === ".netrc" ||
-  name === "credentials.json" ||
-  name.startsWith("id_rsa") ||
-  /\.(pem|key)$/i.test(name);
+import { diffFile, joinDiffs } from "./diff.js";
+import { fail, hash, hashFile, lstat, secretFile } from "./files.js";
+import { openWorkdir, removeWorkdir, restoreFiles } from "./workdir.js";
 
 const ignoredRel = (key) => {
   const parts = key.split(/[\\/]/).filter(Boolean);
@@ -18,10 +12,6 @@ const ignoredRel = (key) => {
   if (parts[0] === ".midas-drafts" || parts[0] === ".git") return true;
   return parts.some((p) => p === ".midas-drafts" || secretFile(p));
 };
-
-const hash = (data) => createHash("sha256").update(data).digest("hex");
-const fail = (code, message, file) =>
-  Object.assign(Error(message), { code, file });
 
 function git(cwd, args, opts = {}) {
   return execFileSync("git", args, {
@@ -48,76 +38,6 @@ function commitIdentityArgs(cwd) {
   if (!name) extra.push("-c", "user.name=Midas");
   if (!email) extra.push("-c", "user.email=midas@local");
   return extra;
-}
-
-function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
-
-function acquireLock(base) {
-  const lockPath = join(base, "session.lock");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = fs.openSync(lockPath, "wx");
-      try {
-        fs.writeFileSync(
-          fd,
-          JSON.stringify({ pid: process.pid, time: Date.now() }),
-        );
-      } finally {
-        fs.closeSync(fd);
-      }
-      return lockPath;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      let pid, time;
-      try {
-        ({ pid, time } = JSON.parse(fs.readFileSync(lockPath, "utf8")));
-      } catch {}
-      const beforeBoot = time < Date.now() - uptime() * 1000 - 60000;
-      if (!beforeBoot && pidAlive(pid))
-        throw Error(
-          "Draft session is locked by running process " +
-            pid +
-            ". Close the other Midas session first. If there is none, delete " +
-            lockPath +
-            ".",
-        );
-      if (attempt === 1)
-        throw Error("Draft session is locked by another process.");
-      fs.rmSync(lockPath, { force: true });
-    }
-  }
-}
-
-function lstat(path) {
-  try {
-    return fs.lstatSync(path);
-  } catch (e) {
-    if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
-  }
-}
-
-const smallLimit = 1 << 20;
-const chunk = Buffer.allocUnsafe(smallLimit);
-function hashFile(path, size) {
-  if (size !== undefined && size <= smallLimit)
-    return hash(fs.readFileSync(path));
-  const sum = createHash("sha256"),
-    fd = fs.openSync(path, "r");
-  try {
-    for (let n; (n = fs.readSync(fd, chunk, 0, chunk.length, null));)
-      sum.update(chunk.subarray(0, n));
-  } finally {
-    fs.closeSync(fd);
-  }
-  return sum.digest("hex");
 }
 
 function inProgressGitOp(gitDir) {
@@ -164,23 +84,7 @@ export function createBranchDraft(project) {
   const gitDir = resolve(project, gitDirRaw);
   if (inProgressGitOp(gitDir)) return null;
 
-  const base = join(project, ".midas-drafts");
-  fs.mkdirSync(base, { recursive: true });
-  if (fs.lstatSync(base).isSymbolicLink())
-    throw Error("Invalid draft directory");
-  if (!fs.existsSync(join(base, ".gitignore")))
-    fs.writeFileSync(join(base, ".gitignore"), "*\n");
-
-  const lockPath = acquireLock(base);
-  let locked = true;
-  const unlock = () => {
-    if (!locked) return;
-    locked = false;
-    try {
-      fs.unlinkSync(lockPath);
-    } catch {}
-  };
-
+  const { base, unlock } = openWorkdir(project);
   const statePath = join(base, "branch.json");
   const saveState = (s) =>
     fs.writeFileSync(statePath, JSON.stringify(s, null, 2));
@@ -389,46 +293,6 @@ export function createBranchDraft(project) {
     };
   }
 
-  function diffUntracked(key) {
-    const posix = key.replaceAll("\\", "/");
-    const nullDev = process.platform === "win32" ? "NUL" : "/dev/null";
-    const abs = join(project, key);
-    try {
-      return git(project, [
-        "-c",
-        "core.autocrlf=false",
-        "diff",
-        "--no-index",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "-U3",
-        "--",
-        nullDev,
-        abs,
-      ]);
-    } catch (e) {
-      if (e.status === 1 && typeof e.stdout === "string") {
-        let header = true;
-        return e.stdout
-          .split(/\r?\n/)
-          .map((line) => {
-            if (line.startsWith("@@ ")) header = false;
-            if (!header) return line;
-            if (line.startsWith("Binary files "))
-              return "Binary file changed: " + posix;
-            if (line.startsWith("diff --git "))
-              return "diff --git a/" + posix + " b/" + posix;
-            if (line.startsWith("--- ")) return "--- /dev/null";
-            if (line.startsWith("+++ ")) return "+++ b/" + posix;
-            return line;
-          })
-          .join("\n");
-      }
-      return "diff --git a/" + posix + " b/" + posix + "\n";
-    }
-  }
-
   function diff(maxBytes = 49152, plan = review()) {
     if (!plan.changes.length) return "";
     const tracked = plan.changes
@@ -454,29 +318,9 @@ export function createBranchDraft(project) {
         if (out) pieces.push(out);
       } catch {}
     }
-    for (const key of untracked) pieces.push(diffUntracked(key));
-    let out = "",
-      outBytes = 0;
-    for (const piece of pieces) {
-      const pieceBytes = Buffer.byteLength(piece, "utf8");
-      if (outBytes + pieceBytes <= maxBytes) {
-        out += piece;
-        outBytes += pieceBytes;
-        continue;
-      }
-      const room = maxBytes - outBytes;
-      if (room > 0) {
-        let slice = Buffer.from(piece, "utf8")
-          .subarray(0, room)
-          .toString("utf8");
-        const nl = slice.lastIndexOf("\n");
-        if (nl > 0) slice = slice.slice(0, nl + 1);
-        out += slice;
-      }
-      out += "\n... (diff truncated at " + maxBytes + " bytes)\n";
-      break;
-    }
-    return out;
+    for (const key of untracked)
+      pieces.push(diffFile(key, undefined, join(project, key)));
+    return joinDiffs(pieces, maxBytes);
   }
 
   function snapshot(plan = review()) {
@@ -489,38 +333,20 @@ export function createBranchDraft(project) {
   }
 
   function restore(before) {
-    const now = new Map(review().changes.map(([key, , after]) => [key, after]));
-    const restored = [],
-      kept = [];
-    for (const key of new Set([...before.keys(), ...now.keys()])) {
-      const target = join(project, key);
-      const posix = key.replaceAll("\\", "/");
-      try {
-        let data = null;
-        if (before.has(key)) data = before.get(key);
-        else data = gitBlob(state.baseCommit, posix);
-        const current = now.has(key) ? now.get(key) : undefined;
-        if (
-          current !== undefined &&
-          current !== (data === null ? undefined : hash(data))
-        ) {
-          const first = join(base, "cancelled", key);
-          let backup = first;
-          for (let n = 1; lstat(backup) && hashFile(backup) !== current; n++)
-            backup = first + "." + n;
-          fs.mkdirSync(dirname(backup), { recursive: true });
-          fs.copyFileSync(target, backup);
-        }
-        if (data === null) fs.rmSync(target, { force: true });
-        else {
-          fs.mkdirSync(dirname(target), { recursive: true });
-          fs.writeFileSync(target, data);
-        }
-        restored.push(key);
-      } catch {
-        kept.push(key);
-      }
-    }
+    const { restored, kept } = restoreFiles({
+      base,
+      root: project,
+      keys: new Set([...before.keys(), ...review().files]),
+      contentOf: (key) =>
+        before.has(key)
+          ? before.get(key)
+          : gitBlob(state.baseCommit, key.replaceAll("\\", "/")),
+      currentOf(key) {
+        const path = join(project, key),
+          st = lstat(path);
+        return st?.isFile() ? hashFile(path, st.size) : undefined;
+      },
+    });
     if (restored.length) {
       try {
         git(
@@ -676,15 +502,7 @@ export function createBranchDraft(project) {
         fs.rmSync(statePath, { force: true });
       } catch {}
       unlock();
-      try {
-        if (
-          fs.readdirSync(base).join() === ".gitignore" &&
-          fs.readFileSync(join(base, ".gitignore"), "utf8").trim() === "*"
-        ) {
-          fs.unlinkSync(join(base, ".gitignore"));
-          fs.rmdirSync(base);
-        }
-      } catch {}
+      removeWorkdir(base);
     }
 
     if (plan.files.length > 0) {

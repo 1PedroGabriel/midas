@@ -3,7 +3,6 @@
   direction: ltr;
   /* Light — Alabaster & Ink */
   --bg: rgba(255, 255, 255, 0.94);
-  --bg-solid: #ffffff;
   --surface: #ffffff;
   --well: #f5f5f7;
   --hover: rgba(15, 16, 20, 0.055);
@@ -37,7 +36,6 @@
   :host {
     /* Dark — Obsidian & Zinc */
     --bg: rgba(17, 18, 22, 0.94);
-    --bg-solid: #111216;
     --surface: #1c1d24;
     --well: #131419;
     --hover: rgba(255, 255, 255, 0.065);

@@ -3,7 +3,7 @@ import net from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { loopback, reachable } from "./host.js";
+import { loopback, reachable } from "./local.js";
 
 export function hasDevScript(pkg) {
   const scripts = pkg?.scripts;

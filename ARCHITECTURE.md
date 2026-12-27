@@ -15,18 +15,33 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | File | Role |
 | --- | --- |
 | `cli.js` | Package entry. `serve` imports `src/server.js` in place when the dependencies resolve (npx, global install, checkout). A bare copy, such as a plugin clone, and the installer commands use a runtime: `~/.midas/runtime/<hash>`, a copy of the runtime files with production dependencies installed from the lockfile, scripts disabled. |
-| `src/setup.js` | Installer: merges the MCP entry and the skill into each agent's user (or `--project`) configuration, `doctor`, `update`, `uninstall`, and runtime cleanup. Refuses symlinks and foreign entries, writes atomically. |
-| `src/server.js` | MCP server: instructions, tools, single-frontend monorepo auto-detect, live port auto-attach, `undoStack`, `recovering` state, one session, one host and one queue. |
-| `src/host.js` | Static server and reverse proxy. Validates `Host` and `Origin` on HTTP, SSE, and WebSocket upgrades, serves pre-gzipped `/__midas/overlay.js` and scripts (`ETag`/`304`), `/__midas/events` (authenticated SSE emitting `css`/`page` rev bumps), adapts CSP headers (propagating script nonces) and cookies, injects the overlay into full HTML documents, passively sniffs RFC 6455 HMR WebSocket frames (`createHmrSniffer`), falls back cleanly via `ensureFresh` when HMR is silent, waits for restarting upstreams (`waitForUpstream`), ignores runtime/cache/generated/temp files at any depth in `fs.watch`, verifies file mtime & SHA-256 content changes before emitting reloads, and debounces `rev` bumps. |
+| `src/setup.js` | Installer: merges the MCP entry and the skill into each agent's user (or `--project`) configuration, `doctor`, `update` and `uninstall`. Refuses symlinks and foreign entries, writes atomically. |
+| `src/mcp-entry.js` | Recognizes the MCP entries that run Midas, and removes hand-written TOML ones. |
+| `src/runtimes.js` | Registry of installed configs and cleanup of unused runtimes. |
+| `src/server.js` | MCP server: instructions, tools, `undoStack`, `recovering` state, one session, one host and one queue. |
+| `src/detect.js` | Decides how to show a project: single-frontend monorepo auto-detect, live port auto-attach, and the startup blueprint when nothing runs. |
+| `src/host.js` | The one local origin. Validates `Host` and `Origin`, serves pre-gzipped `/__midas/overlay.js` and scripts (`ETag`/`304`), `/__midas/events` and `/__midas/transcribe`, and hands the rest to the queue, the proxy or the static server. |
+| `src/proxy.js` | Reverse proxy for HTTP and WebSocket upgrades: injects the overlay into HTML, keeps redirects local, and reports failed responses. |
+| `src/headers.js` | Adapts CSP headers (propagating script nonces) and cookies to the local origin. |
+| `src/inject.js` | Adds the scripts to full HTML documents, whole or while they stream. |
+| `src/hmr.js` | Passively reads RFC 6455 HMR WebSocket frames (`createHmrSniffer`) to know when HMR delivered an update. |
+| `src/reload.js` | Live reload: `fs.watch` without runtime, cache, generated and temp files, content checks (mtime and SHA-256), `css`/`page` revisions over SSE, and `ensureFresh` when HMR stays silent. |
+| `src/static.js` | Static file server for plain HTML folders. |
+| `src/local.js` | Loopback URLs, reachability (`waitForUpstream`), token comparison and opening the browser. |
 | `src/runner.js` | Stack-agnostic dev server launcher: detects PM and `dev`/`start`/`start:dev`/`serve` scripts (or runs an explicit `command`), bypasses `npm-cli.js` cold boot when safe, probes already-running local ports in parallel (`probeLocalWebServer`), polls readiness at 40ms, parses local URLs from ANSI-stripped output, aborts cleanly, and kills the full process tree on close. |
 | `src/instrument.js` | Adds `data-midas-source="file:line:col"` to static HTML/HTM elements in the preview only, skipping comments and raw-text elements (`<title>`, `<xmp>`, `<noscript>`, `<script>`, `<style>`, `<textarea>`). |
 | `src/queue.js` | Validates browser messages with Zod (including optional `selection.region`, `undo` action, and per-record key limits on `styles` and `variables`), tracks live agent listening state (`waiting`/`busy`/`idle`), `undoId`, and `recovering`, and holds up to 100 jobs. |
-| `src/review.js` | Review page for the draft or temporary branch on its own loopback port and unguessable path. Requires its exact `Host` and `Origin`, refuses framing, and arms the button only after the tab has been visible for a moment. |
+| `src/review.js` | Server of the review page for the draft or temporary branch, on its own loopback port and unguessable path. Requires its exact `Host` and `Origin` and refuses framing. |
+| `src/review-page.js` | Text, styles, script and markup of that page. Arms the button only after the tab has been visible for a moment. |
 | `src/early.js` | Classic script injected at the start of `<head>`. Records errors until the inspector loads. |
 | `src/wait.js` | Longest wait each client allows. |
 | `src/diagnostics.js` | Collects up to 50 distinct problems from the page, HTTP responses and the dev server, and delivers each one to the agent once. Drops URL query strings. |
-| `src/draft.js` | Working copy under `.midas-drafts/` (ignoring build/cache dirs including `.astro` and `.angular`) with parallel async copy (`createDraftAsync`), background trash cleanup, a PID-aware lockfile, persisted baselines, atomic writes, bounded unified `diff()`, reviewed conflict-checked batch apply, and `snapshot()`/`restore()` for cancelled/undone requests. |
+| `src/draft.js` | Working copy under `.midas-drafts/`: resumes or creates it, keeps its baseline, and offers review, `diff()`, `snapshot()`/`restore()`, apply and discard. |
+| `src/project.js` | Which project files belong in a draft (no build, cache or secret files), and the parallel copy and scan. |
+| `src/apply.js` | Writes a reviewed draft in one conflict-checked batch, with rollback. |
 | `src/branch.js` | Temporary git branch isolation (`midas/preview-*`) for proxy mode on git repo roots: keeps the original branch untouched until incorporation or apply, and preserves unapplied edits on close while restoring the original branch. |
+| `src/workdir.js` | The `.midas-drafts/` folder shared by drafts and branches: PID-aware lock, and restoring files with a backup in `cancelled/`. |
+| `src/files.js`, `src/diff.js` | Hashing, atomic writes and secret file names; bounded unified diffs. |
 | `src/transcribe.js` | Zero-dep local offline Whisper CLI bridge (`whisper-cli`, `whisper-cpp`, `whisper`, or `faster_whisper`) for `/__midas/transcribe` fallback. |
 | `src/inspector/` | Overlay source, bundled into `src/overlay.js` by `npm run inspector`. |
 

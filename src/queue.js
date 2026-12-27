@@ -1,17 +1,11 @@
-import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { sameToken } from "./local.js";
 const text = z.string().max(240),
   pair = z.tuple([z.number(), z.number()]);
 const maxRecord = (limit) =>
   z.record(text, text).refine((r) => Object.keys(r).length <= limit, {
     message: "Too many entries (max " + limit + ")",
   });
-function sameToken(header, token) {
-  if (typeof header !== "string") return false;
-  const a = Buffer.from(header);
-  const b = Buffer.from("Bearer " + token);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 const sendJson = (res, status, data, extraHeaders = {}) =>
   res
     .writeHead(status, {

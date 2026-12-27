@@ -4,20 +4,18 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { Queue } from "./queue.js";
-import { createDraftAsync, omittedFiles } from "./draft.js";
+import { createDraft } from "./draft.js";
+import { omittedFiles } from "./project.js";
 import { createBranchDraft } from "./branch.js";
 import { Diagnostics } from "./diagnostics.js";
 import { createReview } from "./review.js";
 import { maxWait, waitSeconds } from "./wait.js";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import {
-  createHost,
-  isServerTemplate,
-  loopback,
-  openBrowser,
-  reachable,
-} from "./host.js";
-import { hasDevScript, probeLocalWebServer, startDevServer } from "./runner.js";
+import { statSync } from "node:fs";
+import { createHost } from "./host.js";
+import { loopback, openBrowser, reachable } from "./local.js";
+import { detectTarget } from "./detect.js";
+import { isServerTemplate } from "./reload.js";
+import { startDevServer } from "./runner.js";
 import pkg from "../package.json" with { type: "json" };
 // Agents without the Midas skill operate from these instructions and the tool descriptions.
 const instructions = `Midas lets the user point at exactly what they mean in their running web app and ask for changes there, without switching between the screen and the chat. You get each request with its context.
@@ -95,98 +93,6 @@ async function close() {
     if (closing === run) closing = null;
   }
 }
-// Managed draft when a dev/start script or explicit command exists; static for plain HTML folders.
-function detectMode(root, command) {
-  if (command) return { mode: "managed" };
-  let pkg = {};
-  try {
-    pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-  } catch {}
-  const script = hasDevScript(pkg);
-  if (script) return { mode: "managed", script };
-  if (
-    existsSync(resolve(root, "index.html")) ||
-    existsSync(resolve(root, "index.htm"))
-  )
-    return { mode: "static" };
-}
-// Auto-picks a single frontend subfolder in common monorepo layouts.
-const webSubfolderCandidates = [
-  "web",
-  "frontend",
-  "client",
-  "app",
-  "apps/web",
-  "packages/web",
-  "apps/frontend",
-  "packages/frontend",
-  "ui",
-  "site",
-  "portal",
-  "dashboard",
-];
-function listWebSubfolders(root) {
-  const hits = [];
-  for (const rel of webSubfolderCandidates) {
-    const sub = resolve(root, rel);
-    if (!statSync(sub, { throwIfNoEntry: false })?.isDirectory()) continue;
-    const found = detectMode(sub, undefined);
-    if (found) hits.push({ rel, root: sub, ...found });
-  }
-  return hits;
-}
-function detectWebSubfolder(root) {
-  const hits = listWebSubfolders(root);
-  return hits.length === 1 ? hits[0] : null;
-}
-const manifestFiles = [
-  "docker-compose.yml",
-  "docker-compose.yaml",
-  "compose.yml",
-  "compose.yaml",
-  "package.json",
-  "composer.json",
-  "Gemfile",
-  "pyproject.toml",
-  "manage.py",
-  "go.mod",
-  "Cargo.toml",
-  "Makefile",
-];
-function missingEnvHint(dir) {
-  if (existsSync(resolve(dir, ".env"))) return null;
-  for (const ex of [".env.example", ".env.sample"]) {
-    if (existsSync(resolve(dir, ex))) return ex + " (no .env)";
-  }
-  return null;
-}
-function inspectProjectHints(root) {
-  const hints = [];
-  for (const f of manifestFiles) {
-    if (existsSync(resolve(root, f))) hints.push(f);
-  }
-  const hasManifest = hints.length > 0;
-  if (
-    hints.includes("package.json") &&
-    !existsSync(resolve(root, "node_modules"))
-  )
-    hints.push("missing node_modules");
-  const rootEnv = missingEnvHint(root);
-  if (rootEnv) hints.push(rootEnv);
-  const subs = listWebSubfolders(root);
-  for (const sub of subs) {
-    const parts = [sub.mode + (sub.script ? ":" + sub.script : "")];
-    if (
-      existsSync(resolve(sub.root, "package.json")) &&
-      !existsSync(resolve(sub.root, "node_modules"))
-    )
-      parts.push("missing node_modules");
-    const subEnv = missingEnvHint(sub.root);
-    if (subEnv) parts.push(subEnv);
-    hints.push(sub.rel + " (" + parts.join(", ") + ")");
-  }
-  return { hasManifest: hasManifest || subs.length > 0, hints };
-}
 // A cancelled request's edits must not outlive it, whoever notices first.
 // keep: the agent may not know yet and still be editing.
 function undoCancelled(keep = false) {
@@ -198,16 +104,46 @@ function undoCancelled(keep = false) {
   queue.draft = draft.review(true).files.length;
   return undone;
 }
+// The panel's Undo: only the most recent finished edit, back to how the draft was before it.
+function undoFinished(id) {
+  if (!session?.draft)
+    throw Error("Nothing to undo: edits go directly to the project.");
+  const { queue } = session;
+  assertIdle(queue);
+  const top = session.undoStack.at(-1);
+  if (!top || top.id !== id)
+    throw Error("Only the most recent finished edit can be undone.");
+  const { kept } = session.draft.restore(top.before);
+  session.undoStack.pop();
+  queue.draft = session.draft.review(true).files.length;
+  queue.undoId = session.undoStack.at(-1)?.id ?? null;
+  const job = queue.jobs.get(id);
+  if (job) {
+    job.status = "undone";
+    job.feedback = kept.length
+      ? "Partially undone (kept: " + slash(kept).join(", ") + ")"
+      : "";
+  }
+  session.bumpRev?.("page", true);
+}
 const working = (queue) =>
   [...queue.jobs.values()].some((j) => j.status === "active");
-// Shared by apply_design and the review page the user opens from the panel.
-function applyDraft({ queue, draft }, revision) {
-  // Queued requests have not touched the draft yet, so they do not block.
+function assertIdle(queue) {
   if (working(queue))
     throw Object.assign(
       Error("Finish pending edits first: a request is still in progress."),
       { code: "busy" },
     );
+}
+function draftEmptied(queue) {
+  queue.draft = 0;
+  queue.undoId = null;
+  if (session) session.undoStack = [];
+}
+// Shared by apply_design and the review page the user opens from the panel.
+function applyDraft({ queue, draft }, revision) {
+  // Queued requests have not touched the draft yet, so they do not block.
+  assertIdle(queue);
   undoCancelled(true);
   let applied;
   try {
@@ -216,10 +152,67 @@ function applyDraft({ queue, draft }, revision) {
     if (e.applied) queue.draft = draft.review(true).files.length;
     throw e;
   }
-  queue.draft = 0;
-  if (session) session.undoStack = [];
-  queue.undoId = null;
+  draftEmptied(queue);
   return slash(applied);
+}
+// What the review page can do with the draft.
+const reviewActions = (draft, queue) => ({
+  read: () => {
+    undoCancelled(true);
+    const plan = draft.review();
+    const { files, deleted, added, revision } = plan;
+    return {
+      files: slash(files),
+      deleted: slash(deleted),
+      added: slash(added),
+      busy: working(queue),
+      revision,
+      diff: draft.diff(1 << 20, plan),
+      ...(draft.isBranch && {
+        branch: draft.branch,
+        baseBranch: draft.baseBranch,
+      }),
+    };
+  },
+  apply: (revision) => {
+    const applied = applyDraft(session, revision);
+    session.appliedByUser = [
+      ...new Set([...(session.appliedByUser ?? []), ...applied]),
+    ];
+    return applied;
+  },
+  discard: (revision) => {
+    assertIdle(queue);
+    undoCancelled(true);
+    const { discarded } = draft.discard(revision);
+    draftEmptied(queue);
+    const list = slash(discarded);
+    session.discardedByUser = [
+      ...new Set([...(session.discardedByUser ?? []), ...list]),
+    ];
+    session.bumpRev?.("page", true);
+    return list;
+  },
+});
+// A page that breaks right after an edit is news for the agent now, not at the next request.
+function watchBreakage(opened) {
+  const { diagnostics, queue } = opened;
+  diagnostics.onNew = () => {
+    if (Date.now() - opened.finishedAt > 10000 || !opened.finishedAt) return;
+    clearTimeout(opened.breaking);
+    opened.breaking = setTimeout(() => {
+      opened.broke = diagnostics.seq > diagnostics.delivered;
+      if (opened.broke) {
+        queue.recovering = true;
+        clearTimeout(opened.recoveringTimer);
+        opened.recoveringTimer = setTimeout(() => {
+          queue.recovering = false;
+        }, 30000);
+        opened.recoveringTimer.unref?.();
+        queue.wake();
+      }
+    }, 500);
+  };
 }
 const readOnly = { readOnlyHint: true };
 // Where things really are, for work that reaches beyond the preview copy.
@@ -338,56 +331,10 @@ tool(
           queue = new Queue(),
           diagnostics = new Diagnostics();
         queue.onProblem = (kind, text) => diagnostics.add(kind, text);
-        queue.onUndo = (id) => {
-          if (!session?.draft)
-            throw Error("Nothing to undo: edits go directly to the project.");
-          if (working(queue))
-            throw Error(
-              "Finish pending edits first: a request is still in progress.",
-            );
-          const top = session.undoStack.at(-1);
-          if (!top || top.id !== id)
-            throw Error("Only the most recent finished edit can be undone.");
-          const { kept } = session.draft.restore(top.before);
-          session.undoStack.pop();
-          queue.draft = session.draft.review(true).files.length;
-          queue.undoId = session.undoStack.at(-1)?.id ?? null;
-          const job = queue.jobs.get(id);
-          if (job) {
-            job.status = "undone";
-            job.feedback = kept.length
-              ? "Partially undone (kept: " + slash(kept).join(", ") + ")"
-              : "";
-          }
-          session.bumpRev?.("page", true);
-        };
-        let effectiveRoot = root;
-        let detected = upstream ? { mode: "proxy" } : detectMode(root, command);
-        if (!detected) {
-          const sub = detectWebSubfolder(root);
-          if (sub) {
-            effectiveRoot = sub.root;
-            detected = { mode: sub.mode, script: sub.script };
-          } else {
-            const { hasManifest, hints } = inspectProjectHints(root);
-            const live = hasManifest ? await probeLocalWebServer() : null;
-            if (live) {
-              upstream = live;
-              detected = { mode: "proxy" };
-            } else {
-              throw Error(
-                "Midas cannot serve " +
-                  root +
-                  " directly (no dev/start script or index.html found)." +
-                  (hints.length
-                    ? " Startup blueprint: " + hints.join(", ") + "."
-                    : "") +
-                  " Launch parallel lightweight-model micro-subagents (flash_lite/flash/haiku) in ONE turn: one for containers/Docker/backend and one for .env/deps/frontend dev server, then call open_design with the local url once it answers.",
-              );
-            }
-          }
-        }
-        const { mode, script } = detected;
+        queue.onUndo = undoFinished;
+        const found = await detectTarget(root, { command, upstream });
+        const { mode, script, root: effectiveRoot } = found;
+        upstream = found.upstream;
         if (upstream && !(await reachable(upstream)))
           throw Error(
             "Nothing answers at " +
@@ -396,8 +343,10 @@ tool(
           );
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
-        if (mode !== "proxy") draft = await createDraftAsync(effectiveRoot);
-        else if (mode === "proxy") draft = createBranchDraft(effectiveRoot);
+        draft =
+          mode === "proxy"
+            ? createBranchDraft(effectiveRoot)
+            : await createDraft(effectiveRoot);
         const pending = draft?.resumed ? draft.review().files : [];
         for (const j of unfinished.get(root) ?? []) queue.jobs.set(j.id, j);
         queue.draft = draft ? pending.length : null;
@@ -409,52 +358,7 @@ tool(
           throw Error("Design mode was closed while opening.");
         let proxyUpstream = upstream;
         const reviewPromise = draft
-          ? createReview({
-              read: () => {
-                undoCancelled(true);
-                const plan = draft.review();
-                const { files, deleted, added, revision } = plan;
-                return {
-                  files: slash(files),
-                  deleted: slash(deleted),
-                  added: slash(added),
-                  busy: working(queue),
-                  revision,
-                  diff: draft.diff(1 << 20, plan),
-                  ...(draft.isBranch && {
-                    branch: draft.branch,
-                    baseBranch: draft.baseBranch,
-                  }),
-                };
-              },
-              apply: (revision) => {
-                const applied = applyDraft(session, revision);
-                session.appliedByUser = [
-                  ...new Set([...(session.appliedByUser ?? []), ...applied]),
-                ];
-                return applied;
-              },
-              discard: (revision) => {
-                if (working(queue))
-                  throw Object.assign(
-                    Error(
-                      "Finish pending edits first: a request is still in progress.",
-                    ),
-                    { code: "busy" },
-                  );
-                undoCancelled(true);
-                const { discarded } = draft.discard(revision);
-                queue.draft = 0;
-                if (session) session.undoStack = [];
-                queue.undoId = null;
-                const list = slash(discarded);
-                session.discardedByUser = [
-                  ...new Set([...(session.discardedByUser ?? []), ...list]),
-                ];
-                session.bumpRev?.("page", true);
-                return list;
-              },
-            }).then((r) => (review = r))
+          ? createReview(reviewActions(draft, queue)).then((r) => (review = r))
           : Promise.resolve(null);
         const runnerPromise =
           mode === "managed"
@@ -510,25 +414,7 @@ tool(
           undoStack: [],
         };
         unfinished.delete(root);
-        const opened = session;
-        // A page that breaks right after an edit is news for the agent now, not at the next request.
-        diagnostics.onNew = () => {
-          if (Date.now() - opened.finishedAt > 10000 || !opened.finishedAt)
-            return;
-          clearTimeout(opened.breaking);
-          opened.breaking = setTimeout(() => {
-            opened.broke = diagnostics.seq > diagnostics.delivered;
-            if (opened.broke) {
-              queue.recovering = true;
-              clearTimeout(opened.recoveringTimer);
-              opened.recoveringTimer = setTimeout(() => {
-                queue.recovering = false;
-              }, 30000);
-              opened.recoveringTimer.unref?.();
-              queue.wake();
-            }
-          }, 500);
-        };
+        watchBreakage(session);
         const targetUrl = url + "#midas=" + token;
         if (browser) openBrowser(targetUrl);
         return {
