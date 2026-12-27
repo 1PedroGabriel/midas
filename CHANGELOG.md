@@ -6,19 +6,18 @@ All notable changes to Midas are listed here. Versions follow [semantic versioni
 
 ### Added
 
-- `/midas vision` (`open_design({ vision: true })` and `npx -y midas-ui vision` CLI): downloads local MediaPipe Face Landmarker models on demand into `~/.midas/models/gaze/` and opens the Vision adaptation & live test studio (`/__midas/vision`).
-- **2-stage decoupled pupil-only + VOR head-cancellation** eye tracking (`src/gaze-math.js`, `version: 6`, `FEATURE_DIM = 20`, `PUPIL_DIM = 14`): Stage 1 learns VOR head-cancellation (`dp ≈ C·dh`) strictly from fixation head-movement samples (inherited from bare eyes into glasses), and Stage 2 maps **exclusively pupil/blendshape/eye-patch channels** to screen (head pose can never cheat as a pointer). Includes corner-anchored vertical reference, quadratic-only pupil terms (removed exploding cubics), **post-anti-glare eye-patch centroid features** (`px`, `py` in `src/gaze-preprocess.js`), `width²` eye weighting, Huber-IRLS Ridge Regression, **paired bare → glasses Prior-Regularized Ridge transfer learning** (`W_glasses = W_clean + ΔW`) with dual `bare`/`glasses` profiles switchable via the **Glasses** toggle, fixed normalized-coordinate `OneEuroFilter` smoothing in `src/inspector/gaze.js`, **9-point stationary-dwell auto-calibration** (zero clicking, zero pursuit lag) and **~25s Pro paired (bare + glasses)** training in `/midas vision`, and drift detection warnings in the inspector bar.
-- Voice dictation (`#mic`) and push-to-talk (`Alt+V`, freezing the gazed target when eye tracking is active) with a **1.2s review window** (`Esc` cancels before sending) and optional local offline Whisper CLI fallback (`src/transcribe.js` / `/__midas/transcribe`).
+- Voice dictation (`#mic`) and push-to-talk (`Alt+V`) with a **1.2s review window** (`Esc` cancels before sending) and optional local offline Whisper CLI fallback (`src/transcribe.js` / `/__midas/transcribe`).
 - **1-click Undo** per finished edit (`undoStack` + `undo` action on `/__midas`), green post-edit element flash (`.flash`), visible auto-recovery banner (`#recovering`) when a page breaks right after an edit, and **empty-space region selection** (`selection.region`) in Crop mode (`Alt+R`).
 
 ### Changed
 
 - Zero-friction, parallelized `/midas` startup (`src/server.js`, `src/draft.js`, `src/runner.js`, `skills/midas/SKILL.md`): `open_design` runs first, auto-attaches already-running local web servers (`probeLocalWebServer`), auto-detects single frontend subfolders in common monorepos (`web`, `frontend`, `client`, `app`, `apps/web`, `packages/web`), supports `start:dev`/`serve` scripts, bypasses `npm-cli.js` cold boot when safe, runs `createHost`/`createReview` in parallel, skips per-file `realpathNative` unless case-colliding, moves stale drafts to background async trash, and launches parallel fast-model micro-subagents when services are stopped.
-- Cleaner minimalist inspector UI with progressive disclosure (`Styles` collapsed by default, `340px`/`420px` panel widths, borderless activity feed, hover-reveal grip, and subtle header/composer controls for Vision and voice).
+- Cleaner minimalist inspector UI with progressive disclosure (`Styles` collapsed by default, `340px`/`420px` panel widths, borderless activity feed, hover-reveal grip, and subtle composer mic control).
 
 ### Fixed
 
-- Passive RFC 6455 HMR WebSocket frame sniffing (`createHmrSniffer`) and `ensureFresh` fallback reload when HMR stays silent (e.g., Docker/WSL bind mounts), `waitForUpstream` readiness wait before reloading restarting servers, browser reload circuit-breaker (`#reloadGuard`, pauses after 3+ reloads in 6s), always-sent `X-Midas-Rev` baseline, and dot-directory/temp-file filtering in `shouldIgnoreWatch` to prevent reload loops.
+- Eliminated phantom random reloads: `shouldIgnoreWatch` now ignores runtime/cache/generated/temp files and `bootstrap/cache` at any depth plus empty watch filenames, `flushWatch` verifies file `mtimeMs` and SHA-256 content changes before emitting reloads, and the browser reload circuit-breaker (`#reloadGuard`) pauses after 2+ reloads in 12s.
+- Passive RFC 6455 HMR WebSocket frame sniffing (`createHmrSniffer`), `ensureFresh` fallback reload when HMR stays silent, `waitForUpstream` readiness wait before reloading restarting servers, and always-sent `X-Midas-Rev` baseline.
 - Windows `EBUSY` race in `killTree()` by waiting for the child process exit after `taskkill`.
 
 ## 0.3.0

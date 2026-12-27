@@ -46,7 +46,6 @@ From a local checkout or extracted ZIP, run `node cli.js install <agent>` instea
 | `npx -y midas-ui update [agents]` | Refresh the runtime, MCP entry and skill |
 | `npx -y midas-ui doctor [agents]` | Check the configuration without changing it |
 | `npx -y midas-ui uninstall [agents]` | Remove the MCP entry and skill |
-| `npx -y midas-ui vision` | Download local eye-tracking models and open the Vision adaptation & live test studio |
 | `--project` | Write workspace configuration in the current folder instead |
 
 The installer keeps a versioned copy of Midas under `~/.midas/runtime` so agent configs survive npm cache cleanup. Copies no config uses any more are deleted after 7 days.
@@ -98,7 +97,6 @@ The repository also carries a Cursor plugin manifest (`.cursor-plugin/`). To ins
 | Claude Code, Antigravity | `/midas`, or ask in chat |
 | Codex | Choose `$midas` from skills, or ask in chat |
 | Cursor | Pick `midas` in the slash menu, or ask in chat |
-| Vision mode | `/midas vision` in your agent (or `npx -y midas-ui vision`) to adapt free-head eye tracking and test gaze + voice |
 
 ### Workflow A — Managed drafts (default for HTML folders and projects with a `dev`/`start`/`start:dev`/`serve` script)
 
@@ -125,7 +123,7 @@ If your dev server is already running (or uses a custom setup outside Midas):
 2. Choose a mode: **Inspect** (`Alt+I`, default) to pick elements, **Crop** (`Alt+R`) to drag a region (selects elements inside — or drags over empty space to target `Area W×H` with relative container coordinates so you can ask for new UI right where nothing exists yet), or **Browse** (`Alt+N`) to interact with the app normally.
 3. Select a target: click an element, `Shift+click` to add or remove, `Alt+click` for the exact child (such as an SVG path), `Alt+S` for the focused element, or `Alt+↑`/`Alt+↓` for parent and first child. Leave nothing selected to target the whole page.
 4. *(Optional)* Open the collapsible **Styles** drawer to preview CSS live in the panel, set **Scope** (`This item only` or `All matching`), compare **Show before** / **Show after**, or **Undo** / **Redo**.
-5. Describe what should change (by typing, clicking the `#mic` button to dictate, or holding `Alt+V` for push-to-talk with a 1.2s review window where `Esc` cancels before sending; leave the box blank to apply only your previewed CSS) and click **Send to agent** (`Ctrl/Cmd+Enter`). To enable local free-head eye tracking (with ~15s continuous training, automatic glasses anti-glare preprocessing, and drift alerts), run `/midas vision` or click the eye icon in the header.
+5. Describe what should change (by typing, clicking the `#mic` button to dictate, or holding `Alt+V` for push-to-talk with a 1.2s review window where `Esc` cancels before sending; leave the box blank to apply only your previewed CSS) and click **Send to agent** (`Ctrl/Cmd+Enter`).
 6. Follow progress in the panel (**Queued** → **In progress** → **Done** / **Failed** / **Undone**). When a request finishes, Midas flashes a green highlight over the edited element, keeps a 1-click **Undo** button on the latest finished edit (in draft/branch mode), and shows an automatic recovery banner (**Issue detected — agent is fixing…**) if an edit breaks the page. You can **Cancel** an open request or **Clear finished** ones.
 7. When you are done, tell the agent **"Close Midas."**
 
@@ -135,7 +133,7 @@ If your dev server is already running (or uses a custom setup outside Midas):
 - **Strict CSP in proxy mode:** Midas automatically adapts Content Security Policy headers on its local proxy (propagating script nonces to its injected scripts and dropping `upgrade-insecure-requests`). If a page still blocks an inline style or script, check the browser console for the violated directive.
 - **Agent stopped listening:** the agent listens until you interrupt it (for example with `Esc`) or close it. If a request stays unclaimed for 15 seconds, the panel warns you; any message in the same conversation resumes it, and queued requests remain.
 - **`Scope: All matching` applies to one selection only:** it requires a detected `source` coordinate (static HTML or framework dev metadata). When none is present, the panel shows a notice and scopes to the current selection.
-- **Auto-reload paused:** if a server triggers 3+ reloads within 6 seconds, Midas pauses auto-reload and shows a manual **Reload** button so the tab never gets stuck in a loop.
+- **Auto-reload paused:** if a server triggers 2+ reloads within 12 seconds, Midas pauses auto-reload and shows a manual **Reload** button so the tab never gets stuck in a loop.
 - **Config or launch issues:** run `npx -y midas-ui doctor` and include its output in a [bug report](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Set `DEBUG=midas` for stack traces.
 
 ## How it works
@@ -159,8 +157,7 @@ Changes update live without pressing F5: Midas preserves native HMR, passively i
 | Alt+click | Select the exact element under the pointer, such as an icon path |
 | Alt+S | Select the focused element (Tab to it first); press again to return focus to the page |
 | Alt+↑ / Alt+↓ | Select the parent / the first child |
-| Alt+V | Hold for push-to-talk voice (freezes gazed target when eye tracking is active); 1.2s review window before sending (`Esc` cancels) |
-| Alt+G | Select the element under your gaze when eye tracking is active |
+| Alt+V | Hold for push-to-talk voice; 1.2s review window before sending (`Esc` cancels) |
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo / redo previewed CSS (with focus on the page) |
 | Ctrl/Cmd+Enter | Send the request (from the panel) |
 | Esc | Cancel pending voice auto-send, cancel a crop, or clear the selection/region |
@@ -197,7 +194,7 @@ If you already work inside one of the built-in tools, it may be all you need. Mi
 
 **Which frameworks work?** Any web app with a local dev server: React, Vue, Svelte, Angular, Next.js, Nuxt, Astro, Remix, Rails, Django, Laravel and others. A plain folder with `index.html` needs no server at all. Midas adds no dependency and no code to your app.
 
-**Does it send my code or data anywhere?** No. There is no telemetry, account or hosted service. The only network access is npm downloading the package and its dependencies — and, only if you enable **Vision** (`/midas vision` or the eye icon), downloading official MediaPipe Face Landmarker assets into `~/.midas/models/gaze/`. After that everything runs locally on your machine (camera and microphone never leave your device). Your agent sends what it reads to its own model provider, as it does for any other edit.
+**Does it send my code or data anywhere?** No. There is no telemetry, account or hosted service. The only network access is npm downloading the package and its dependencies; after that Midas works offline (voice dictation uses your browser's speech API or an optional local Whisper CLI). Your agent sends what it reads to its own model provider, as it does for any other edit.
 
 **Does Midas burn tokens while idle?** No tokens are consumed while waiting inside `wait_for_request` (the 20s keepalives are MCP `notifications/progress` events, not model turns). In installed Claude Code, Codex and Antigravity, `wait_for_request` stays open up to 30 minutes before returning `idle` for one short renewal turn (25–150s in unknown/uninstalled clients). Tell the agent to close Midas when stepping away for hours.
 

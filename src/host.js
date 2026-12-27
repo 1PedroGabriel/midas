@@ -14,27 +14,11 @@ import { isUtf8 } from "node:buffer";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { basename, resolve, sep, extname, relative } from "node:path";
 import { instrumentHtml } from "./instrument.js";
-import {
-  gazeStatus,
-  ensureGazeModels,
-  readGazeAsset,
-  readGazeProfile,
-  writeGazeProfile,
-  deleteGazeProfile,
-} from "./gaze-models.js";
 import { createTranscriber } from "./transcribe.js";
-import { renderVisionPage } from "./vision.js";
 
 const overlayPath = "/__midas/overlay.js";
 const earlyPath = "/__midas/early.js";
 const eventsPath = "/__midas/events";
-const gazeStatusPath = "/__midas/gaze/status";
-const gazeSetupPath = "/__midas/gaze/setup";
-const gazeProfilePath = "/__midas/gaze/profile";
-const gazeMathPath = "/__midas/gaze/math.js";
-const gazePreprocessPath = "/__midas/gaze/preprocess.js";
-const gazeAssetsPrefix = "/__midas/gaze/assets/";
-const visionPath = "/__midas/vision";
 const transcribePath = "/__midas/transcribe";
 const scriptCache = new Map();
 const ignoredWatchDirs = new Set([
@@ -55,16 +39,28 @@ const ignoredWatchDirs = new Set([
   "__pycache__",
   ".venv",
   "venv",
-]);
-const ignoredWatchRootDirs = new Set([
   "dist",
   "coverage",
   "build",
   "out",
   "storage",
+  "sessions",
   "tmp",
+  "temp",
   "logs",
   "var",
+]);
+const ignoredWatchFileNames = new Set([
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "composer.lock",
+  "cargo.lock",
+  "poetry.lock",
+  ".ds_store",
+  "thumbs.db",
 ]);
 // Server-rendered template/backend files that JS HMR bundlers do not hot-reload.
 export const isServerTemplate = (file) =>
@@ -72,17 +68,19 @@ export const isServerTemplate = (file) =>
     String(file || ""),
   );
 const shouldIgnoreWatch = (filename) => {
-  if (!filename) return false;
+  if (!filename) return true;
   const parts = String(filename).split(/[\\/]/).filter(Boolean);
   if (!parts.length) return true;
-  if (ignoredWatchRootDirs.has(parts[0])) return true;
-  if (parts[0] === "bootstrap" && parts[1] === "cache") return true;
   if (parts.slice(0, -1).some((p) => p.startsWith(".") && p !== ".well-known"))
     return true;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (parts[i] === "bootstrap" && parts[i + 1] === "cache") return true;
+  }
   const base = parts.at(-1);
-  // Written by the running app: reloading for them would make it write again.
+  if (ignoredWatchFileNames.has(base.toLowerCase())) return true;
+  // Written by the running app or tooling: reloading for them causes phantom loops.
   if (
-    /\.(log|db|sqlite3?|tmp|pid|lock|cache|tsbuildinfo|swp|swo|pyc|pyo|bak|orig)$|-(wal|shm|journal)$|\.hot-update\.(?:js|mjs|json)$|\.timestamp-\d+/i.test(
+    /\.(log|db|sqlite3?|tmp|pid|lock|cache|tsbuildinfo|swp|swo|pyc|pyo|bak|orig|sql|map)$|\.(?:d\.ts)$|\.gen\.[^.]+$|-(wal|shm|journal)$|\.hot-update\.(?:js|mjs|json)$|\.timestamp-\d+/i.test(
       base,
     ) ||
     base.endsWith("~")
@@ -165,7 +163,6 @@ function adaptCspPolicy(policy) {
     if (/^script-src(?:-elem)?\b/i.test(d)) {
       hasScript = true;
       if (!nonce) d = allow(d, ["'self'"]);
-      if (/^script-src\b/i.test(d)) d = allow(d, ["'wasm-unsafe-eval'"]);
     } else if (/^connect-src\b/i.test(d)) {
       hasConnect = true;
       d = allow(d, ["'self'"]);
@@ -504,6 +501,8 @@ export async function createHost({
   const pendingWatch = new Set();
   const sseClients = new Set();
   const htmlCache = new Map();
+  const startedAt = Date.now();
+  const seenFiles = new Map();
   const suppressReload = () =>
     Boolean(upstream && (hmrSockets > 0 || sawUpgrade));
   const cancelHmrFallback = () => {
@@ -554,11 +553,27 @@ export async function createHost({
     clearTimeout(revTimer);
     revTimer = null;
     if (!pendingWatch.size) return false;
-    // Saving a file also reports its folder and any temp file already renamed away.
+    // Saving a file also reports its folder, untouched metadata touches, or identical rewrites.
     const names = [...pendingWatch].filter((name) => {
+      if (!name) return false;
       try {
-        return !name || fs.statSync(resolve(watchRoot, name)).isFile();
-      } catch {}
+        const abs = resolve(watchRoot, name);
+        const st = fs.statSync(abs, { throwIfNoEntry: false });
+        if (!st?.isFile()) return false;
+        if (st.mtimeMs < startedAt - 1000) return false;
+        const sig =
+          st.size <= 262144
+            ? createHash("sha256").update(fs.readFileSync(abs)).digest("hex")
+            : st.mtimeMs + ":" + st.size;
+        if (seenFiles.get(abs) === sig) return false;
+        seenFiles.delete(abs);
+        seenFiles.set(abs, sig);
+        if (seenFiles.size > 500)
+          seenFiles.delete(seenFiles.keys().next().value);
+        return true;
+      } catch {
+        return false;
+      }
     });
     pendingWatch.clear();
     // macOS can report those alone. A real deletion shows on the reload at finish_request.
@@ -620,13 +635,13 @@ export async function createHost({
   if (watchRoot)
     watcher = fs
       .watch(watchRoot, { recursive: true }, (_, filename) => {
-        if (shouldIgnoreWatch(filename)) return;
+        if (!filename || shouldIgnoreWatch(filename)) return;
         htmlCache.clear();
         // The app may store data in these. An agent's edit to one shows at finish_request.
         if (upstream && /\.(json|jsonl|ndjson|csv|txt)$/i.test(filename ?? ""))
           return;
         lastWatchAt = Date.now();
-        pendingWatch.add(filename ? String(filename) : "");
+        pendingWatch.add(String(filename));
         clearTimeout(revTimer);
         revTimer = setTimeout(flushWatch, 100);
         revTimer.unref?.();
@@ -657,8 +672,6 @@ export async function createHost({
   const scripts = {
     [overlayPath]: scriptEntry("./overlay.js"),
     [earlyPath]: scriptEntry("./early.js"),
-    [gazeMathPath]: scriptEntry("./gaze-math.js"),
-    [gazePreprocessPath]: scriptEntry("./gaze-preprocess.js"),
   };
   const proxyAgent = upstream
     ? new http.Agent({
@@ -699,162 +712,6 @@ export async function createHost({
             ...(useGz && { "Content-Encoding": "gzip" }),
           })
           .end(req.method === "HEAD" ? undefined : payload);
-      }
-      if (req.url === gazeProfilePath) {
-        if (req.method === "GET") {
-          if (
-            !allowedOrigin(req, false) ||
-            !sameToken(req.headers.authorization, token)
-          )
-            return res.writeHead(403).end("Forbidden");
-          return res
-            .writeHead(200, {
-              "Content-Type": "application/json; charset=utf-8",
-              "Cache-Control": "no-store",
-            })
-            .end(JSON.stringify({ profile: readGazeProfile() }));
-        }
-        if (req.method === "POST") {
-          if (
-            !allowedOrigin(req, true) ||
-            !sameToken(req.headers.authorization, token)
-          )
-            return res.writeHead(403).end("Forbidden");
-          const maxProfile = 512 * 1024;
-          const chunks = [];
-          let size = 0,
-            tooBig = false;
-          req.on("data", (c) => {
-            if (tooBig) return;
-            if ((size += c.length) > maxProfile) {
-              tooBig = true;
-              res
-                .writeHead(413, {
-                  "Content-Type": "application/json; charset=utf-8",
-                  Connection: "close",
-                })
-                .end(JSON.stringify({ error: "Profile payload too large" }));
-              res.once("finish", () => req.destroy());
-              return;
-            }
-            chunks.push(c);
-          });
-          req.on("end", () => {
-            if (tooBig || res.writableEnded) return;
-            try {
-              const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-              const saved = writeGazeProfile(data);
-              res
-                .writeHead(200, {
-                  "Content-Type": "application/json; charset=utf-8",
-                  "Cache-Control": "no-store",
-                })
-                .end(JSON.stringify(saved));
-            } catch (err) {
-              res
-                .writeHead(400, {
-                  "Content-Type": "application/json; charset=utf-8",
-                  "Cache-Control": "no-store",
-                })
-                .end(JSON.stringify({ error: String(err?.message || err) }));
-            }
-          });
-          return;
-        }
-        if (req.method === "DELETE") {
-          if (
-            !allowedOrigin(req, true) ||
-            !sameToken(req.headers.authorization, token)
-          )
-            return res.writeHead(403).end("Forbidden");
-          return res
-            .writeHead(200, {
-              "Content-Type": "application/json; charset=utf-8",
-              "Cache-Control": "no-store",
-            })
-            .end(JSON.stringify(deleteGazeProfile()));
-        }
-        return res.writeHead(405, { Allow: "GET, POST, DELETE" }).end();
-      }
-      if (req.url.split("?")[0] === visionPath) {
-        if (req.method !== "GET" && req.method !== "HEAD")
-          return res.writeHead(405, { Allow: "GET, HEAD" }).end();
-        const { html, nonce } = renderVisionPage({
-          hasApp: Boolean(upstream || root),
-          acceptLanguage: req.headers["accept-language"] || "",
-        });
-        const body = Buffer.from(html, "utf8");
-        return res
-          .writeHead(200, {
-            "Content-Type": "text/html; charset=utf-8",
-            "Content-Length": body.length,
-            "Cache-Control": "no-store",
-            "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}' 'self' 'wasm-unsafe-eval'; connect-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'`,
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
-          })
-          .end(req.method === "HEAD" ? undefined : body);
-      }
-      if (req.url === gazeStatusPath) {
-        if (req.method !== "GET")
-          return res.writeHead(405, { Allow: "GET" }).end();
-        if (
-          !allowedOrigin(req, false) ||
-          !sameToken(req.headers.authorization, token)
-        )
-          return res.writeHead(403).end("Forbidden");
-        return res
-          .writeHead(200, {
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "no-store",
-          })
-          .end(JSON.stringify(gazeStatus()));
-      }
-      if (req.url === gazeSetupPath) {
-        if (req.method !== "POST")
-          return res.writeHead(405, { Allow: "POST" }).end();
-        if (
-          !allowedOrigin(req, true) ||
-          !sameToken(req.headers.authorization, token)
-        )
-          return res.writeHead(403).end("Forbidden");
-        return ensureGazeModels()
-          .then((status) => {
-            if (!res.writableEnded)
-              res
-                .writeHead(200, {
-                  "Content-Type": "application/json; charset=utf-8",
-                  "Cache-Control": "no-store",
-                })
-                .end(JSON.stringify(status));
-          })
-          .catch((err) => {
-            if (!res.writableEnded)
-              res
-                .writeHead(502, {
-                  "Content-Type": "application/json; charset=utf-8",
-                  "Cache-Control": "no-store",
-                })
-                .end(JSON.stringify({ error: String(err?.message || err) }));
-          });
-      }
-      if (req.url.startsWith(gazeAssetsPrefix)) {
-        if (req.method !== "GET" && req.method !== "HEAD")
-          return res.writeHead(405, { Allow: "GET, HEAD" }).end();
-        const rel = req.url.slice(gazeAssetsPrefix.length).split("?")[0];
-        const asset = readGazeAsset(rel);
-        if (!asset) return res.writeHead(404).end("Not found");
-        const headers = {
-          "Content-Type": asset.type,
-          "Content-Length": asset.size,
-          "Cache-Control": "public, max-age=86400",
-        };
-        if (req.method === "HEAD") return res.writeHead(200, headers).end();
-        res.writeHead(200, headers);
-        const stream = fs.createReadStream(asset.path);
-        stream.on("error", () => res.destroy());
-        res.on("close", () => stream.destroy());
-        return stream.pipe(res);
       }
       if (req.url === transcribePath) {
         if (req.method !== "POST")

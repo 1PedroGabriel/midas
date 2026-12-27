@@ -388,10 +388,10 @@ export function connect($, token, onClosed, onJobs) {
       const raw = JSON.parse(sessionStorage.getItem("midas:reloads") || "[]");
       if (Array.isArray(raw))
         recent = raw.filter(
-          (ts) => typeof ts === "number" && now - ts < 6000,
+          (ts) => typeof ts === "number" && now - ts < 12000,
         );
     } catch {}
-    if (recent.length >= 3) {
+    if (recent.length >= 2) {
       reloading = false;
       showReloadGuard();
       return;

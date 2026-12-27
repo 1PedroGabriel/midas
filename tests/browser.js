@@ -890,8 +890,6 @@ try {
       "PASS keyboard selection, grouped undo, invalid reason, hover label, clear finished, idle state",
     );
   }
-  assert(await ui.locator("#gaze").isVisible(), "#gaze button should be visible");
-  assert(await ui.locator("#gazeBar").isHidden(), "#gazeBar should be hidden by default");
   const voicePage = await browser.newPage({
     viewport: { width: 1440, height: 900 },
     locale: "en-US",
@@ -958,7 +956,7 @@ try {
     const pttJob = await pttWait;
     assert.equal(pttJob.prompt, "Tighten hero spacing");
     await call("finish_request", { id: pttJob.id, feedback: "Voice applied" });
-    console.log("PASS gaze default visibility, #mic click dictation, Alt+V push-to-talk");
+    console.log("PASS #mic click dictation, Alt+V push-to-talk");
   } finally {
     await voicePage.evaluate(() => {
       window.SpeechRecognition = window.__origSpeechRec;
@@ -971,7 +969,6 @@ try {
   await ui.locator("#status").getByText("Closed").waitFor({ timeout: 10000 });
   assert(await ui.locator("#send").isDisabled());
   assert(await ui.locator("#mic").isDisabled());
-  assert(await ui.locator("#gaze").isDisabled());
   if (!process.env.MIDAS_PROJECT) {
     assert(await btn("notice").isVisible());
     assert.match(await btn("notice").textContent(), /Design mode ended/);

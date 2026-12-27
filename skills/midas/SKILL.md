@@ -9,8 +9,6 @@ Use the midas MCP tools in this conversation. The user stays on the screen: they
 
 **Zero friction, zero sequential checks, zero excuses.**
 
-- **If the user typed `/midas vision`** (or asked to calibrate, adapt, or test eye tracking and voice): call `open_design` with `vision: true` right away (with `project`/`url` if one is open, or the workspace path). Midas downloads the local eye-tracking models automatically and opens the Vision studio.
-
 - **Turn 1 — Call `open_design({ project })` FIRST.**
   Do **not** run `ls`, do **not** read source/routes/middleware/CSP/`.env`, and do **not** run shell checks before calling `open_design`. It probes already-running local ports in `< 60ms`, auto-detects single-app monorepo subfolders, starts standalone apps directly, and returns a **Startup blueprint** if services are stopped. (When developing Midas itself, point at `tests/fixture/`.)
   - If `open_design` succeeds → skip directly to step **Finish start** below.
