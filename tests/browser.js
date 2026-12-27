@@ -272,7 +272,8 @@ try {
     await p.evaluate(() => {
       const z = document.createElement("div");
       z.id = "emptyZone";
-      z.style.cssText = "position:fixed;left:12px;top:12px;width:120px;height:80px;z-index:2147483600;background:transparent;";
+      z.style.cssText =
+        "position:fixed;left:12px;top:12px;width:120px;height:80px;z-index:2147483600;background:transparent;";
       document.body.append(z);
     });
     await btn("crop").click();
@@ -930,7 +931,11 @@ try {
     await voicePage.evaluate(() => {
       const rec = window.__mockRec.last;
       rec.onresult({
-        results: [Object.assign([{ transcript: "Make the title blue" }], { isFinal: true })],
+        results: [
+          Object.assign([{ transcript: "Make the title blue" }], {
+            isFinal: true,
+          }),
+        ],
       });
     });
     assert.equal(await vPrompt.inputValue(), "Make the title blue");
@@ -944,11 +949,17 @@ try {
     const pttWait = call("wait_for_request", { seconds: 3 });
     await voicePage.keyboard.down("Alt");
     await voicePage.keyboard.down("KeyV");
-    await waitUntil(async () => (await vMic.getAttribute("aria-pressed")) === "true");
+    await waitUntil(
+      async () => (await vMic.getAttribute("aria-pressed")) === "true",
+    );
     await voicePage.evaluate(() => {
       const rec = window.__mockRec.last;
       rec.onresult({
-        results: [Object.assign([{ transcript: "Tighten hero spacing" }], { isFinal: true })],
+        results: [
+          Object.assign([{ transcript: "Tighten hero spacing" }], {
+            isFinal: true,
+          }),
+        ],
       });
     });
     await voicePage.keyboard.up("KeyV");
@@ -958,10 +969,12 @@ try {
     await call("finish_request", { id: pttJob.id, feedback: "Voice applied" });
     console.log("PASS #mic click dictation, Alt+V push-to-talk");
   } finally {
-    await voicePage.evaluate(() => {
-      window.SpeechRecognition = window.__origSpeechRec;
-      window.webkitSpeechRecognition = window.__origWebkitSpeechRec;
-    }).catch(() => {});
+    await voicePage
+      .evaluate(() => {
+        window.SpeechRecognition = window.__origSpeechRec;
+        window.webkitSpeechRecognition = window.__origWebkitSpeechRec;
+      })
+      .catch(() => {});
     await voicePage.close();
   }
   assert.deepEqual(errors, []);
@@ -1106,6 +1119,28 @@ try {
       await call("finish_request", { id: lastJob.id, feedback: "Renamed" });
       await waitUntil(
         async () => (await p.locator("h1").textContent()) === "<Final>",
+      );
+      // A burst of edits pauses reloads, but the finished result and an undo still show.
+      const burst = call("wait_for_request", { seconds: 5 });
+      await btn("prompt").fill("Three quick edits");
+      await btn("send").click();
+      const burstJob = await burst;
+      const heading = async (text) =>
+        waitUntil(async () => (await p.locator("h1").textContent()) === text);
+      for (const n of [1, 2, 3]) {
+        fs.writeFileSync(
+          resolve(draft, "index.html"),
+          "<head><meta charset=utf-8></head><h1>Edit " + n + "</h1>",
+        );
+        if (n < 3) await heading("Edit " + n);
+        else await btn("reloadGuard").waitFor();
+      }
+      await call("finish_request", { id: burstJob.id, feedback: "Edited" });
+      await heading("Edit 3");
+      await ui.locator(".undo-job:visible").click();
+      await heading("<Final>");
+      console.log(
+        "PASS edit burst and undo reach the page past the reload guard",
       );
       const link = btn("draft").getByRole("link", { name: "Review and apply" });
       await link.waitFor();

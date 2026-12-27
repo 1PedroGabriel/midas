@@ -90,6 +90,8 @@ export function connect($, token, onClosed, onJobs) {
   }
   async function rpc(message) {
     let res;
+    // What the user asks for is never a reload loop, so it must not trip the guard.
+    if (["submit", "cancel", "undo"].includes(message.action)) resetReloads();
     const problems = takeProblems();
     try {
       res = await fetch("/__midas", {
@@ -224,6 +226,13 @@ export function connect($, token, onClosed, onJobs) {
         rendered.set(j.id, view);
       }
       if (view.item.dataset.state !== j.status) {
+        // Many quick edits can pause reloads: show the finished result anyway.
+        if (
+          view.item.dataset.state === "active" &&
+          j.status === "done" &&
+          !reloadGuardEl.hidden
+        )
+          reloadNow();
         view.item.dataset.state = j.status;
         view.state.textContent = t(j.status);
         view.cancel.hidden = !["queued", "active"].includes(j.status);
@@ -355,6 +364,16 @@ export function connect($, token, onClosed, onJobs) {
     panel?.toggleAttribute("data-recovering", Boolean(on));
   }
   const reloadGuardEl = $("reloadGuard");
+  function resetReloads() {
+    try {
+      sessionStorage.removeItem("midas:reloads");
+    } catch {}
+  }
+  function reloadNow() {
+    resetReloads();
+    reloadGuardEl.hidden = true;
+    location.reload();
+  }
   function showReloadGuard() {
     if (!reloadGuardEl) return;
     const text = document.createElement("span");
@@ -362,13 +381,7 @@ export function connect($, token, onClosed, onJobs) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = t("reloadNow");
-    btn.onclick = () => {
-      try {
-        sessionStorage.removeItem("midas:reloads");
-      } catch {}
-      reloadGuardEl.hidden = true;
-      location.reload();
-    };
+    btn.onclick = reloadNow;
     reloadGuardEl.replaceChildren(text, btn);
     reloadGuardEl.hidden = false;
   }
@@ -387,9 +400,7 @@ export function connect($, token, onClosed, onJobs) {
     try {
       const raw = JSON.parse(sessionStorage.getItem("midas:reloads") || "[]");
       if (Array.isArray(raw))
-        recent = raw.filter(
-          (ts) => typeof ts === "number" && now - ts < 12000,
-        );
+        recent = raw.filter((ts) => typeof ts === "number" && now - ts < 12000);
     } catch {}
     if (recent.length >= 2) {
       reloading = false;
