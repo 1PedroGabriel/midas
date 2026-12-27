@@ -520,8 +520,7 @@ function mount() {
       voice?.stop();
       releasePending([...pendingPreviews.keys()]);
       $("browse").click();
-      for (const id of ["browse", "pick", "crop", "mic"])
-        $(id).disabled = true;
+      for (const id of ["browse", "pick", "crop", "mic"]) $(id).disabled = true;
     },
     onJobs,
   );

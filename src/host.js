@@ -511,7 +511,10 @@ export async function createHost({
   };
   const scheduleHmrFallback = (sinceMs, graceMs = hmrGraceMs) => {
     if (!suppressReload()) return;
-    const targetAt = Math.max(sinceMs || 0, lastWatchAt ? lastWatchAt - 150 : 0);
+    const targetAt = Math.max(
+      sinceMs || 0,
+      lastWatchAt ? lastWatchAt - 150 : 0,
+    );
     if (hmrSockets > 0 && lastHmrUpdateAt >= targetAt) {
       cancelHmrFallback();
       return;

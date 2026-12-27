@@ -17,11 +17,7 @@ import {
   openBrowser,
   reachable,
 } from "./host.js";
-import {
-  hasDevScript,
-  probeLocalWebServer,
-  startDevServer,
-} from "./runner.js";
+import { hasDevScript, probeLocalWebServer, startDevServer } from "./runner.js";
 import pkg from "../package.json" with { type: "json" };
 // Agents without the Midas skill operate from these instructions and the tool descriptions.
 const instructions = `Midas lets the user point at exactly what they mean in their running web app and ask for changes there, without switching between the screen and the chat. You get each request with its context.
@@ -366,9 +362,7 @@ tool(
           session.bumpRev?.("page", true);
         };
         let effectiveRoot = root;
-        let detected = upstream
-          ? { mode: "proxy" }
-          : detectMode(root, command);
+        let detected = upstream ? { mode: "proxy" } : detectMode(root, command);
         if (!detected) {
           const sub = detectWebSubfolder(root);
           if (sub) {
@@ -402,8 +396,7 @@ tool(
           );
         if (ac.signal.aborted)
           throw Error("Design mode was closed while opening.");
-        if (mode !== "proxy")
-          draft = await createDraftAsync(effectiveRoot);
+        if (mode !== "proxy") draft = await createDraftAsync(effectiveRoot);
         else if (mode === "proxy") draft = createBranchDraft(effectiveRoot);
         const pending = draft?.resumed ? draft.review().files : [];
         for (const j of unfinished.get(root) ?? []) queue.jobs.set(j.id, j);

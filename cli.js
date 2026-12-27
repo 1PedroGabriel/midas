@@ -37,9 +37,7 @@ try {
     console.log(help);
     process.exit(0);
   }
-  if (
-    !["install", "update", "uninstall", "doctor", "serve"].includes(command)
-  )
+  if (!["install", "update", "uninstall", "doctor", "serve"].includes(command))
     throw Error(`Unknown command "${command}". Run: npx -y midas-ui --help`);
   const bad =
     command === "serve"

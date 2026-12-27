@@ -237,7 +237,9 @@ section[data-folded] nav,
 section[data-state="ended"] nav {
   display: none;
 }
-section[data-browse] #body > :not(#notice):not(#draft):not(#reloadGuard):not(#recovering) {
+section[data-browse]
+  #body
+  > :not(#notice):not(#draft):not(#reloadGuard):not(#recovering) {
   display: none;
 }
 section[data-browse] #notice,

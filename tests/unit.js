@@ -1352,7 +1352,12 @@ test("cancelling a claimed request restores the draft and keeps earlier edits", 
     await call("close_design");
   } finally {
     await client.close();
-    fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    fs.rmSync(project, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   }
 });
 
@@ -1431,7 +1436,12 @@ http.createServer((req, res) => {
     await call("close_design");
   } finally {
     await client.close();
-    fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    fs.rmSync(project, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   }
 });
 
@@ -1500,7 +1510,12 @@ s.listen(Number(process.env.PORT), "127.0.0.1", () => {
     await client.callTool({ name: "close_design" });
   } finally {
     await client.close();
-    fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    fs.rmSync(project, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   }
 });
 
@@ -2141,7 +2156,10 @@ test("proxy mode isolates git repo edits on a temporary branch, auto-reloads, an
 test("open_design returns a Turn-1 startup blueprint for stopped multi-service folders", async () => {
   const dir = fs.mkdtempSync(join(os.tmpdir(), "midas-blueprint-"));
   fs.writeFileSync(join(dir, "docker-compose.yml"), "services: {}\n");
-  fs.writeFileSync(join(dir, ".env.example"), "API_URL=http://127.0.0.1:8000\n");
+  fs.writeFileSync(
+    join(dir, ".env.example"),
+    "API_URL=http://127.0.0.1:8000\n",
+  );
   fs.mkdirSync(join(dir, "apps", "web"), { recursive: true });
   fs.writeFileSync(
     join(dir, "apps", "web", "package.json"),
@@ -2177,7 +2195,10 @@ test("open_design returns a Turn-1 startup blueprint for stopped multi-service f
       assert.match(msg, /docker-compose\.yml/);
       assert.match(msg, /\.env\.example \(no \.env\)/);
       assert.match(msg, /apps\/web \(managed:dev, missing node_modules\)/);
-      assert.match(msg, /apps\/frontend \(managed:start, missing node_modules\)/);
+      assert.match(
+        msg,
+        /apps\/frontend \(managed:start, missing node_modules\)/,
+      );
       assert.match(msg, /parallel lightweight-model micro-subagents/i);
     }
   } finally {
@@ -2247,7 +2268,8 @@ test("host ignores subfolder runtime dirs, generated files, and unchanged-byte r
     watchRoot: root,
   });
   const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
-  const getRev = async () => Number((await fetch(host.url)).headers.get("x-midas-rev"));
+  const getRev = async () =>
+    Number((await fetch(host.url)).headers.get("x-midas-rev"));
   try {
     await pause(250);
     const base = await getRev();
@@ -2264,15 +2286,27 @@ test("host ignores subfolder runtime dirs, generated files, and unchanged-byte r
     assert(afterEdit > base, "real edit to index.html must bump rev");
     fs.writeFileSync(join(root, "index.html"), "<h1>v2</h1>");
     await pause(350);
-    assert.equal(await getRev(), afterEdit, "identical-byte rewrite must not bump rev again");
+    assert.equal(
+      await getRev(),
+      afterEdit,
+      "identical-byte rewrite must not bump rev again",
+    );
   } finally {
     await host.close();
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    fs.rmSync(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   }
 });
 
 test("runner hasDevScript recognizes start:dev and serve", () => {
-  assert.equal(hasDevScript({ scripts: { "start:dev": "node a.js" } }), "start:dev");
+  assert.equal(
+    hasDevScript({ scripts: { "start:dev": "node a.js" } }),
+    "start:dev",
+  );
   assert.equal(hasDevScript({ scripts: { serve: "node b.js" } }), "serve");
   assert.equal(hasDevScript({ scripts: { build: "tsc" } }), null);
 });
@@ -2308,23 +2342,26 @@ test("open_design auto-detects a single frontend subfolder in a monorepo", async
 
 test("createDraftAsync deduplicates case-colliding git index entries", async () => {
   const { createDraftAsync } = await import("../src/draft.js");
-  await withProject({ "Button.js": "export const B = 1;", "a.css": "a{}" }, async (dir, at) => {
-    const git = (...args) => execFileSync("git", args, { cwd: dir });
-    git("init", "-q");
-    git("add", "-A");
-    const sameName = fs.existsSync(at("BUTTON.js"));
-    if (sameName) {
-      git("config", "core.ignorecase", "false");
-      const sha = git("hash-object", "-w", "Button.js").toString().trim();
-      git("update-index", "--add", "--cacheinfo", `100644,${sha},button.js`);
-    }
-    const d = await createDraftAsync(dir);
-    try {
-      assert.deepEqual(d.review().files, []);
-    } finally {
-      d.close();
-    }
-  });
+  await withProject(
+    { "Button.js": "export const B = 1;", "a.css": "a{}" },
+    async (dir, at) => {
+      const git = (...args) => execFileSync("git", args, { cwd: dir });
+      git("init", "-q");
+      git("add", "-A");
+      const sameName = fs.existsSync(at("BUTTON.js"));
+      if (sameName) {
+        git("config", "core.ignorecase", "false");
+        const sha = git("hash-object", "-w", "Button.js").toString().trim();
+        git("update-index", "--add", "--cacheinfo", `100644,${sha},button.js`);
+      }
+      const d = await createDraftAsync(dir);
+      try {
+        assert.deepEqual(d.review().files, []);
+      } finally {
+        d.close();
+      }
+    },
+  );
 });
 
 test("HMR WS sniffer sends X-Midas-Rev baseline, falls back on silent HMR, and skips double reload on real HMR updates", async () => {
@@ -2432,7 +2469,10 @@ test("HMR WS sniffer sends X-Midas-Rev baseline, falls back on silent HMR, and s
     host.ensureFresh(Date.now());
     await pause(30);
     hmrSocket.write(
-      wsFrame(0x1, Buffer.from(JSON.stringify({ type: "update", updates: [] }))),
+      wsFrame(
+        0x1,
+        Buffer.from(JSON.stringify({ type: "update", updates: [] })),
+      ),
     );
     await pause(280);
     assert.equal(
@@ -2532,13 +2572,12 @@ test("Queue accepts selection.region and recovering; finished edit supports 1-cl
     await call("finish_request", { id, feedback: "Updated", success: true });
     const afterFinish = await post({ action: "poll" });
     assert.equal(afterFinish.undoId, id);
-    const revBeforeUndo = Number((await fetch(base)).headers.get("x-midas-rev"));
+    const revBeforeUndo = Number(
+      (await fetch(base)).headers.get("x-midas-rev"),
+    );
     const undone = await post({ action: "undo", id });
     assert.equal(undone.undoId, undefined);
-    assert.equal(
-      undone.jobs.find((j) => j.id === id)?.status,
-      "undone",
-    );
+    assert.equal(undone.jobs.find((j) => j.id === id)?.status, "undone");
     assert.equal(
       fs.readFileSync(join(draft, "index.html"), "utf8"),
       "<h1>before</h1>",
@@ -2597,7 +2636,9 @@ test("Queue accepts selection.region and recovering; finished edit supports 1-cl
     host.ensureFresh(t0);
     await pause(120);
     assert.equal(lastRev(), 0, "must wait while upstream is still down");
-    await new Promise((ok) => lateUpstream.listen(restartPort, "127.0.0.1", ok));
+    await new Promise((ok) =>
+      lateUpstream.listen(restartPort, "127.0.0.1", ok),
+    );
     const end = Date.now() + 2000;
     while (lastRev() < 1 && Date.now() < end) await pause(25);
     assert.equal(lastRev(), 1, "must bump rev once upstream answers again");

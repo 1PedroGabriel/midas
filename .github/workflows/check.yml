@@ -7,6 +7,17 @@ on:
 permissions:
   contents: read
 jobs:
+  # A job of its own, so a formatting slip cannot keep the tests from running.
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prettier --check src tests scripts cli.js
   check:
     strategy:
       fail-fast: false
@@ -22,7 +33,6 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
         if: runner.os != 'Windows'
-      - run: npx prettier --check src tests scripts cli.js
       - run: npm test
       - run: npm run test:integration
       - run: npm run build

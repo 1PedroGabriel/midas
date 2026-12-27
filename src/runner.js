@@ -207,7 +207,9 @@ function spawnCommand(projectRoot, draftRoot, { command, script }, env) {
       ];
       const nextEnv = {
         ...env,
-        [pathKey]: [...bins, env[pathKey] || ""].filter(Boolean).join(delimiter),
+        [pathKey]: [...bins, env[pathKey] || ""]
+          .filter(Boolean)
+          .join(delimiter),
       };
       return spawn(rawCmd, { ...opts, env: nextEnv, shell: true });
     }

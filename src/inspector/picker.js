@@ -382,7 +382,8 @@ export function attachPicker({
               hit && hit !== host && hit !== document.documentElement
                 ? hit
                 : document.body;
-            const cBox = container !== document.body ? visible(container) : null;
+            const cBox =
+              container !== document.body ? visible(container) : null;
             const area = {
               box: [
                 Math.round(a.x),
