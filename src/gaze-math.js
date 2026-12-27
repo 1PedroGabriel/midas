@@ -1,4 +1,4 @@
-export const FEATURE_DIM = 18;
+export const FEATURE_DIM = 20;
 
 const ANCHOR_WEIGHT = 3.0;
 const HEAD_SAMPLE_WEIGHT = 3.5;
@@ -11,9 +11,16 @@ const MAX_CLICKS = 100;
 const HUBER_DELTA = 0.08;
 const IRLS_ITERS = 3;
 
+const PUPIL_CH_IDXS = [1, 2, 3, 4, 5, 6, 7, 8, 18, 19];
+const HEAD_CH_IDXS = [12, 13, 14, 15, 16, 17];
+const PUPIL_DIM = 14;
+const VOR_LAMBDA = 0.08;
+const VOR_PRIOR_LAMBDA = 0.35;
+
 const PUPIL_SCALE_X = 5.0;
 const PUPIL_SCALE_Y = 8.0;
 const BLENDSHAPE_SCALE = 1.5;
+const PATCH_CENTROID_SCALE = 2.0;
 const SCALE_CENTER = 0.15;
 
 const BIN_YAW = 0.12;
@@ -60,9 +67,9 @@ function eyeMetrics(landmarks, outerIdx, innerIdx, topIdx, bottomIdx, irisStart)
 
   const cornerMidX = (outer.x + inner.x) / 2;
   const cornerMidY = (outer.y + inner.y) / 2;
-  const lidMidY = (top.y + bottom.y) / 2;
-  // Blend corner midpoint with eyelid aperture midpoint for stable vertical tracking.
-  const refY = 0.6 * cornerMidY + 0.4 * lidMidY;
+  // Anchor vertical reference mainly to eye corners (minor lower-lid weight) so
+  // upper-eyelid droop when looking down does not cancel vertical pupil motion.
+  const refY = 0.85 * cornerMidY + 0.15 * bottom.y;
 
   let angle = Math.atan2(inner.y - outer.y, inner.x - outer.x);
   if (angle > Math.PI / 2) angle -= Math.PI;
@@ -236,8 +243,26 @@ export function extractGazeFeatures(landmarks, matrix, blendshapes, quality = {}
     fs,
   );
   const sc = fs - SCALE_CENTER;
+  const tx = fx - 0.5;
+  const ty = fy - 0.5;
 
-  // Pupil-first, translation-invariant 18-dim feature vector (no raw fx/fy).
+  const readPatch = (p) =>
+    p && typeof p === "object"
+      ? {
+          darkCx: Number.isFinite(p.darkCx) ? p.darkCx : 0,
+          darkCy: Number.isFinite(p.darkCy) ? p.darkCy : 0,
+        }
+      : { darkCx: 0, darkCy: 0 };
+  let pL = readPatch(quality?.eyeLeft);
+  let pR = readPatch(quality?.eyeRight);
+  if (glareLeft > 0.35 && glareRight < 0.15) pL = pR;
+  else if (glareRight > 0.35 && glareLeft < 0.15) pR = pL;
+  const mixPatch = (a, b) => (wSum > 0 ? (a * wl2 + b * wr2) / wSum : (a + b) / 2);
+  const px = mixPatch(pL.darkCx, pR.darkCx) * PATCH_CENTROID_SCALE;
+  const py = mixPatch(pL.darkCy, pR.darkCy) * PATCH_CENTROID_SCALE;
+
+  // Pupil-first 20-dim vector: quadratic pupil terms (no exploding cubics),
+  // full 6-DoF head pose + regularized translation (tx, ty), and eye-patch centroid.
   const features = [
     1,
     lx,
@@ -251,12 +276,14 @@ export function extractGazeFeatures(landmarks, matrix, blendshapes, quality = {}
     mx * mx,
     my * my,
     mx * my,
-    mx * mx * mx,
-    my * my * my,
     yaw,
     pitch,
     roll,
     sc,
+    tx,
+    ty,
+    px,
+    py,
   ];
   return features.every(Number.isFinite) ? features : null;
 }
@@ -352,14 +379,138 @@ function clamp01(v) {
 
 function dot(a, b) {
   let sum = 0;
-  for (let i = 0; i < FEATURE_DIM; i++) sum += a[i] * b[i];
+  for (let i = 0; i < PUPIL_DIM; i++) sum += a[i] * b[i];
   return sum;
 }
 
+function isWeightVector(vec) {
+  return Array.isArray(vec) && vec.length === PUPIL_DIM && vec.every(Number.isFinite);
+}
+
+function isValidVor(vor) {
+  if (!vor || typeof vor !== "object") return false;
+  if (!Array.isArray(vor.h0) || vor.h0.length !== HEAD_CH_IDXS.length || !vor.h0.every(Number.isFinite))
+    return false;
+  if (!Array.isArray(vor.C) || vor.C.length !== PUPIL_CH_IDXS.length) return false;
+  return vor.C.every(
+    (row) => Array.isArray(row) && row.length === HEAD_CH_IDXS.length && row.every(Number.isFinite),
+  );
+}
+
+function cloneVor(vor) {
+  if (!isValidVor(vor)) return null;
+  return { h0: [...vor.h0], C: vor.C.map((r) => [...r]) };
+}
+
+function compensateToPupilVec(features, vor) {
+  const p = new Array(PUPIL_CH_IDXS.length);
+  for (let k = 0; k < PUPIL_CH_IDXS.length; k++) p[k] = features[PUPIL_CH_IDXS[k]];
+  if (vor) {
+    const dh = new Array(HEAD_CH_IDXS.length);
+    for (let j = 0; j < HEAD_CH_IDXS.length; j++) dh[j] = features[HEAD_CH_IDXS[j]] - vor.h0[j];
+    for (let k = 0; k < PUPIL_CH_IDXS.length; k++) {
+      let shift = 0;
+      const row = vor.C[k];
+      for (let j = 0; j < HEAD_CH_IDXS.length; j++) shift += row[j] * dh[j];
+      p[k] -= shift;
+    }
+  }
+  const mx = p[4];
+  const my = p[5];
+  return [1, p[0], p[1], p[2], p[3], mx, my, p[6], p[7], mx * mx, my * my, mx * my, p[8], p[9]];
+}
+
+// Stage 1: fit VOR head-cancellation matrix dp ≈ C * dh strictly from fixation head-movement samples.
+// The Stage-2 screen mapper NEVER receives head pose directly — head can never cheat as a pointer.
+function fitVorModel(anchors, headSamples, priorVor = null) {
+  const hDim = HEAD_CH_IDXS.length;
+  const pDim = PUPIL_CH_IDXS.length;
+  const ref = anchors.length ? anchors : headSamples;
+  if (!ref.length) return null;
+
+  const h0 = new Array(hDim).fill(0);
+  for (let i = 0; i < ref.length; i++) {
+    const f = ref[i].features;
+    for (let j = 0; j < hDim; j++) h0[j] += f[HEAD_CH_IDXS[j]];
+  }
+  for (let j = 0; j < hDim; j++) h0[j] /= ref.length;
+
+  const groups = new Map();
+  for (let i = 0; i < headSamples.length; i++) {
+    const s = headSamples[i];
+    const key = Math.round(s.x * 100) + "," + Math.round(s.y * 100);
+    let g = groups.get(key);
+    if (!g) {
+      g = [];
+      groups.set(key, g);
+    }
+    g.push(s);
+  }
+
+  const dH = [];
+  const dP = [];
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const meanH = new Array(hDim).fill(0);
+    const meanP = new Array(pDim).fill(0);
+    for (let i = 0; i < g.length; i++) {
+      const f = g[i].features;
+      for (let j = 0; j < hDim; j++) meanH[j] += f[HEAD_CH_IDXS[j]];
+      for (let k = 0; k < pDim; k++) meanP[k] += f[PUPIL_CH_IDXS[k]];
+    }
+    for (let j = 0; j < hDim; j++) meanH[j] /= g.length;
+    for (let k = 0; k < pDim; k++) meanP[k] /= g.length;
+    for (let i = 0; i < g.length; i++) {
+      const f = g[i].features;
+      const dh = new Array(hDim);
+      const dp = new Array(pDim);
+      for (let j = 0; j < hDim; j++) dh[j] = f[HEAD_CH_IDXS[j]] - meanH[j];
+      for (let k = 0; k < pDim; k++) dp[k] = f[PUPIL_CH_IDXS[k]] - meanP[k];
+      dH.push(dh);
+      dP.push(dp);
+    }
+  }
+
+  if (dH.length < 6) {
+    return isValidVor(priorVor) ? { h0, C: priorVor.C.map((row) => [...row]) } : null;
+  }
+
+  const hasPrior = isValidVor(priorVor);
+  const reg = VOR_LAMBDA + (hasPrior ? VOR_PRIOR_LAMBDA : 0);
+  const A = Array.from({ length: hDim }, () => new Array(hDim).fill(0));
+  for (let i = 0; i < dH.length; i++) {
+    const dh = dH[i];
+    for (let r = 0; r < hDim; r++) {
+      for (let c = r; c < hDim; c++) A[r][c] += dh[r] * dh[c];
+    }
+  }
+  for (let r = 0; r < hDim; r++) {
+    A[r][r] += reg;
+    for (let c = 0; c < r; c++) A[r][c] = A[c][r];
+  }
+
+  const C = [];
+  for (let k = 0; k < pDim; k++) {
+    const rhs = new Array(hDim).fill(0);
+    for (let i = 0; i < dH.length; i++) {
+      const dh = dH[i];
+      const y = dP[i][k];
+      for (let r = 0; r < hDim; r++) rhs[r] += dh[r] * y;
+    }
+    if (hasPrior) {
+      for (let r = 0; r < hDim; r++) rhs[r] += VOR_PRIOR_LAMBDA * priorVor.C[k][r];
+    }
+    const row = solveLinear(A, rhs);
+    if (!row) return hasPrior ? { h0, C: priorVor.C.map((r) => [...r]) } : null;
+    C.push(row.map((v) => (v < -4 ? -4 : v > 4 ? 4 : v)));
+  }
+  return { h0, C };
+}
+
 function poseBinKey(features) {
-  const yb = Math.floor(features[14] / BIN_YAW);
-  const pb = Math.floor(features[15] / BIN_PITCH);
-  const sb = Math.floor(features[17] / BIN_SCALE);
+  const yb = Math.floor(features[12] / BIN_YAW);
+  const pb = Math.floor(features[13] / BIN_PITCH);
+  const sb = Math.floor(features[15] / BIN_SCALE);
   return `${yb},${pb},${sb}`;
 }
 
@@ -432,52 +583,76 @@ function solveLinear(matrix, rhs) {
   return sol;
 }
 
-// Tiered regularization: keep pupil terms responsive while preventing head terms from dominating.
-function regDiagonal(hasRichHead) {
-  const headLambda = hasRichHead ? 0.06 : 0.18;
+// Stage-2 pure-pupil regularization (zero head pose terms in the screen mapper).
+function regDiagonal() {
   return [
-    0,      // 0: bias
-    0.008,  // 1: lx
-    0.008,  // 2: ly
-    0.008,  // 3: rx
-    0.008,  // 4: ry
-    0.008,  // 5: mx
-    0.008,  // 6: my
-    0.008,  // 7: bx
-    0.008,  // 8: by
-    0.06,   // 9: mx^2
-    0.06,   // 10: my^2
-    0.06,   // 11: mx*my
-    0.08,   // 12: mx^3
-    0.08,   // 13: my^3
-    headLambda, // 14: yaw
-    headLambda, // 15: pitch
-    headLambda, // 16: roll
-    headLambda, // 17: fs - 0.15
+    0,     // 0: bias
+    0.008, // 1: lx'
+    0.008, // 2: ly'
+    0.008, // 3: rx'
+    0.008, // 4: ry'
+    0.008, // 5: mx'
+    0.008, // 6: my'
+    0.008, // 7: bx'
+    0.008, // 8: by'
+    0.08,  // 9: mx'^2
+    0.08,  // 10: my'^2
+    0.08,  // 11: mx'*my'
+    0.035, // 12: px' (eye-patch dark centroid x)
+    0.035, // 13: py' (eye-patch dark centroid y)
   ];
 }
 
-function solveRidgeOnce(weighted, scales, diag) {
-  const A = Array.from({ length: FEATURE_DIM }, () => new Array(FEATURE_DIM).fill(0));
-  const bx = new Array(FEATURE_DIM).fill(0);
-  const by = new Array(FEATURE_DIM).fill(0);
+// Prior-Regularized Ridge strengths pulling glasses pure-pupil weights toward bare baseline.
+function priorDiagonal() {
+  return [
+    0,     // 0: bias adapts freely to lens prism offset
+    0.04,  // 1: lx'
+    0.04,  // 2: ly'
+    0.04,  // 3: rx'
+    0.04,  // 4: ry'
+    0.04,  // 5: mx'
+    0.04,  // 6: my'
+    0.04,  // 7: bx'
+    0.04,  // 8: by'
+    0.08,  // 9: mx'^2
+    0.08,  // 10: my'^2
+    0.08,  // 11: mx'*my'
+    0.015, // 12: px' adapts freely behind lens
+    0.015, // 13: py'
+  ];
+}
+
+function solveRidgeOnce(weighted, scales, diag, prior = null) {
+  const A = Array.from({ length: PUPIL_DIM }, () => new Array(PUPIL_DIM).fill(0));
+  const bx = new Array(PUPIL_DIM).fill(0);
+  const by = new Array(PUPIL_DIM).fill(0);
 
   for (let idx = 0; idx < weighted.length; idx++) {
     const { s, w: baseW } = weighted[idx];
     const w = baseW * scales[idx];
-    const f = s.features;
-    for (let i = 0; i < FEATURE_DIM; i++) {
+    const f = s.pv;
+    for (let i = 0; i < PUPIL_DIM; i++) {
       const wf = w * f[i];
       bx[i] += wf * s.x;
       by[i] += wf * s.y;
-      for (let j = i; j < FEATURE_DIM; j++) {
+      for (let j = i; j < PUPIL_DIM; j++) {
         A[i][j] += wf * f[j];
       }
     }
   }
 
-  for (let i = 0; i < FEATURE_DIM; i++) {
+  const pDiag = prior && isWeightVector(prior.wx) && isWeightVector(prior.wy) ? priorDiagonal() : null;
+  for (let i = 0; i < PUPIL_DIM; i++) {
     A[i][i] += diag[i];
+    if (pDiag) {
+      const pl = pDiag[i];
+      if (pl > 0) {
+        A[i][i] += pl;
+        bx[i] += pl * prior.wx[i];
+        by[i] += pl * prior.wy[i];
+      }
+    }
     for (let j = 0; j < i; j++) {
       A[i][j] = A[j][i];
     }
@@ -489,35 +664,158 @@ function solveRidgeOnce(weighted, scales, diag) {
   return { wx, wy };
 }
 
-function solveRidge(weighted, hasRichHead = false) {
+function solveRidge(weighted, prior = null) {
   if (weighted.length < 4) return null;
-  const diag = regDiagonal(hasRichHead);
+  const diag = regDiagonal();
   let scales = new Array(weighted.length).fill(1);
   let model = null;
 
   for (let iter = 0; iter < IRLS_ITERS; iter++) {
-    const next = solveRidgeOnce(weighted, scales, diag);
+    const next = solveRidgeOnce(weighted, scales, diag, prior);
     if (!next) return model;
     model = next;
     if (iter + 1 >= IRLS_ITERS) break;
     scales = new Array(weighted.length);
     for (let idx = 0; idx < weighted.length; idx++) {
       const s = weighted[idx].s;
-      const r = Math.hypot(dot(model.wx, s.features) - s.x, dot(model.wy, s.features) - s.y);
+      const r = Math.hypot(dot(model.wx, s.pv) - s.x, dot(model.wy, s.pv) - s.y);
       scales[idx] = r <= HUBER_DELTA ? 1 : HUBER_DELTA / r;
     }
   }
   return model;
 }
 
+function emptySlot() {
+  return { anchors: [], headSamples: [], clicks: [], wx: null, wy: null, vor: null, usesPrior: false };
+}
+
+function isSlotReady(slot) {
+  return Boolean(slot && isWeightVector(slot.wx) && isWeightVector(slot.wy));
+}
+
+function serializeSlot(slot) {
+  return {
+    anchors: cloneSamples(slot.anchors),
+    headSamples: cloneSamples(slot.headSamples),
+    clicks: cloneSamples(slot.clicks),
+    wx: slot.wx ? [...slot.wx] : null,
+    wy: slot.wy ? [...slot.wy] : null,
+    vor: cloneVor(slot.vor),
+    usesPrior: Boolean(slot.usesPrior),
+  };
+}
+
+function parseSlot(obj) {
+  if (!obj || typeof obj !== "object") return null;
+  if (!Array.isArray(obj.anchors) || !Array.isArray(obj.clicks)) return null;
+  const headSamples = obj.headSamples === undefined ? [] : obj.headSamples;
+  if (!Array.isArray(headSamples)) return null;
+  if (
+    !obj.anchors.every(isValidSample) ||
+    !headSamples.every(isValidSample) ||
+    !obj.clicks.every(isValidSample)
+  ) {
+    return null;
+  }
+  const weightsBothNull = obj.wx === null && obj.wy === null;
+  const weightsBothValid = isWeightVector(obj.wx) && isWeightVector(obj.wy);
+  if (!weightsBothNull && !weightsBothValid) return null;
+  if (obj.vor !== null && obj.vor !== undefined && !isValidVor(obj.vor)) return null;
+  return {
+    anchors: cloneSamples(obj.anchors.slice(-MAX_ANCHORS)),
+    headSamples: cloneSamples(headSamples.slice(-MAX_HEAD_SAMPLES)),
+    clicks: cloneSamples(obj.clicks.slice(-MAX_CLICKS)),
+    wx: obj.wx ? [...obj.wx] : null,
+    wy: obj.wy ? [...obj.wy] : null,
+    vor: cloneVor(obj.vor),
+    usesPrior: Boolean(obj.usesPrior),
+  };
+}
+
 export class GazeCalibrator {
   constructor() {
-    this.anchors = [];
-    this.headSamples = [];
-    this.clicks = [];
     this.settings = { glassesMode: true };
-    this.wx = null;
-    this.wy = null;
+    this.profiles = {
+      glasses: emptySlot(),
+      bare: emptySlot(),
+    };
+  }
+
+  activeProfileKey() {
+    return this.settings.glassesMode ? "glasses" : "bare";
+  }
+
+  _slot() {
+    return this.profiles[this.activeProfileKey()];
+  }
+
+  _predictSlot() {
+    const active = this._slot();
+    if (isSlotReady(active)) return active;
+    const alt = this.profiles[this.settings.glassesMode ? "bare" : "glasses"];
+    return isSlotReady(alt) ? alt : null;
+  }
+
+  _priorForActive() {
+    if (this.activeProfileKey() !== "glasses") return null;
+    const bare = this.profiles.bare;
+    return isSlotReady(bare) ? { wx: bare.wx, wy: bare.wy } : null;
+  }
+
+  get anchors() {
+    return this._slot().anchors;
+  }
+  set anchors(v) {
+    this._slot().anchors = v;
+  }
+
+  get headSamples() {
+    return this._slot().headSamples;
+  }
+  set headSamples(v) {
+    this._slot().headSamples = v;
+  }
+
+  get clicks() {
+    return this._slot().clicks;
+  }
+  set clicks(v) {
+    this._slot().clicks = v;
+  }
+
+  get wx() {
+    return this._slot().wx;
+  }
+  set wx(v) {
+    this._slot().wx = v;
+  }
+
+  get wy() {
+    return this._slot().wy;
+  }
+  set wy(v) {
+    this._slot().wy = v;
+  }
+
+  hasProfile(key) {
+    return key === "glasses" || key === "bare" ? isSlotReady(this.profiles[key]) : false;
+  }
+
+  isActiveReady() {
+    return isSlotReady(this._slot());
+  }
+
+  profileSummary() {
+    return {
+      active: this.activeProfileKey(),
+      hasBare: isSlotReady(this.profiles.bare),
+      hasGlasses: isSlotReady(this.profiles.glasses),
+      glassesAdaptedFromBare: Boolean(
+        isSlotReady(this.profiles.glasses) &&
+          isSlotReady(this.profiles.bare) &&
+          this.profiles.glasses.usesPrior,
+      ),
+    };
   }
 
   setSettings(partial) {
@@ -528,7 +826,7 @@ export class GazeCalibrator {
   }
 
   setAnchors(samples) {
-    this.anchors = Array.isArray(samples)
+    this._slot().anchors = Array.isArray(samples)
       ? samples
           .filter(isValidSample)
           .slice(-MAX_ANCHORS)
@@ -538,20 +836,22 @@ export class GazeCalibrator {
 
   addAnchor(features, x, y) {
     if (!isFeatureVector(features) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-    this.anchors.push({ features: [...features], x, y });
-    while (this.anchors.length > MAX_ANCHORS) this.anchors.shift();
+    const slot = this._slot();
+    slot.anchors.push({ features: [...features], x, y });
+    while (slot.anchors.length > MAX_ANCHORS) slot.anchors.shift();
     return true;
   }
 
   addHeadSample(features, x, y) {
     if (!isFeatureVector(features) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-    this.headSamples.push({ features: [...features], x, y });
-    evictPoseDiverse(this.headSamples, MAX_HEAD_SAMPLES);
+    const slot = this._slot();
+    slot.headSamples.push({ features: [...features], x, y });
+    evictPoseDiverse(slot.headSamples, MAX_HEAD_SAMPLES);
     return true;
   }
 
   clearHeadSamples() {
-    this.headSamples = [];
+    this._slot().headSamples = [];
   }
 
   addClick(features, x, y, { force = false } = {}) {
@@ -560,55 +860,86 @@ export class GazeCalibrator {
       const pred = this.predict(features);
       if (pred && Math.hypot(pred.x - x, pred.y - y) > 0.35) return false;
     }
-    this.clicks.push({ features: [...features], x, y });
-    evictPoseDiverse(this.clicks, MAX_CLICKS);
+    const slot = this._slot();
+    slot.clicks.push({ features: [...features], x, y });
+    evictPoseDiverse(slot.clicks, MAX_CLICKS);
     return true;
   }
 
   fit() {
+    const slot = this._slot();
+    const prior = this._priorForActive();
+    const priorVor =
+      this.activeProfileKey() === "glasses" && isSlotReady(this.profiles.bare)
+        ? this.profiles.bare.vor
+        : null;
+    const vor = fitVorModel(slot.anchors, slot.headSamples, priorVor);
     const weighted = [];
-    for (const s of this.anchors) weighted.push({ s, w: ANCHOR_WEIGHT });
-    for (const s of this.headSamples) weighted.push({ s, w: HEAD_SAMPLE_WEIGHT });
-    for (const s of this.clicks) weighted.push({ s, w: CLICK_WEIGHT });
+    for (const s of slot.anchors)
+      weighted.push({ s: { pv: compensateToPupilVec(s.features, vor), x: s.x, y: s.y }, w: ANCHOR_WEIGHT });
+    for (const s of slot.headSamples)
+      weighted.push({ s: { pv: compensateToPupilVec(s.features, vor), x: s.x, y: s.y }, w: HEAD_SAMPLE_WEIGHT });
+    for (const s of slot.clicks)
+      weighted.push({ s: { pv: compensateToPupilVec(s.features, vor), x: s.x, y: s.y }, w: CLICK_WEIGHT });
 
-    const model = solveRidge(weighted, this.headSamples.length >= 15);
+    const model = solveRidge(weighted, prior);
     if (!model) return false;
-    this.wx = model.wx;
-    this.wy = model.wy;
+    slot.wx = model.wx;
+    slot.wy = model.wy;
+    slot.vor = vor;
+    slot.usesPrior = Boolean(prior);
     return true;
   }
 
   predict(features) {
-    if (!this.isReady() || !isFeatureVector(features)) return null;
+    const slot = this._predictSlot();
+    if (!slot || !isFeatureVector(features)) return null;
+    const pv = compensateToPupilVec(features, slot.vor);
     return {
-      x: clamp01(dot(this.wx, features)),
-      y: clamp01(dot(this.wy, features)),
+      x: clamp01(dot(slot.wx, pv)),
+      y: clamp01(dot(slot.wy, pv)),
     };
   }
 
   evaluateError() {
+    const slot = this._predictSlot() || this._slot();
     const all = [];
-    for (const s of this.anchors) all.push({ s, w: ANCHOR_WEIGHT });
-    for (const s of this.headSamples) all.push({ s, w: HEAD_SAMPLE_WEIGHT });
+    for (const s of slot.anchors) all.push({ s, w: ANCHOR_WEIGHT, isHead: false });
+    for (const s of slot.headSamples) all.push({ s, w: HEAD_SAMPLE_WEIGHT, isHead: true });
     if (all.length < 10) return null;
 
+    const useBarePrior = slot === this.profiles.glasses && isSlotReady(this.profiles.bare);
+    const prior = useBarePrior ? { wx: this.profiles.bare.wx, wy: this.profiles.bare.wy } : null;
+    const priorVor = useBarePrior ? this.profiles.bare.vor : null;
     const folds = 5;
     let absErrSum = 0;
     let sqErrSum = 0;
     let evaluated = 0;
 
     for (let fold = 0; fold < folds; fold++) {
-      const train = [];
+      const trainAnchors = [];
+      const trainHeads = [];
+      const trainAll = [];
       const test = [];
       for (let i = 0; i < all.length; i++) {
         if (i % folds === fold) test.push(all[i]);
-        else train.push(all[i]);
+        else {
+          trainAll.push(all[i]);
+          if (all[i].isHead) trainHeads.push(all[i].s);
+          else trainAnchors.push(all[i].s);
+        }
       }
-      const model = solveRidge(train, this.headSamples.length >= 15);
+      const vor = fitVorModel(trainAnchors, trainHeads, priorVor);
+      const weighted = trainAll.map(({ s, w }) => ({
+        s: { pv: compensateToPupilVec(s.features, vor), x: s.x, y: s.y },
+        w,
+      }));
+      const model = solveRidge(weighted, prior);
       if (!model) continue;
       for (const { s } of test) {
-        const px = clamp01(dot(model.wx, s.features));
-        const py = clamp01(dot(model.wy, s.features));
+        const pv = compensateToPupilVec(s.features, vor);
+        const px = clamp01(dot(model.wx, pv));
+        const py = clamp01(dot(model.wy, pv));
         const dx = px - s.x;
         const dy = py - s.y;
         absErrSum += Math.abs(dx) + Math.abs(dy);
@@ -626,7 +957,8 @@ export class GazeCalibrator {
   }
 
   headCoverage() {
-    const total = this.anchors.length + this.headSamples.length + this.clicks.length;
+    const slot = this._predictSlot() || this._slot();
+    const total = slot.anchors.length + slot.headSamples.length + slot.clicks.length;
     if (total < 2) {
       return { yawSpan: 0, pitchSpan: 0, scaleSpan: 0, score: 0 };
     }
@@ -641,9 +973,9 @@ export class GazeCalibrator {
     const scan = (bucket) => {
       for (let i = 0; i < bucket.length; i++) {
         const f = bucket[i].features;
-        const yaw = f[14];
-        const pitch = f[15];
-        const scale = f[17];
+        const yaw = f[12];
+        const pitch = f[13];
+        const scale = f[15];
         if (yaw < minYaw) minYaw = yaw;
         if (yaw > maxYaw) maxYaw = yaw;
         if (pitch < minPitch) minPitch = pitch;
@@ -652,9 +984,9 @@ export class GazeCalibrator {
         if (scale > maxScale) maxScale = scale;
       }
     };
-    scan(this.anchors);
-    scan(this.headSamples);
-    scan(this.clicks);
+    scan(slot.anchors);
+    scan(slot.headSamples);
+    scan(slot.clicks);
 
     const yawSpan = maxYaw - minYaw;
     const pitchSpan = maxPitch - minPitch;
@@ -668,60 +1000,62 @@ export class GazeCalibrator {
   }
 
   isReady() {
-    return isFeatureVector(this.wx) && isFeatureVector(this.wy);
+    return this._predictSlot() !== null;
   }
 
   sampleCount() {
-    return this.anchors.length + this.headSamples.length + this.clicks.length;
+    const slot = this._slot();
+    return slot.anchors.length + slot.headSamples.length + slot.clicks.length;
   }
 
   serialize() {
+    const active = serializeSlot(this._slot());
     return {
-      version: 4,
+      version: 6,
       dim: FEATURE_DIM,
+      pupilDim: PUPIL_DIM,
       settings: { ...this.settings },
-      anchors: cloneSamples(this.anchors),
-      headSamples: cloneSamples(this.headSamples),
-      clicks: cloneSamples(this.clicks),
-      wx: this.wx ? [...this.wx] : null,
-      wy: this.wy ? [...this.wy] : null,
+      profiles: {
+        glasses: serializeSlot(this.profiles.glasses),
+        bare: serializeSlot(this.profiles.bare),
+      },
+      anchors: active.anchors,
+      headSamples: active.headSamples,
+      clicks: active.clicks,
+      wx: active.wx,
+      wy: active.wy,
+      vor: active.vor,
     };
   }
 
   load(obj) {
     if (!obj || typeof obj !== "object") return false;
-    if (obj.dim !== FEATURE_DIM) return false;
-    if (!Array.isArray(obj.anchors) || !Array.isArray(obj.clicks)) return false;
+    if (obj.version !== 6 || obj.dim !== FEATURE_DIM) return false;
 
-    const headSamples = obj.headSamples === undefined ? [] : obj.headSamples;
-    if (!Array.isArray(headSamples)) return false;
+    const glassesMode = obj.settings?.glassesMode !== false;
 
-    if (
-      !obj.anchors.every(isValidSample) ||
-      !headSamples.every(isValidSample) ||
-      !obj.clicks.every(isValidSample)
-    ) {
-      return false;
+    if (obj.profiles && typeof obj.profiles === "object") {
+      const gSlot = obj.profiles.glasses ? parseSlot(obj.profiles.glasses) : emptySlot();
+      const bSlot = obj.profiles.bare ? parseSlot(obj.profiles.bare) : emptySlot();
+      if (!gSlot || !bSlot) return false;
+      this.settings = { glassesMode };
+      this.profiles = { glasses: gSlot, bare: bSlot };
+      return true;
     }
 
-    const weightsBothNull = obj.wx === null && obj.wy === null;
-    const weightsBothValid = isFeatureVector(obj.wx) && isFeatureVector(obj.wy);
-    if (!weightsBothNull && !weightsBothValid) return false;
-
-    this.settings = { glassesMode: obj.settings?.glassesMode !== false };
-    this.anchors = cloneSamples(obj.anchors.slice(-MAX_ANCHORS));
-    this.headSamples = cloneSamples(headSamples.slice(-MAX_HEAD_SAMPLES));
-    this.clicks = cloneSamples(obj.clicks.slice(-MAX_CLICKS));
-    this.wx = obj.wx ? [...obj.wx] : null;
-    this.wy = obj.wy ? [...obj.wy] : null;
+    const parsed = parseSlot(obj);
+    if (!parsed) return false;
+    this.settings = { glassesMode };
+    this.profiles = { glasses: emptySlot(), bare: emptySlot() };
+    this.profiles[glassesMode ? "glasses" : "bare"] = parsed;
     return true;
   }
 
-  reset() {
-    this.anchors = [];
-    this.headSamples = [];
-    this.clicks = [];
-    this.wx = null;
-    this.wy = null;
+  reset(all = false) {
+    if (all) {
+      this.profiles = { glasses: emptySlot(), bare: emptySlot() };
+      return;
+    }
+    this.profiles[this.activeProfileKey()] = emptySlot();
   }
 }

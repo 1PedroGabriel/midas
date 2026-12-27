@@ -24,12 +24,21 @@ function softKnee(v) {
 }
 
 export function preprocessEyeRoiPixels(rgba, width, height, opts = {}) {
+  const zeroAppearance = {
+    glareRatio: 0,
+    clippedPixels: 0,
+    contrastRange: 0,
+    darkCx: 0,
+    darkCy: 0,
+    leftRightDiff: 0,
+    topBottomDiff: 0,
+  };
   if (!rgba || !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-    return { glareRatio: 0, clippedPixels: 0, contrastRange: 0 };
+    return zeroAppearance;
   }
   const pixelCount = width * height;
   if (rgba.length < pixelCount * 4) {
-    return { glareRatio: 0, clippedPixels: 0, contrastRange: 0 };
+    return zeroAppearance;
   }
 
   const glareLuma = opts.glareLuma ?? DEFAULT_OPTS.glareLuma;
@@ -187,7 +196,74 @@ export function preprocessEyeRoiPixels(rgba, width, height, opts = {}) {
     }
   }
 
-  return { glareRatio, clippedPixels: glareCount, contrastRange };
+  // Step 4: Glare-resistant eye-patch appearance metrics (dark pupil centroid + luminance gradients)
+  const ix0 = Math.floor(width * 0.15);
+  const ix1 = Math.max(ix0 + 1, Math.ceil(width * 0.85));
+  const iy0 = Math.floor(height * 0.18);
+  const iy1 = Math.max(iy0 + 1, Math.ceil(height * 0.82));
+  const cx = (ix0 + ix1 - 1) * 0.5;
+  const cy = (iy0 + iy1 - 1) * 0.5;
+  const halfW = Math.max(1, (ix1 - ix0) * 0.5);
+  const halfH = Math.max(1, (iy1 - iy0) * 0.5);
+
+  let sumW = 0,
+    sumWx = 0,
+    sumWy = 0;
+  let lSum = 0,
+    lCnt = 0,
+    rSum = 0,
+    rCnt = 0;
+  let tSum = 0,
+    tCnt = 0,
+    bSum = 0,
+    bCnt = 0;
+
+  for (let y = iy0; y < iy1; y++) {
+    const rowOff = y * width;
+    const ny = Math.max(-1, Math.min(1, (y - cy) / halfH));
+    for (let x = ix0; x < ix1; x++) {
+      const p = rowOff + x;
+      if (glareMask[p]) continue;
+      const nx = Math.max(-1, Math.min(1, (x - cx) / halfW));
+      const o4 = p * 4;
+      const l = (0.299 * rgba[o4] + 0.587 * rgba[o4 + 1] + 0.114 * rgba[o4 + 2]) / 255;
+      const inv = 1 - l;
+      const d = inv * inv * inv;
+      sumW += d;
+      sumWx += d * nx;
+      sumWy += d * ny;
+      if (nx < 0) {
+        lSum += l;
+        lCnt++;
+      } else {
+        rSum += l;
+        rCnt++;
+      }
+      if (ny < 0) {
+        tSum += l;
+        tCnt++;
+      } else {
+        bSum += l;
+        bCnt++;
+      }
+    }
+  }
+
+  const clampSigned = (v) => (v < -1 ? -1 : v > 1 ? 1 : v);
+  const darkCx = sumW > 1e-6 ? clampSigned(sumWx / sumW) : 0;
+  const darkCy = sumW > 1e-6 ? clampSigned(sumWy / sumW) : 0;
+  const leftRightDiff = lCnt > 0 && rCnt > 0 ? clampSigned(rSum / rCnt - lSum / lCnt) : 0;
+  const topBottomDiff = tCnt > 0 && bCnt > 0 ? clampSigned(bSum / bCnt - tSum / tCnt) : 0;
+
+  return {
+    glareRatio,
+    clippedPixels: glareCount,
+    contrastRange,
+    darkCx,
+    darkCy,
+    leftRightDiff,
+    topBottomDiff,
+  };
 }
 
 function computeEyeRect(landmarks, indices, width, height) {
@@ -284,13 +360,29 @@ export class GazeFramePreprocessor {
 
   process(video, lastLandmarks, { glassesMode = false } = {}) {
     if (!glassesMode || !video?.videoWidth || !video?.videoHeight) {
-      return { source: video, glareLeft: 0, glareRight: 0, glareRatio: 0, preprocessed: false };
+      return {
+        source: video,
+        glareLeft: 0,
+        glareRight: 0,
+        glareRatio: 0,
+        preprocessed: false,
+        eyeLeft: null,
+        eyeRight: null,
+      };
     }
 
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     if (!this._ensureCanvas(vw, vh)) {
-      return { source: video, glareLeft: 0, glareRight: 0, glareRatio: 0, preprocessed: false };
+      return {
+        source: video,
+        glareLeft: 0,
+        glareRight: 0,
+        glareRatio: 0,
+        preprocessed: false,
+        eyeLeft: null,
+        eyeRight: null,
+      };
     }
 
     this._ctx.drawImage(video, 0, 0, vw, vh);
@@ -298,8 +390,10 @@ export class GazeFramePreprocessor {
     if (lastLandmarks?.length >= 478) {
       const leftRect = computeEyeRect(lastLandmarks, LEFT_EYE_IDXS, vw, vh);
       const rightRect = computeEyeRect(lastLandmarks, RIGHT_EYE_IDXS, vw, vh);
-      const glareLeft = leftRect ? this._processRect(leftRect).glareRatio : 0;
-      const glareRight = rightRect ? this._processRect(rightRect).glareRatio : 0;
+      const leftStats = leftRect ? this._processRect(leftRect) : null;
+      const rightStats = rightRect ? this._processRect(rightRect) : null;
+      const glareLeft = leftStats ? leftStats.glareRatio : 0;
+      const glareRight = rightStats ? rightStats.glareRatio : 0;
 
       this._lastLeft = leftRect;
       this._lastRight = rightRect;
@@ -310,6 +404,22 @@ export class GazeFramePreprocessor {
         glareRight,
         glareRatio: (glareLeft + glareRight) / 2,
         preprocessed: true,
+        eyeLeft: leftStats
+          ? {
+              darkCx: leftStats.darkCx,
+              darkCy: leftStats.darkCy,
+              leftRightDiff: leftStats.leftRightDiff,
+              topBottomDiff: leftStats.topBottomDiff,
+            }
+          : null,
+        eyeRight: rightStats
+          ? {
+              darkCx: rightStats.darkCx,
+              darkCy: rightStats.darkCy,
+              leftRightDiff: rightStats.leftRightDiff,
+              topBottomDiff: rightStats.topBottomDiff,
+            }
+          : null,
       };
     }
 
@@ -328,6 +438,8 @@ export class GazeFramePreprocessor {
       glareRight: stats.glareRatio,
       glareRatio: stats.glareRatio,
       preprocessed: true,
+      eyeLeft: null,
+      eyeRight: null,
     };
   }
 

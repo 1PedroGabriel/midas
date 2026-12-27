@@ -42,11 +42,20 @@ const en = {
   glassesOff: "Off",
   eyePreviewLabel: "Eyes",
   btnStart: "Start (~15s)",
+  btnStartPaired: "Pro: bare + glasses (~25s)",
   btnGoTest: "Go straight to test",
+  pairedBareTitle: "Step 1 of 2 · Without glasses",
+  pairedBareDesc:
+    "Remove your glasses for 12 seconds so Midas learns your clean eye geometry.",
+  pairedGlassesTitle: "Step 2 of 2 · Put glasses back on",
+  pairedGlassesDesc:
+    "Now put your glasses on. Midas adapts only the optical offset of your lenses (~10s).",
+  pairedReady: "Ready",
+  lensTag: "Lens",
 
   // Stage 2 — Continuous ~15s Flow
-  pursuitPrompt: "Follow the dot with your eyes",
-  headPrompt: "Look at the dot and move your head naturally",
+  pursuitPrompt: "Keep head still and move ONLY your eyes to each dot",
+  headPrompt: "Keep eyes locked on the dot and gently move your head (so moving won't shift the pointer)",
   calCancel: "Cancel (Esc)",
   calSaving: "Saving…",
   calSaveError: "Could not capture enough clear frames. Try again with even light.",
@@ -167,11 +176,20 @@ const pt = {
   glassesOff: "Desligado",
   eyePreviewLabel: "Olhos",
   btnStart: "Começar (~15s)",
+  btnStartPaired: "Pro: sem + com óculos (~25s)",
   btnGoTest: "Ir direto ao teste",
+  pairedBareTitle: "Passo 1 de 2 · Sem óculos",
+  pairedBareDesc:
+    "Tire os óculos por 12 segundos para o Midas aprender a geometria limpa do seu olho.",
+  pairedGlassesTitle: "Passo 2 de 2 · Coloque os óculos",
+  pairedGlassesDesc:
+    "Agora coloque os óculos. O Midas ajusta só a distorção óptica das suas lentes (~10s).",
+  pairedReady: "Pronto",
+  lensTag: "Lente",
 
   // Stage 2 — Continuous ~15s Flow
-  pursuitPrompt: "Siga a bolinha com os olhos",
-  headPrompt: "Olhe pra bolinha e mexa a cabeça naturalmente",
+  pursuitPrompt: "Cabeça parada: mexa SÓ os olhos pra cada bolinha",
+  headPrompt: "Olhe fixo pra bolinha e mexa a cabeça devagar (pra não deslocar o ponteiro)",
   calCancel: "Cancelar (Esc)",
   calSaving: "Salvando…",
   calSaveError: "Não foi possível capturar quadros nítidos. Tente de novo com boa luz.",
@@ -595,6 +613,14 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-off
 }
 .cal-dot.pulse{animation:cal-pulse 1.5s ease-in-out infinite}
 .cal-dot.saving{background:var(--ok);transform:scale(1.18)}
+.cal-step-card{
+  position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(420px,calc(100vw - 32px));padding:24px 22px;
+  background:var(--surface);border:1px solid var(--line-strong);
+  border-radius:14px;box-shadow:var(--shadow);text-align:center;z-index:5;
+}
+.cal-step-card h2{margin:0 0 8px;font-size:19px;font-weight:650;letter-spacing:-.02em}
+.cal-step-card p{margin:0 0 18px;font-size:13.5px;color:var(--muted);line-height:1.5}
 @keyframes cal-pulse{
   0%,100%{box-shadow:0 0 0 7px var(--accent-soft),0 0 20px color-mix(in srgb,var(--accent) 44%,transparent)}
   50%{box-shadow:0 0 0 12px var(--accent-soft),0 0 30px color-mix(in srgb,var(--accent) 58%,transparent)}
@@ -749,6 +775,7 @@ import {
   extractPoseInfo,
   GazeCalibrator,
   OneEuroFilter,
+  trimAnchorBurst,
 } from "/__midas/gaze/math.js";
 
 const T = JSON.parse(document.getElementById("midas-i18n").textContent);
@@ -767,25 +794,29 @@ const CLICK_MAX_AGE_MS = 300;
 const SAVE_THROTTLE_MS = 1500;
 const GLARE_CAPTURE_MAX = 0.40;
 
-// Step A (~10s): Smooth Continuous Pursuit across perimeter + diagonals + center
-const PURSUIT_WAYPOINTS = [
-  [0.5, 0.5],
-  [0.12, 0.12], [0.88, 0.12],
-  [0.88, 0.50], [0.12, 0.50],
-  [0.12, 0.88], [0.88, 0.88],
-  [0.70, 0.30], [0.30, 0.70],
+// Step A (~10s): 9-Point Stationary-Dwell Auto-Calibration (zero clicking, zero pursuit lag)
+const DWELL_POINTS = [
   [0.50, 0.50],
+  [0.08, 0.08],
+  [0.50, 0.08],
+  [0.92, 0.08],
+  [0.92, 0.50],
+  [0.92, 0.92],
+  [0.50, 0.92],
+  [0.08, 0.92],
+  [0.08, 0.50],
 ];
-const PURSUIT_DURATION_MS = 10000;
-const PURSUIT_GRACE_MS = 450;
-const PURSUIT_SAMPLE_GAP_MS = 80;
+const DWELL_GLIDE_MS = 300;
+const DWELL_SETTLE_MS = 300;
+const DWELL_HOLD_MS = 520;
+const DWELL_SAMPLE_GAP_MS = 40;
 
-// Step B (~5s): Natural Free Head Movement at center
-const HEAD_DURATION_MS = 5500;
-const HEAD_MIN_MS = 5000;
-const HEAD_MAX_MS = 6500;
-const HEAD_MAX_SAMPLES = 60;
-const HEAD_SAMPLE_GAP_MS = 85;
+// Step B (~6s): Natural Free Head Movement & slight lean at center
+const HEAD_DURATION_MS = 6000;
+const HEAD_MIN_MS = 5200;
+const HEAD_MAX_MS = 7000;
+const HEAD_MAX_SAMPLES = 70;
+const HEAD_SAMPLE_GAP_MS = 75;
 const HEAD_YAW_GOAL = 0.28;
 const HEAD_PITCH_GOAL = 0.18;
 const HEAD_SCALE_GOAL = 0.09;
@@ -847,8 +878,8 @@ function getPose(feat, landmarks, matrix) {
             : (feat ? feat[18] : 0),
     };
   }
-  if (feat && feat.length >= 19) {
-    return { yaw: feat[13], pitch: feat[14], scale: feat[18] };
+  if (feat && feat.length >= 16) {
+    return { yaw: feat[12], pitch: feat[13], scale: feat[15] };
   }
   return null;
 }
@@ -872,26 +903,16 @@ function readCoverageScore(cov) {
   return 0;
 }
 
-function samplePursuit(progress) {
-  const t = clamp(progress, 0, 1);
-  const segs = PURSUIT_WAYPOINTS.length - 1;
-  const scaled = t * segs;
-  const idx = Math.min(segs - 1, Math.floor(scaled));
-  const local = scaled - idx;
-  const eased = 0.5 - 0.5 * Math.cos(Math.PI * local);
-  const a = PURSUIT_WAYPOINTS[idx];
-  const b = PURSUIT_WAYPOINTS[idx + 1];
-  return [
-    a[0] + (b[0] - a[0]) * eased,
-    a[1] + (b[1] - a[1]) * eased,
-  ];
+function easeInOut(t) {
+  const c = clamp(t, 0, 1);
+  return 0.5 - 0.5 * Math.cos(Math.PI * c);
 }
 
 function boot() {
   const calibrator = new GazeCalibrator();
   const preprocessor = new GazeFramePreprocessor();
-  const filterX = new OneEuroFilter({ minCutoff: 1.0, beta: 0.008, dCutoff: 1.0 });
-  const filterY = new OneEuroFilter({ minCutoff: 1.0, beta: 0.008, dCutoff: 1.0 });
+  const filterX = new OneEuroFilter({ minCutoff: 1.2, beta: 0.04, dCutoff: 1.0 });
+  const filterY = new OneEuroFilter({ minCutoff: 1.2, beta: 0.04, dCutoff: 1.0 });
 
   let stage = 1; // 1 = setup, 2 = training overlay, 3 = live test arena
   let modelReady = false;
@@ -921,6 +942,8 @@ function boot() {
   // Training state
   let cal = null;
   let backupProfile = null;
+  let backupGlassesMode = null;
+  let pairedPending = null;
 
   // Voice state
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -955,6 +978,7 @@ function boot() {
   const s3GlassesState = $("s3GlassesState");
 
   const startBtn = $("startBtn");
+  const startPairedBtn = $("startPairedBtn");
   const goTestBtn = $("goTestBtn");
   const setupToast = $("setupToast");
 
@@ -964,6 +988,10 @@ function boot() {
   const calCancelBtn = $("calCancelBtn");
   const calTarget = $("calTarget");
   const calDot = $("calDot");
+  const calStepCard = $("calStepCard");
+  const calStepTitle = $("calStepTitle");
+  const calStepDesc = $("calStepDesc");
+  const calStepReadyBtn = $("calStepReadyBtn");
   const headRing = $("headRing");
   const headRingArc = $("headRingArc");
 
@@ -1036,13 +1064,20 @@ function boot() {
   function updateAccuracyPill() {
     const px = formatAccuracyPx();
     const cov = readHeadCoverage();
-    accPill.textContent = px !== null ? fmt(T.accVal, { px }) : T.accEmpty;
+    const summary = calibrator.profileSummary?.();
+    const base = px !== null ? fmt(T.accVal, { px }) : T.accEmpty;
+    const adapted = Boolean(summary?.glassesAdaptedFromBare && glassesMode);
+    accPill.textContent = adapted && px !== null ? base + " · " + T.lensTag : base;
     accPill.title = fmt(T.accTitle, { cov });
   }
 
   function updateSetupUI() {
     const ready = modelReady && trackerReady && cameraReady;
     startBtn.disabled = !ready;
+    if (startPairedBtn) {
+      startPairedBtn.hidden = !glassesMode;
+      startPairedBtn.disabled = !ready;
+    }
     goTestBtn.hidden = !calibrator.isReady();
     goTestBtn.disabled = !ready || !calibrator.isReady();
 
@@ -1085,7 +1120,10 @@ function boot() {
   async function toggleGlassesMode() {
     glassesMode = !glassesMode;
     calibrator.setSettings?.({ glassesMode });
+    filterX.reset();
+    filterY.reset();
     syncGlassesUI();
+    updateAccuracyPill();
     if (calibrator.isReady()) {
       await saveProfileNow();
     }
@@ -1321,6 +1359,8 @@ function boot() {
       const feat = extractGazeFeatures(landmarks, matrix, blendshapes, {
         glareLeft: proc?.glareLeft ?? 0,
         glareRight: proc?.glareRight ?? 0,
+        eyeLeft: proc?.eyeLeft ?? null,
+        eyeRight: proc?.eyeRight ?? null,
       });
       const pose = getPose(feat, landmarks, matrix);
 
@@ -1374,11 +1414,66 @@ function boot() {
     calDot.className = "cal-dot pulse";
   }
 
-  function startTraining({ headOnly = false, returnStage = 1 } = {}) {
+  function showPairedPrompt(phase, returnStage) {
+    pairedPending = { phase, returnStage };
+    cal = null;
+    calTarget.hidden = true;
+    calPrompt.textContent = "";
+    calProgressBar.style.width = phase === "glasses" ? "50%" : "0%";
+    calStepTitle.textContent =
+      phase === "glasses" ? T.pairedGlassesTitle : T.pairedBareTitle;
+    calStepDesc.textContent =
+      phase === "glasses" ? T.pairedGlassesDesc : T.pairedBareDesc;
+    calStepCard.hidden = false;
+    setStage(2);
+    setTimeout(() => calStepReadyBtn?.focus(), 40);
+  }
+
+  function startPairedTraining(returnStage = 1) {
     if (!cameraReady || !trackerReady) return;
     backupProfile = calibrator.isReady() ? calibrator.serialize() : null;
+    backupGlassesMode = glassesMode;
+    showPairedPrompt("bare", returnStage);
+  }
+
+  function beginPairedPhase() {
+    if (!pairedPending) return;
+    const { phase, returnStage } = pairedPending;
+    pairedPending = null;
+    calStepCard.hidden = true;
+    calTarget.hidden = false;
+    const isGlasses = phase === "glasses";
+    glassesMode = isGlasses;
+    calibrator.setSettings?.({ glassesMode });
+    syncGlassesUI();
+    startTraining({
+      headOnly: false,
+      returnStage,
+      pairedPhase: phase,
+      keepBackup: true,
+      dwellHoldMs: isGlasses ? 450 : 520,
+      headMs: isGlasses ? 3800 : 5200,
+    });
+  }
+
+  function startTraining({
+    headOnly = false,
+    returnStage = 1,
+    pairedPhase = null,
+    keepBackup = false,
+    dwellHoldMs = DWELL_HOLD_MS,
+    headMs = HEAD_DURATION_MS,
+  } = {}) {
+    if (!cameraReady || !trackerReady) return;
+    if (!keepBackup) {
+      backupProfile = calibrator.isReady() ? calibrator.serialize() : null;
+      backupGlassesMode = glassesMode;
+    }
+    pairedPending = null;
+    calStepCard.hidden = true;
+    calTarget.hidden = false;
     if (!headOnly) {
-      calibrator.reset();
+      calibrator.reset(false);
     }
     calibrator.setSettings?.({ glassesMode });
 
@@ -1386,6 +1481,15 @@ function boot() {
     cal = {
       headOnly,
       returnStage,
+      pairedPhase,
+      dwellHoldMs,
+      dwellStepMs: DWELL_GLIDE_MS + DWELL_SETTLE_MS + dwellHoldMs,
+      pointIdx: 0,
+      pointStart: now,
+      fromX: 0.5,
+      fromY: 0.5,
+      burst: [],
+      headMs,
       step: headOnly ? "B" : "A",
       stepStart: now,
       curX: 0.5,
@@ -1411,22 +1515,32 @@ function boot() {
   }
 
   function cancelTraining() {
-    if (!cal) return;
-    const ret = cal.returnStage;
+    if (!cal && !pairedPending) return;
+    const ret = cal?.returnStage ?? pairedPending?.returnStage ?? 1;
     cal = null;
+    pairedPending = null;
+    calStepCard.hidden = true;
+    calTarget.hidden = false;
+    if (backupGlassesMode !== null) {
+      glassesMode = backupGlassesMode;
+      backupGlassesMode = null;
+    }
     if (backupProfile) {
       calibrator.load(backupProfile);
       backupProfile = null;
     } else {
-      calibrator.reset();
+      calibrator.reset(false);
     }
     calibrator.setSettings?.({ glassesMode });
+    syncGlassesUI();
+    updateAccuracyPill();
     updateSetupUI();
     setStage(ret === 3 && calibrator.isReady() ? 3 : 1);
   }
 
   function computeHeadProgress(elapsed) {
-    const timeFrac = clamp(elapsed / HEAD_DURATION_MS, 0, 1);
+    const dur = cal?.headMs || HEAD_DURATION_MS;
+    const timeFrac = clamp(elapsed / dur, 0, 1);
     let motionFrac = 0;
     if (Number.isFinite(cal.minYaw) && cal.maxYaw >= cal.minYaw) {
       const yawFrac = clamp((cal.maxYaw - cal.minYaw) / HEAD_YAW_GOAL, 0, 1);
@@ -1437,20 +1551,48 @@ function boot() {
     return clamp(0.72 * timeFrac + 0.28 * motionFrac, 0, 1);
   }
 
+  function commitDwellPoint() {
+    if (!cal || !cal.burst.length) return;
+    const pt = DWELL_POINTS[cal.pointIdx];
+    const clean = trimAnchorBurst(cal.burst, 0.65);
+    for (const f of clean) calibrator.addAnchor(f, pt[0], pt[1]);
+    cal.burst = [];
+  }
+
   function tickCalVisuals(now) {
     if (!cal || cal.saving) return;
     const elapsed = now - cal.stepStart;
+    const aTotal = DWELL_POINTS.length * cal.dwellStepMs;
+    const hDur = cal.headMs || HEAD_DURATION_MS;
 
     if (cal.step === "A") {
-      const p = clamp(elapsed / PURSUIT_DURATION_MS, 0, 1);
-      const [x, y] = samplePursuit(p);
-      cal.curX = x;
-      cal.curY = y;
-      setTargetPos(x, y);
-      const overall = (elapsed / (PURSUIT_DURATION_MS + HEAD_DURATION_MS)) * 100;
+      const pt = DWELL_POINTS[cal.pointIdx];
+      const ptElapsed = now - cal.pointStart;
+      if (ptElapsed < DWELL_GLIDE_MS) {
+        const g = easeInOut(ptElapsed / DWELL_GLIDE_MS);
+        cal.curX = cal.fromX + (pt[0] - cal.fromX) * g;
+        cal.curY = cal.fromY + (pt[1] - cal.fromY) * g;
+        calDot.className = "cal-dot";
+      } else {
+        cal.curX = pt[0];
+        cal.curY = pt[1];
+        calDot.className = "cal-dot pulse";
+      }
+      setTargetPos(cal.curX, cal.curY);
+      const doneMs = cal.pointIdx * cal.dwellStepMs + Math.min(ptElapsed, cal.dwellStepMs);
+      const overall = (doneMs / (aTotal + hDur)) * 100;
       calProgressBar.style.width = clamp(overall, 0, 100).toFixed(2) + "%";
-      if (elapsed >= PURSUIT_DURATION_MS) {
-        enterHeadStep(now);
+
+      if (ptElapsed >= cal.dwellStepMs) {
+        commitDwellPoint();
+        cal.fromX = pt[0];
+        cal.fromY = pt[1];
+        cal.pointIdx += 1;
+        cal.pointStart = now;
+        cal.lastSampleAt = 0;
+        if (cal.pointIdx >= DWELL_POINTS.length) {
+          enterHeadStep(now);
+        }
       }
       return;
     }
@@ -1464,12 +1606,12 @@ function boot() {
     headRingArc.style.strokeDashoffset = (100 - ringFrac * 100).toFixed(2);
     const overall = cal.headOnly
       ? ringFrac * 100
-      : ((PURSUIT_DURATION_MS + ringFrac * HEAD_DURATION_MS) / (PURSUIT_DURATION_MS + HEAD_DURATION_MS)) * 100;
+      : ((aTotal + ringFrac * hDur) / (aTotal + hDur)) * 100;
     calProgressBar.style.width = clamp(overall, 0, 100).toFixed(2) + "%";
 
     if (
-      (elapsed >= HEAD_MIN_MS && cal.headSamples >= 4) ||
-      elapsed >= HEAD_MAX_MS
+      (elapsed >= Math.max(2500, hDur - 500) && cal.headSamples >= 4) ||
+      elapsed >= hDur + 1000
     ) {
       finishTraining();
     }
@@ -1477,16 +1619,17 @@ function boot() {
 
   function tickCalCapture(now, feat, pose) {
     if (!cal || cal.saving) return;
-    const elapsed = now - cal.stepStart;
 
     if (cal.step === "A") {
+      const ptElapsed = now - cal.pointStart;
       if (
         feat &&
-        elapsed >= PURSUIT_GRACE_MS &&
+        ptElapsed >= DWELL_GLIDE_MS + DWELL_SETTLE_MS &&
+        ptElapsed <= cal.dwellStepMs &&
         lastGlareRatio < GLARE_CAPTURE_MAX &&
-        now - cal.lastSampleAt >= PURSUIT_SAMPLE_GAP_MS
+        now - cal.lastSampleAt >= DWELL_SAMPLE_GAP_MS
       ) {
-        calibrator.addAnchor(feat, cal.curX, cal.curY);
+        cal.burst.push(feat);
         cal.lastSampleAt = now;
       }
       return;
@@ -1516,6 +1659,7 @@ function boot() {
   async function finishTraining() {
     if (!cal || cal.saving) return;
     const ret = cal.returnStage;
+    const phase = cal.pairedPhase;
     cal.saving = true;
     calProgressBar.style.width = "100%";
     headRingArc.style.strokeDashoffset = "0";
@@ -1525,12 +1669,27 @@ function boot() {
     calibrator.setSettings?.({ glassesMode });
     const ok = calibrator.fit();
     if (!ok) {
+      if (backupGlassesMode !== null) {
+        glassesMode = backupGlassesMode;
+        backupGlassesMode = null;
+      }
       if (backupProfile) calibrator.load(backupProfile);
-      else calibrator.reset();
+      else calibrator.reset(false);
       backupProfile = null;
       cal = null;
+      pairedPending = null;
+      calStepCard.hidden = true;
+      calTarget.hidden = false;
+      syncGlassesUI();
       setStage(ret === 3 && calibrator.isReady() ? 3 : 1);
       showToast(T.calSaveError, 3400);
+      return;
+    }
+
+    if (phase === "bare") {
+      await saveProfileNow();
+      if (destroyed) return;
+      showPairedPrompt("glasses", ret);
       return;
     }
 
@@ -1539,9 +1698,11 @@ function boot() {
     try { calibrator.headCoverage(); } catch {}
 
     backupProfile = null;
+    backupGlassesMode = null;
     const saved = await saveProfileNow();
     if (destroyed) return;
     cal = null;
+    pairedPending = null;
     updateAccuracyPill();
     updateSetupUI();
     setStage(3);
@@ -1799,6 +1960,8 @@ function boot() {
   s3GlassesToggle.addEventListener("click", () => toggleGlassesMode());
 
   startBtn.addEventListener("click", () => startTraining({ headOnly: false, returnStage: 1 }));
+  startPairedBtn?.addEventListener("click", () => startPairedTraining(1));
+  calStepReadyBtn?.addEventListener("click", () => beginPairedPhase());
   goTestBtn.addEventListener("click", () => {
     if (calibrator.isReady()) setStage(3);
   });
@@ -1837,7 +2000,7 @@ function boot() {
     clearTimeout(saveTimer);
     saveTimer = 0;
     await deleteProfile();
-    calibrator.reset();
+    calibrator.reset(true);
     calibrator.setSettings?.({ glassesMode });
     updateAccuracyPill();
     updateSetupUI();
@@ -1858,6 +2021,11 @@ function boot() {
       } else if (resetArmed) {
         disarmReset();
       }
+      return;
+    }
+    if ((e.key === " " || e.key === "Enter") && stage === 2 && pairedPending) {
+      e.preventDefault();
+      beginPairedPhase();
       return;
     }
     if (e.altKey && (e.key === "v" || e.key === "V") && !e.repeat && stage === 3) {
@@ -2012,6 +2180,7 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
 
         <div class="setup-actions">
           <button id="startBtn" type="button" class="lg" disabled>${esc(t.btnStart)}</button>
+          <button id="startPairedBtn" type="button" class="ghost lg" disabled>${esc(t.btnStartPaired)}</button>
           <button id="goTestBtn" type="button" class="ghost lg" hidden>${esc(t.btnGoTest)}</button>
         </div>
         <div id="setupToast" class="setup-toast" role="status" aria-live="polite"></div>
@@ -2085,6 +2254,11 @@ export function renderVisionPage({ hasApp = false, acceptLanguage = "" } = {}) {
   <div id="calTarget" role="button" tabindex="0" aria-label="${esc(t.headPrompt)}">
     ${headRingSvg}
     <div id="calDot" class="cal-dot pulse"></div>
+  </div>
+  <div id="calStepCard" class="cal-step-card" hidden>
+    <h2 id="calStepTitle"></h2>
+    <p id="calStepDesc"></p>
+    <button id="calStepReadyBtn" type="button" class="lg">${esc(t.pairedReady)}</button>
   </div>
 </div>
 

@@ -26,7 +26,7 @@ import { ensureGazeModels, readGazeProfile } from "./gaze-models.js";
 import pkg from "../package.json" with { type: "json" };
 // Agents without the Midas skill operate from these instructions and the tool descriptions.
 const instructions = `Midas lets the user point at exactly what they mean in their running web app and ask for changes there, without switching between the screen and the chat. You get each request with its context.
-When the user asks to design or visually edit their app, make it zero-friction and fast: for standalone apps, call open_design immediately on turn 1; for multi-service, backend, or container projects, never run independent checks and startup steps one by one — launch parallel micro-subagents on the fastest/lightweight model (flash_lite, flash, haiku, or fastest available in your client; or parallel tool calls when subagents are unavailable), each owning one small startup job simultaneously (e.g., ports/Docker/backend in parallel with deps/.env.example/frontend) so everything comes up together. Do not read app source, routes, middleware, CSP or .env up front (Midas's proxy handles cookies, CSP and redirects), and speak in plain language without jargon or excuses. Call open_design with the app folder's absolute path for a standalone dev/start script or static HTML folder (Midas creates an isolated draft copy and starts it, or pass command for a custom dev server). When the app runs behind a backend, containers or stopped services, attach its local url if already listening; otherwise tell the user in one plain line what you are starting and start the full setup immediately — never refuse or make excuses about Docker, containers or local services. If Docker Desktop is stopped, run docker desktop start or launch the app directly and poll docker info up to ~60s (cold starts take 30–60s) before bringing the stack up. Only if a real attempt fails, times out or truly requires the user (login, VPN, OS permission prompt, sandbox block), never leave a passive excuse or technical jargon: offer 2–3 simple, plain-language options (using your client's interactive choice tool when available), including opening what can run right now and a simple option for the user to start it with one copy-paste command and reply ready or paste the URL.
+When the user asks to design or visually edit their app, make it zero-friction and fast: call open_design FIRST on turn 1 (do not read app source, routes, middleware, CSP or .env, or run shell checks first). Midas auto-attaches live local ports, auto-detects single-app monorepo subfolders, and starts standalone apps directly. ONLY if open_design reports the app is stopped, use its returned startup blueprint and NEVER run checks or startup commands sequentially in the main turn: immediately launch 2–3 parallel micro-subagents in the SAME turn pinned to the fastest lightweight model (flash_lite, flash, haiku, or fastest available in your client; or parallel tool calls when subagents are unavailable) — one for Docker Desktop/containers/backend and one for .env.example/missing deps/frontend dev server — then attach open_design the instant the local URL answers. Speak in plain language without jargon or excuses. If Docker Desktop is stopped, run docker desktop start or launch the app directly and poll docker info up to ~60s (cold starts take 30–60s) before bringing the stack up. Only if a real attempt fails, times out or truly requires the user (login, VPN, OS permission prompt, sandbox block), never leave a passive excuse or technical jargon: offer 2–3 simple, plain-language options (using your client's interactive choice tool when available), including opening what can run right now and a simple option for the user to start it with one copy-paste command and reply ready or paste the URL.
 If the user invokes /midas vision or asks to set up, calibrate, or test eye tracking and voice, call open_design with vision: true (Midas downloads local eye-tracking models automatically if missing and opens the Vision adaptation & live test studio where the user can adapt to free head movement and test gaze + voice).
 Then call wait_for_request, which blocks until the user sends something, and call it again after each result until it returns closed or the user stops. Without a pending wait nobody listens, and the user has to go back to the chat. If your client moves the call to the background, it is still listening: do not call it again, end your turn, and its result will wake you. On idle, call it again without messaging the user; if idle carries context, your last edit probably broke something, so check that first. For each request: reuse the styles and CSS variables from the selection payload, locate the target, make the edit directly (send_feedback is optional for quick single-file edits since wait_for_request already shows In progress), skip full builds/test suites for pure visual CSS/text tweaks (live preview verifies them), call finish_request, then immediately call wait_for_request again.
 Handle a request as if it had been typed in the chat, whether it is about design, backend, services or configuration, with all your usual tools. The user is looking at the panel: put results and questions in the finish_request feedback, and the answer arrives as a new request. Results may carry context with page errors, failed HTTP requests and dev server output; get_diagnostics returns it at any time.
@@ -117,21 +117,32 @@ function detectMode(root, command) {
     return { mode: "static" };
 }
 // Auto-picks a single frontend subfolder in common monorepo layouts.
-function detectWebSubfolder(root) {
+const webSubfolderCandidates = [
+  "web",
+  "frontend",
+  "client",
+  "app",
+  "apps/web",
+  "packages/web",
+  "apps/frontend",
+  "packages/frontend",
+  "ui",
+  "site",
+  "portal",
+  "dashboard",
+];
+function listWebSubfolders(root) {
   const hits = [];
-  for (const rel of [
-    "web",
-    "frontend",
-    "client",
-    "app",
-    "apps/web",
-    "packages/web",
-  ]) {
+  for (const rel of webSubfolderCandidates) {
     const sub = resolve(root, rel);
     if (!statSync(sub, { throwIfNoEntry: false })?.isDirectory()) continue;
     const found = detectMode(sub, undefined);
-    if (found) hits.push({ root: sub, ...found });
+    if (found) hits.push({ rel, root: sub, ...found });
   }
+  return hits;
+}
+function detectWebSubfolder(root) {
+  const hits = listWebSubfolders(root);
   return hits.length === 1 ? hits[0] : null;
 }
 const manifestFiles = [
@@ -148,6 +159,13 @@ const manifestFiles = [
   "Cargo.toml",
   "Makefile",
 ];
+function missingEnvHint(dir) {
+  if (existsSync(resolve(dir, ".env"))) return null;
+  for (const ex of [".env.example", ".env.sample"]) {
+    if (existsSync(resolve(dir, ex))) return ex + " (no .env)";
+  }
+  return null;
+}
 function inspectProjectHints(root) {
   const hints = [];
   for (const f of manifestFiles) {
@@ -159,7 +177,21 @@ function inspectProjectHints(root) {
     !existsSync(resolve(root, "node_modules"))
   )
     hints.push("missing node_modules");
-  return { hasManifest, hints };
+  const rootEnv = missingEnvHint(root);
+  if (rootEnv) hints.push(rootEnv);
+  const subs = listWebSubfolders(root);
+  for (const sub of subs) {
+    const parts = [sub.mode + (sub.script ? ":" + sub.script : "")];
+    if (
+      existsSync(resolve(sub.root, "package.json")) &&
+      !existsSync(resolve(sub.root, "node_modules"))
+    )
+      parts.push("missing node_modules");
+    const subEnv = missingEnvHint(sub.root);
+    if (subEnv) parts.push(subEnv);
+    hints.push(sub.rel + " (" + parts.join(", ") + ")");
+  }
+  return { hasManifest: hasManifest || subs.length > 0, hints };
 }
 // A cancelled request's edits must not outlive it, whoever notices first.
 // keep: the agent may not know yet and still be editing.
@@ -370,8 +402,10 @@ tool(
                 "Midas cannot serve " +
                   root +
                   " directly (no dev/start script or index.html found)." +
-                  (hints.length ? " Detected: " + hints.join(", ") + "." : "") +
-                  " Start your backend/containers or dev server and pass its local url, or pass command to run a custom dev server in a draft.",
+                  (hints.length
+                    ? " Startup blueprint: " + hints.join(", ") + "."
+                    : "") +
+                  " Launch parallel lightweight-model micro-subagents (flash_lite/flash/haiku) in ONE turn: one for containers/Docker/backend and one for .env/deps/frontend dev server, then call open_design with the local url once it answers.",
               );
             }
           }

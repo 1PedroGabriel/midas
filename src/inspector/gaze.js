@@ -2,6 +2,7 @@ import {
   extractGazeFeatures,
   GazeCalibrator,
   OneEuroFilter,
+  trimAnchorBurst,
 } from "./gaze-math.js";
 import { GazeFramePreprocessor } from "../gaze-preprocess.js";
 import { hitTarget } from "./icons.js";
@@ -71,8 +72,8 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
 
   const calibrator = new GazeCalibrator();
   const preprocessor = new GazeFramePreprocessor();
-  const filterX = new OneEuroFilter();
-  const filterY = new OneEuroFilter();
+  const filterX = new OneEuroFilter({ minCutoff: 1.2, beta: 0.04, dCutoff: 1.0 });
+  const filterY = new OneEuroFilter({ minCutoff: 1.2, beta: 0.04, dCutoff: 1.0 });
   let glassesMode = true;
   let lastLandmarks = null;
   let landmarker = null;
@@ -385,11 +386,12 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
   function handleCalClick() {
     if (!calibrating || calIndex >= CAL_POINTS.length) return;
     const [px, py] = CAL_POINTS[calIndex];
-    const samples = featureRing.length
+    const rawSamples = featureRing.length
       ? featureRing.slice(-CAL_SAMPLES).map((entry) => entry.feat)
       : lastFeatures
         ? [lastFeatures]
         : [];
+    const samples = trimAnchorBurst(rawSamples, 0.65);
     for (const feat of samples) calibrator.addAnchor(feat, px, py);
     featureRing = [];
     calIndex += 1;
@@ -439,7 +441,12 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
       lastLandmarks,
       res.facialTransformationMatrixes?.[0]?.data,
       res.faceBlendshapes?.[0]?.categories,
-      { glareLeft: proc.glareLeft, glareRight: proc.glareRight },
+      {
+        glareLeft: proc.glareLeft,
+        glareRight: proc.glareRight,
+        eyeLeft: proc.eyeLeft,
+        eyeRight: proc.eyeRight,
+      },
     );
     if (feat) {
       lastFeatures = feat;
@@ -458,16 +465,11 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
       return;
     }
     const tSec = now / 1000;
-    const gx = clamp(
-      filterX.filter(pred.x * innerWidth, tSec),
-      0,
-      Math.max(0, innerWidth - 1),
-    );
-    const gy = clamp(
-      filterY.filter(pred.y * innerHeight, tSec),
-      0,
-      Math.max(0, innerHeight - 1),
-    );
+    // Filter normalized 0..1 coordinates BEFORE scaling to pixels so OneEuro beta behaves correctly.
+    const fx = clamp(filterX.filter(pred.x, tSec), 0, 1);
+    const fy = clamp(filterY.filter(pred.y, tSec), 0, 1);
+    const gx = clamp(fx * innerWidth, 0, Math.max(0, innerWidth - 1));
+    const gy = clamp(fy * innerHeight, 0, Math.max(0, innerHeight - 1));
     dot.style.left = gx + "px";
     dot.style.top = gy + "px";
     dot.hidden = false;
@@ -617,6 +619,7 @@ export function attachGaze({ $, ui, host, panel, token, select, isClosed }) {
       if (isClosed?.() || !token) return;
       glassesMode = !glassesMode;
       calibrator.setSettings?.({ glassesMode });
+      resetFilters();
       syncGlassesBtn();
       if (calibrated) scheduleSave();
     });

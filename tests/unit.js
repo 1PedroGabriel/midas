@@ -42,6 +42,7 @@ import {
   detectPackageManager,
   stripAnsi,
   localUrls,
+  probeLocalWebServer,
   startDevServer,
 } from "../src/runner.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -2267,10 +2268,38 @@ test("gaze-preprocess: removes specular glare and increases sclera-vs-iris contr
     contrastAfter > contrastBefore,
     `expected sclera-vs-iris contrast to increase from ${contrastBefore}, got ${contrastAfter}`,
   );
+
+  // Eye-patch appearance metrics track dark pupil moving left vs right even under glare
+  const renderEye = (cx) => {
+    const buf = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const o = (y * width + x) * 4;
+        const inPupil = Math.abs(x - cx) <= 4 && y >= 7 && y <= 16;
+        const inGlare = Math.abs(x - cx) <= 1 && y >= 9 && y <= 11;
+        const v = inGlare ? 250 : inPupil ? 45 : 190;
+        buf[o] = v;
+        buf[o + 1] = v;
+        buf[o + 2] = v;
+        buf[o + 3] = 255;
+      }
+    }
+    return preprocessEyeRoiPixels(buf, width, height);
+  };
+  const leftStats = renderEye(13);
+  const rightStats = renderEye(27);
+  assert(
+    leftStats.darkCx < rightStats.darkCx - 0.3,
+    `expected darkCx left (${leftStats.darkCx}) < right (${rightStats.darkCx})`,
+  );
+  assert(
+    leftStats.leftRightDiff > rightStats.leftRightDiff + 0.05,
+    `expected leftRightDiff left (${leftStats.leftRightDiff}) > right (${rightStats.leftRightDiff})`,
+  );
 });
 
-test("gaze-math: extractGazeFeatures returns finite 18-dim pupil-first vector, extractPoseInfo works, and blinks/invalid landmarks are rejected", () => {
-  assert.equal(FEATURE_DIM, 18);
+test("gaze-math: extractGazeFeatures returns finite 20-dim pupil-first vector, extractPoseInfo works, and blinks/invalid landmarks are rejected", () => {
+  assert.equal(FEATURE_DIM, 20);
   const { lm, matrix } = makeSyntheticLandmarks(0.2, -0.3, {
     yaw: 0.08,
     pitch: -0.05,
@@ -2284,9 +2313,11 @@ test("gaze-math: extractGazeFeatures returns finite 18-dim pupil-first vector, e
   assert.equal(feat.length, FEATURE_DIM);
   assert(feat.every(Number.isFinite));
   assert.equal(feat[0], 1);
-  assert(Math.abs(feat[14] - 0.08) < 0.02);
-  assert(Math.abs(feat[15] - -0.05) < 0.02);
-  assert(Math.abs(feat[16] - 0.04) < 0.02);
+  assert(Math.abs(feat[12] - 0.08) < 0.02);
+  assert(Math.abs(feat[13] - -0.05) < 0.02);
+  assert(Math.abs(feat[14] - 0.04) < 0.02);
+  assert(Math.abs(feat[16] - (0.48 - 0.5)) < 0.01);
+  assert(Math.abs(feat[17] - (0.42 - 0.5)) < 0.01);
 
   // MediaPipe neural eyeLook* blendshapes map to bx (feat[7]) and by (feat[8])
   const lookLeftDown = extractGazeFeatures(lm, matrix, [
@@ -2311,14 +2342,18 @@ test("gaze-math: extractGazeFeatures returns finite 18-dim pupil-first vector, e
   assert(lookRightUp[7] < 0, `expected negative bx for right look, got ${lookRightUp[7]}`);
   assert(lookRightUp[8] < 0, `expected negative by for up look, got ${lookRightUp[8]}`);
 
-  // Single-eye glare fallback & dual-eye glare rejection
+  // Single-eye glare fallback & dual-eye glare rejection (including eye-patch centroid indices 18..19)
   const singleGlare = extractGazeFeatures(lm, matrix, [], {
     glareLeft: 0.5,
     glareRight: 0.02,
+    eyeLeft: { darkCx: -0.9, darkCy: -0.9 },
+    eyeRight: { darkCx: 0.25, darkCy: -0.1 },
   });
   assert(Array.isArray(singleGlare) && singleGlare.length === FEATURE_DIM);
   assert.equal(singleGlare[1], singleGlare[3]);
   assert.equal(singleGlare[2], singleGlare[4]);
+  assert(Math.abs(singleGlare[18] - 0.5) < 1e-6);
+  assert(Math.abs(singleGlare[19] - -0.2) < 1e-6);
 
   assert.equal(
     extractGazeFeatures(lm, matrix, [], { glareLeft: 0.6, glareRight: 0.6 }),
@@ -2494,7 +2529,7 @@ test("gaze-math: GazeCalibrator handles translation & head invariance, Huber-IRL
   assert.equal(cal.fit(), true);
   assert.equal(cal.isReady(), true);
 
-  // Translation invariance: ±0.18 fx/fy shift produces identical features & prediction (< 1e-9)
+  // Chair translation: indices 16/17 encode (fx-0.5, fy-0.5) while pupil/pose features stay invariant.
   const shiftA = makeSyntheticLandmarks(0.25, -0.2, {
     yaw: 0.05,
     pitch: -0.03,
@@ -2514,15 +2549,18 @@ test("gaze-math: GazeCalibrator handles translation & head invariance, Huber-IRL
   const featA = extractGazeFeatures(shiftA.lm, shiftA.matrix, []);
   const featB = extractGazeFeatures(shiftB.lm, shiftB.matrix, []);
   for (let i = 0; i < FEATURE_DIM; i++) {
+    if (i === 16 || i === 17) continue;
     assert(
       Math.abs(featA[i] - featB[i]) < 1e-12,
       `feature[${i}] differed across translation: ${featA[i]} vs ${featB[i]}`,
     );
   }
+  assert(Math.abs(featA[16] - -0.18) < 0.01);
+  assert(Math.abs(featB[16] - 0.18) < 0.01);
   const predA = cal.predict(featA);
   const predB = cal.predict(featB);
-  assert(Math.abs(predA.x - predB.x) < 1e-9);
-  assert(Math.abs(predA.y - predB.y) < 1e-9);
+  assert(Math.abs(predA.x - predB.x) < 0.04);
+  assert(Math.abs(predA.y - predB.y) < 0.04);
 
   // Held-out moved-head gaze points
   const heldOut = [
@@ -2574,11 +2612,15 @@ test("gaze-math: GazeCalibrator handles translation & head invariance, Huber-IRL
   assert.equal(cal.sampleCount(), beforeCount + 1);
   assert.equal(cal.fit(), true);
 
-  // Serialize & load round-trip (v4, dim 18, settings.glassesMode)
+  // Serialize & load round-trip (v6, dim 20, pupilDim 14, dual profiles, settings.glassesMode)
   const snap = cal.serialize();
-  assert.equal(snap.version, 4);
-  assert.equal(snap.dim, 18);
+  assert.equal(snap.version, 6);
+  assert.equal(snap.dim, 20);
+  assert.equal(snap.pupilDim, 14);
+  assert.equal(snap.wx.length, 14);
+  assert.equal(snap.wy.length, 14);
   assert.deepEqual(snap.settings, { glassesMode: true });
+  assert(snap.profiles && snap.profiles.glasses && snap.profiles.bare);
   const loaded = new GazeCalibrator();
   assert.equal(loaded.load(snap), true);
   assert.equal(loaded.settings.glassesMode, true);
@@ -2591,11 +2633,14 @@ test("gaze-math: GazeCalibrator handles translation & head invariance, Huber-IRL
   assert.equal(loadedOff.load(snapOff), true);
   assert.equal(loadedOff.settings.glassesMode, false);
 
-  // Legacy dim 19, 27, and 31 profiles rejected
+  // Legacy v1–v5 profiles rejected
   for (const [version, dim] of [
     [1, 19],
     [2, 27],
     [3, 31],
+    [4, 18],
+    [5, 20],
+    [5, 22],
   ]) {
     assert.equal(
       loaded.load({
@@ -2637,6 +2682,222 @@ test("gaze-math: GazeCalibrator handles translation & head invariance, Huber-IRL
     }),
     false,
   );
+});
+
+test("gaze-math: paired bare-to-glasses Prior-Regularized Ridge outperforms glasses-only under head movement and switches dual profiles", () => {
+  const makeSample = (
+    gx,
+    gy,
+    yaw,
+    pitch,
+    { tx = 0, ty = 0, glasses = false, noiseX = 0, noiseY = 0 } = {},
+  ) => {
+    const scale = glasses ? 1.08 : 1.0;
+    const offX = glasses ? 0.04 : 0.0;
+    const offY = glasses ? -0.03 : 0.0;
+    const f = new Array(FEATURE_DIM).fill(0);
+    f[0] = 1;
+    const px = ((gx - 0.5) * 2.0 + 0.55 * yaw + 0.35 * tx + offX) * scale + noiseX;
+    const py = ((gy - 0.5) * 2.0 + 0.45 * pitch + 0.3 * ty + offY) * scale + noiseY;
+    f[1] = f[3] = f[5] = px;
+    f[2] = f[4] = f[6] = py;
+    f[7] = (gx - 0.5) * 1.4;
+    f[8] = (gy - 0.5) * 1.4;
+    f[9] = px * px;
+    f[10] = py * py;
+    f[11] = px * py;
+    f[12] = yaw;
+    f[13] = pitch;
+    f[14] = 0;
+    f[15] = 0;
+    f[16] = tx;
+    f[17] = ty;
+    f[18] = glasses ? (gx - 0.5) * 0.9 : 0;
+    f[19] = glasses ? (gy - 0.5) * 0.9 : 0;
+    return f;
+  };
+
+  const bareAnchors = [];
+  for (const gy of [0.15, 0.5, 0.85]) {
+    for (const gx of [0.15, 0.5, 0.85]) {
+      bareAnchors.push({ f: makeSample(gx, gy, 0, 0), x: gx, y: gy });
+    }
+  }
+  const bareHeads = [];
+  for (const yaw of [-0.22, -0.11, 0.11, 0.22]) {
+    for (const pitch of [-0.14, 0, 0.14]) {
+      bareHeads.push({
+        f: makeSample(0.5, 0.5, yaw, pitch, { tx: yaw * 0.45, ty: pitch * 0.45 }),
+        x: 0.5,
+        y: 0.5,
+      });
+    }
+  }
+
+  // Scarce, slightly noisy frontal glasses samples (no wide head sweep).
+  const glassesAnchors = [
+    [0.2, 0.2, 0.01, -0.005, 0.03, 0.01],
+    [0.8, 0.2, -0.01, 0.008, -0.02, -0.01],
+    [0.5, 0.5, 0.006, 0.006, 0.01, 0.02],
+    [0.2, 0.8, -0.008, 0.01, -0.03, 0.0],
+    [0.8, 0.8, 0.012, -0.008, 0.02, -0.02],
+    [0.5, 0.2, -0.004, -0.006, 0.0, 0.01],
+  ].map(([gx, gy, y, p, nx, ny]) => ({
+    f: makeSample(gx, gy, y, p, { glasses: true, noiseX: nx, noiseY: ny }),
+    x: gx,
+    y: gy,
+  }));
+
+  const paired = new GazeCalibrator();
+  paired.setSettings({ glassesMode: false });
+  for (const s of bareAnchors) paired.addAnchor(s.f, s.x, s.y);
+  for (const s of bareHeads) paired.addHeadSample(s.f, s.x, s.y);
+  assert.equal(paired.fit(), true);
+
+  paired.setSettings({ glassesMode: true });
+  for (const s of glassesAnchors) paired.addAnchor(s.f, s.x, s.y);
+  assert.equal(paired.fit(), true);
+  assert.equal(paired.profileSummary().glassesAdaptedFromBare, true);
+
+  const glassesOnly = new GazeCalibrator();
+  glassesOnly.setSettings({ glassesMode: true });
+  for (const s of glassesAnchors) glassesOnly.addAnchor(s.f, s.x, s.y);
+  assert.equal(glassesOnly.fit(), true);
+  assert.equal(glassesOnly.profileSummary().glassesAdaptedFromBare, false);
+
+  const testCases = [
+    [0.25, 0.3, 0.22, 0.14, 0.08, 0.06],
+    [0.75, 0.3, -0.22, 0.12, -0.09, 0.05],
+    [0.3, 0.75, 0.20, -0.15, 0.08, -0.06],
+    [0.7, 0.75, -0.20, -0.14, -0.08, -0.05],
+    [0.5, 0.5, 0.24, -0.16, 0.1, -0.07],
+    [0.5, 0.5, -0.24, 0.16, -0.1, 0.07],
+  ];
+  const evalMae = (model) =>
+    testCases.reduce((sum, [gx, gy, y, p, tx, ty]) => {
+      const pred = model.predict(makeSample(gx, gy, y, p, { tx, ty, glasses: true }));
+      return sum + Math.hypot(pred.x - gx, pred.y - gy);
+    }, 0) / testCases.length;
+
+  const pairedMae = evalMae(paired);
+  const onlyMae = evalMae(glassesOnly);
+  assert(
+    pairedMae < onlyMae,
+    `expected paired Prior-Regularized MAE (${pairedMae.toFixed(4)}) < glasses-only (${onlyMae.toFixed(4)})`,
+  );
+
+  // Serialization preserves both profiles and adapted metadata
+  const round = new GazeCalibrator();
+  assert.equal(round.load(paired.serialize()), true);
+  assert.deepEqual(round.profileSummary(), {
+    active: "glasses",
+    hasBare: true,
+    hasGlasses: true,
+    glassesAdaptedFromBare: true,
+  });
+  const gPred = round.predict(makeSample(0.5, 0.5, 0, 0, { glasses: true }));
+  round.setSettings({ glassesMode: false });
+  const bPred = round.predict(makeSample(0.5, 0.5, 0, 0, { glasses: false }));
+  assert(Number.isFinite(gPred.x) && Number.isFinite(bPred.x));
+  round.reset(false);
+  assert.equal(round.hasProfile("bare"), false);
+  assert.equal(round.hasProfile("glasses"), true);
+});
+
+test("gaze-math: v6 Stage-2 mapper is strictly pupil-only (zero head-pointer cheating)", () => {
+  const mk = (gx, gy, yaw, pitch = 0) => {
+    const f = new Array(FEATURE_DIM).fill(0);
+    f[0] = 1;
+    const px = (gx - 0.5) * 2.0;
+    const py = (gy - 0.5) * 2.0;
+    f[1] = f[3] = f[5] = px;
+    f[2] = f[4] = f[6] = py;
+    f[7] = (gx - 0.5) * 1.4;
+    f[8] = (gy - 0.5) * 1.4;
+    f[9] = px * px;
+    f[10] = py * py;
+    f[11] = px * py;
+    f[12] = yaw;
+    f[13] = pitch;
+    return f;
+  };
+  const cal = new GazeCalibrator();
+  // Anchors have head yaw heavily correlated with target X, and NO head samples.
+  for (const gy of [0.15, 0.5, 0.85]) {
+    for (const gx of [0.15, 0.5, 0.85]) {
+      cal.addAnchor(mk(gx, gy, (gx - 0.5) * 0.25), gx, gy);
+    }
+  }
+  assert.equal(cal.fit(), true);
+  // Moving ONLY the head with pupil fixed at center must NOT shift the pointer.
+  const leftHead = cal.predict(mk(0.5, 0.5, -0.25));
+  const rightHead = cal.predict(mk(0.5, 0.5, 0.25));
+  assert.equal(leftHead.x, rightHead.x);
+  assert.equal(leftHead.y, rightHead.y);
+  // Moving ONLY the pupil with head fixed at 0 must accurately track the full range.
+  let errSum = 0;
+  const pts = [0.15, 0.3, 0.5, 0.7, 0.85];
+  for (const gx of pts) {
+    const pred = cal.predict(mk(gx, 0.5, 0));
+    errSum += Math.abs(pred.x - gx);
+  }
+  assert(
+    errSum / pts.length < 0.05,
+    `expected pupil-only MAE < 0.05, got ${(errSum / pts.length).toFixed(4)}`,
+  );
+});
+
+test("open_design returns a Turn-1 startup blueprint for stopped multi-service folders", async () => {
+  const dir = fs.mkdtempSync(join(os.tmpdir(), "midas-blueprint-"));
+  fs.writeFileSync(join(dir, "docker-compose.yml"), "services: {}\n");
+  fs.writeFileSync(join(dir, ".env.example"), "API_URL=http://127.0.0.1:8000\n");
+  fs.mkdirSync(join(dir, "apps", "web"), { recursive: true });
+  fs.writeFileSync(
+    join(dir, "apps", "web", "package.json"),
+    JSON.stringify({ name: "web", scripts: { dev: "node dev.js" } }),
+  );
+  fs.mkdirSync(join(dir, "apps", "frontend"), { recursive: true });
+  fs.writeFileSync(
+    join(dir, "apps", "frontend", "package.json"),
+    JSON.stringify({ name: "fe", scripts: { start: "node start.js" } }),
+  );
+  const client = new Client({ name: "midas-blueprint-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["src/server.js"],
+    }),
+  );
+  try {
+    const live = await probeLocalWebServer();
+    const res = await client.callTool({
+      name: "open_design",
+      arguments: { project: dir, browser: false },
+    });
+    if (live) {
+      assert(!res.isError, res.content?.[0]?.text);
+      const body = JSON.parse(res.content[0].text);
+      assert.equal(body.status, "open");
+      await client.callTool({ name: "close_design" });
+    } else {
+      assert.equal(res.isError, true);
+      const msg = res.content?.[0]?.text || "";
+      assert.match(msg, /Startup blueprint:/);
+      assert.match(msg, /docker-compose\.yml/);
+      assert.match(msg, /\.env\.example \(no \.env\)/);
+      assert.match(msg, /apps\/web \(managed:dev, missing node_modules\)/);
+      assert.match(msg, /apps\/frontend \(managed:start, missing node_modules\)/);
+      assert.match(msg, /parallel lightweight-model micro-subagents/i);
+    }
+  } finally {
+    await client.close();
+    fs.rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
+  }
 });
 
 test("gaze-models: profile persistence reads, writes atomically, deletes and rejects invalid payloads", () => {
