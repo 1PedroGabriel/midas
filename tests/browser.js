@@ -1066,6 +1066,8 @@ try {
         id: draftJob.id,
         feedback: "Updated CSS",
       });
+      // The finished element flashes for a moment.
+      await ui.locator(".flash").first().waitFor({ state: "attached" });
       await btn("draft")
         .getByText(/1 file changed in the draft/)
         .waitFor();
