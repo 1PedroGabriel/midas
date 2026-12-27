@@ -1,6 +1,6 @@
 # Midas
 
-**Aponte para qualquer elemento do seu app rodando e o seu agente de código faz a mudança.**
+**Aponte o que quer mudar no seu app rodando, peça ali mesmo e veja acontecer, com o agente de código que você já usa.**
 
 [![npm](https://img.shields.io/npm/v/midas-ui)](https://www.npmjs.com/package/midas-ui)
 [![Licença: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -8,9 +8,17 @@
 
 [English](README.md) · [Arquitetura](ARCHITECTURE.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-![Seleção de um cartão, prévia de uma cor de fundo e envio do pedido; o agente informa o progresso, depois conclui, e a linha do rascunho mostra um arquivo alterado](docs/media/demo.gif)
+![Alguém aponta um plano de preços e pede destaque, a página muda, e depois um título mais curto é revertido com um clique em Desfazer](docs/media/demo.gif)
 
-O Midas dá aos agentes de código de terminal e de IDE olhos no seu navegador de verdade. Abra o app local, clique no elemento que você quer, experimente CSS ao vivo num painel flutuante e envie o pedido. Claude Code, Codex, Cursor ou Antigravity recebe o arquivo e a linha de origem, o componente e os estilos que você testou, edita o código e responde no painel. Os pedidos entram numa fila enquanto o agente trabalha. Quando o próprio Midas serve o app, as edições ficam num rascunho que você aplica num lote revisado. Funciona com qualquer stack web, roda só na sua máquina e não precisa de chave de API, conta nem mudança no app.
+<sub>Midas real, agente roteirizado: no seu projeto, cada edição leva o tempo do seu agente.</sub>
+
+Chega de descrever "o segundo cartão, aquele embaixo do título" num chat, ou de ficar alternando entre duas janelas.
+
+- **Aponte, não descreva.** Clique num elemento no seu próprio navegador. Claude Code, Codex, Cursor ou Antigravity recebe o arquivo e a linha de origem, o componente e os estilos.
+- **Fique na tela.** Digite ou dite o pedido num painel pequeno na própria página. Progresso, perguntas e resultados aparecem ali, e os pedidos entram numa fila enquanto o agente trabalha.
+- **Mude de ideia.** Desfaça a última edição com um clique. Quando o Midas serve o app ou um repositório git, nada chega aos seus arquivos ou à sua branch antes da sua revisão.
+
+Funciona com qualquer stack web, roda só na sua máquina e não precisa de chave de API, conta nem mudança no app.
 
 ## Começo rápido
 

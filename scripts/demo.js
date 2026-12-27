@@ -1,11 +1,10 @@
 // Records the README demo: docs/media/demo.gif and docs/media/panel.png.
-// Drives tests/fixture through the real MCP server and plays the agent's part.
+// Drives scripts/demo-app through the real MCP server and plays the agent's part.
 // Run with `npm run demo` (Edge on Windows, Playwright Chromium elsewhere).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import { join, resolve } from "node:path";
-import { build } from "vite";
 import { chromium } from "playwright";
 import gifenc from "gifenc";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -33,48 +32,55 @@ const browser = await chromium.launch(
 fs.mkdirSync(out, { recursive: true });
 const frames = [];
 const staticDir = fs.mkdtempSync(join(os.tmpdir(), "midas-demo-"));
-let draft, cssFile, original;
+const originals = new Map();
 try {
-  await build({
-    root: resolve("tests/fixture"),
-    base: "./",
-    build: { outDir: staticDir, emptyOutDir: true },
-    logLevel: "silent",
-  });
+  fs.cpSync("scripts/demo-app", staticDir, { recursive: true });
   const opened = await call("open_design", {
     project: staticDir,
     browser: false,
   });
-  draft = opened.draft;
-  const cssName = fs
-    .readdirSync(join(draft, "assets"))
-    .find((f) => f.endsWith(".css"));
-  cssFile = join(draft, "assets", cssName);
-  original = fs.readFileSync(cssFile, "utf8");
+  for (const f of ["index.html", "app.css"]) {
+    const path = join(opened.draft, f);
+    originals.set(path, fs.readFileSync(path, "utf8"));
+  }
+  const [html, css] = originals.keys();
+  const edit = (path, change) => {
+    const before = fs.readFileSync(path, "utf8"),
+      after = change(before);
+    assert.notEqual(after, before);
+    fs.writeFileSync(path, after);
+  };
   const p = await browser.newPage({
     viewport: { width: W, height: H },
     locale: "en-US",
     colorScheme: "light",
   });
+  // Screenshots have no pointer, so draw one. pointer-events: none keeps it out of hit tests.
+  // An init script, because an HTML edit reloads the page.
+  await p.addInitScript(() =>
+    addEventListener("DOMContentLoaded", () => {
+      const c = document.createElement("div");
+      const place = (at) => (c.style.transform = `translate(${at})`);
+      c.style.cssText =
+        "position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:22px;height:22px";
+      place(sessionStorage.demoPointer ?? "640px,400px");
+      c.innerHTML =
+        '<svg viewBox="0 0 22 22" width="22" height="22"><path d="M3 2 L3 18 L7.5 14 L10.5 20.5 L13.2 19.3 L10.3 13 L16.5 13 Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+      document.documentElement.append(c);
+      addEventListener(
+        "pointermove",
+        (e) =>
+          place(
+            (sessionStorage.demoPointer = `${e.clientX - 3}px,${e.clientY - 2}px`),
+          ),
+        true,
+      );
+    }),
+  );
   await p.goto(opened.url, { waitUntil: "domcontentloaded" });
   const ui = p.locator("midas-panel"),
     btn = (key) => ui.locator("#" + key);
   await ui.locator("#status[data-online]").waitFor({ state: "attached" });
-  // Screenshots have no pointer, so draw one. pointer-events: none keeps it out of hit tests.
-  await p.evaluate(() => {
-    const c = document.createElement("div");
-    c.style.cssText =
-      "position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:22px;height:22px;transform:translate(640px,400px)";
-    c.innerHTML =
-      '<svg viewBox="0 0 22 22" width="22" height="22"><path d="M3 2 L3 18 L7.5 14 L10.5 20.5 L13.2 19.3 L10.3 13 L16.5 13 Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-    document.documentElement.append(c);
-    addEventListener(
-      "pointermove",
-      (e) =>
-        (c.style.transform = `translate(${e.clientX - 3}px,${e.clientY - 2}px)`),
-      true,
-    );
-  });
   const shot = async (delay = 120) =>
     frames.push({ png: await p.screenshot(), delay });
   let at = { x: 640, y: 400 };
@@ -97,84 +103,94 @@ try {
   };
   await p.mouse.move(at.x, at.y);
   await shot(1400);
-  const cards = p.locator("#cards article");
   const box = async (el) => {
     const b = await el.boundingBox();
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   };
-  // Inside the padding, so the card is picked rather than its text.
-  const corner = async (el) => {
-    const b = await el.boundingBox();
-    return { x: b.x + 12, y: b.y + 12 };
-  };
-  // Hover across the cards, then pick one.
-  const second = await corner(cards.nth(1));
-  await glide(second.x, second.y);
-  await shot(500);
-  const first = await corner(cards.first());
-  await glide(first.x, first.y, 5);
-  await shot(500);
-  await p.mouse.down();
-  await p.mouse.up();
-  await shot(1200);
-  // Preview a color in the panel: the change appears as a chip.
-  const color = btn("background-color");
-  await glide(...Object.values(await box(color)), 8);
-  await color.fill("");
-  await typeInto(color, "#fff1cc", 2);
-  await color.press("Tab");
-  assert.equal(await ui.locator(".chip").count(), 1);
-  await shot(1300);
   const prompt = btn("prompt");
-  await glide(...Object.values(await box(prompt)), 6);
-  await typeInto(
-    prompt,
-    "Make this card stand out: warm background and a gold border",
+  // The agent listens between requests, as it does in real use.
+  const listen = () => {
+    const wait = call("wait_for_request", { seconds: 60 });
+    wait.catch(() => {}); // Closing the design ends the last one.
+    return wait;
+  };
+  let listening = listen();
+  // Point, ask, and let the agent's part claim the request, edit the draft and finish.
+  const request = async (at, text, progress, change, done) => {
+    await glide(at.x, at.y, 8);
+    await shot(500);
+    await p.mouse.down();
+    await p.mouse.up();
+    await shot(900);
+    await glide(...Object.values(await box(prompt)), 7);
+    await typeInto(prompt, text);
+    await shot(600);
+    await glide(...Object.values(await box(btn("send"))), 4);
+    await btn("send").click();
+    const { id } = await listening;
+    await call("send_feedback", { id, feedback: progress });
+    await btn("jobs").getByText(progress).waitFor();
+    await shot(1300);
+    change();
+    await call("finish_request", { id, feedback: done });
+    await btn("jobs").getByText(done).waitFor();
+    listening = listen();
+  };
+  const plan = p.locator(".plan").nth(1);
+  const b = await plan.boundingBox();
+  // Inside the padding, so the card is picked rather than its text.
+  await request(
+    { x: b.x + 10, y: b.y + 60 },
+    "Make this the featured plan, with a Most popular badge",
+    "Editing index.html and app.css",
+    () => {
+      edit(
+        css,
+        (s) =>
+          s +
+          ".plan.featured { color: #fff; background: #1f5a41; border-color: #1f5a41; }\n.plan.featured button { color: #22302a; background: #f2c14e; }\n.badge { position: absolute; top: -13px; right: 20px; padding: 2px 12px; font-size: 13px; font-weight: 600; color: #22302a; background: #f2c14e; border-radius: 6px; }\n",
+      );
+      edit(html, (s) =>
+        s.replace(
+          /<article class="plan">(\s*)<h2>Household/,
+          '<article class="plan featured">$1<span class="badge">Most popular</span>$1<h2>Household',
+        ),
+      );
+    },
+    "Done. Household is now the featured plan.",
   );
-  await shot(700);
-  await glide(...Object.values(await box(btn("send"))), 5);
-  // The agent: claim the request, report progress, edit the draft, finish.
-  const job = call("wait_for_request", { seconds: 20 });
-  await btn("send").click();
-  const { id } = await job;
-  await shot(900);
-  await call("send_feedback", {
-    id,
-    feedback: "Editing app.css: warm background and gold border on this card",
-  });
-  await btn("jobs")
-    .getByText(/Editing app.css/)
-    .waitFor();
-  await shot(1600);
-  fs.writeFileSync(
-    cssFile,
-    original +
-      "#cards article:first-child {\n  background: #fff1cc;\n  box-shadow: inset 0 0 0 2px #e0a800;\n}\n",
-  );
-  await p.waitForFunction(
-    () =>
-      getComputedStyle(document.querySelector("#cards article")).boxShadow !==
-      "none",
-  );
-  await call("finish_request", {
-    id,
-    feedback: "Done. The Revenue card has a warm background and a gold border.",
-  });
-  await btn("draft")
-    .getByText(/1 file changed in the draft/)
-    .waitFor();
-  // Rest the pointer on the panel: over the page it would draw a hover box.
-  const line = await btn("draft").boundingBox();
-  await glide(line.x + 40, line.y - 16, 6);
-  await shot(3500);
+  await p.locator(".badge").waitFor();
+  await shot(2200);
   await p.screenshot({ path: resolve(out, "panel.png") });
+  const title = await p.locator("h1").boundingBox();
+  await request(
+    { x: title.x + 200, y: title.y + 24 },
+    "Shorter headline",
+    "Editing index.html",
+    () =>
+      edit(html, (s) =>
+        s.replace("Fresh coffee, roasted the day it ships", "Roasted today"),
+      ),
+    "Done. The headline is now two words.",
+  );
+  await p.getByRole("heading", { name: "Roasted today" }).waitFor();
+  await shot(1500);
+  // Changed my mind: one click brings the headline back and keeps the plan.
+  const undo = ui.locator(".undo-job:visible");
+  await glide(...Object.values(await box(undo)), 6);
+  await shot(500);
+  await undo.click();
+  await p.getByRole("heading", { name: /^Fresh coffee/ }).waitFor();
+  assert.equal(await p.locator(".badge").count(), 1);
+  await btn("jobs").getByText("Undone").first().waitFor();
+  await shot(3000);
   if (process.env.DEMO_FRAMES)
     frames.forEach(({ png }, i) =>
       fs.writeFileSync(resolve(process.env.DEMO_FRAMES, i + ".png"), png),
     );
 } finally {
-  // Leave no draft behind: restore the edited file so close_design discards it.
-  if (cssFile && original !== undefined) fs.writeFileSync(cssFile, original);
+  // Leave no draft behind: restore the edited files so close_design discards it.
+  for (const [path, text] of originals) fs.writeFileSync(path, text);
   await call("close_design").catch(() => {});
   await client.close();
   await browser.close();
@@ -239,5 +255,8 @@ frames.forEach(({ delay }, i) => {
 gif.finish();
 fs.writeFileSync(resolve(out, "demo.gif"), gif.bytes());
 const size = fs.statSync(resolve(out, "demo.gif")).size;
-console.log(`${frames.length} frames, demo.gif ${(size / 1e6).toFixed(2)} MB`);
+const seconds = frames.reduce((n, f) => n + f.delay, 0) / 1000;
+console.log(
+  `${frames.length} frames, ${seconds.toFixed(0)} s, demo.gif ${(size / 1e6).toFixed(2)} MB`,
+);
 assert(size <= 4e6, "demo.gif must stay under 4 MB");

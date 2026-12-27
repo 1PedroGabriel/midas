@@ -1,6 +1,6 @@
 # Midas
 
-**Point at any element of your running app and your coding agent makes the change.**
+**Point at what you want changed in your running app, ask right there, and watch it happen, with the coding agent you already use.**
 
 [![npm](https://img.shields.io/npm/v/midas-ui)](https://www.npmjs.com/package/midas-ui)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -8,9 +8,17 @@
 
 [Português](README.pt-BR.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-![Selecting a card, previewing a background color and sending the request; the agent reports progress, then Done, and the draft line shows one changed file](docs/media/demo.gif)
+![Pointing at a pricing plan and asking to feature it, the page updating, then a shorter headline that one click on Undo reverts](docs/media/demo.gif)
 
-Midas gives terminal and IDE coding agents a pair of eyes in your real browser. Open your local app, click the element you mean, try CSS live in a floating panel and send the request. Claude Code, Codex, Cursor or Antigravity receives the source file and line, the component and the styles you previewed, edits the code and reports back in the panel. Requests queue while the agent works. When Midas serves the app itself, edits land in a draft that you apply in one reviewed batch. It works with any web stack, runs on your machine only and needs no API key, account or change to your app.
+<sub>Real Midas, scripted agent: in your project, each edit takes as long as your agent does.</sub>
+
+No more describing "the second card, the one under the title" in a chat, or going back and forth between two windows.
+
+- **Point, don't describe.** Click an element in your own browser. Claude Code, Codex, Cursor or Antigravity gets the source file and line, the component and its styles.
+- **Stay on the screen.** Type or dictate the request in a small panel on the page. Progress, questions and results show up there too, and requests queue while the agent works.
+- **Change your mind.** Undo the last edit with one click. When Midas serves the app or a git repository, nothing reaches your files or branch until you review it.
+
+It works with any web stack, runs on your machine only and needs no API key, account or change to your app.
 
 ## Quickstart
 

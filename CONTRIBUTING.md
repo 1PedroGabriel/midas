@@ -24,7 +24,7 @@ Use Node 22.13+ and `npm ci`. Install Chromium with `npx playwright install chro
 - `npm run test:unit` for quick checks, `npm test` for unit plus browser.
 - `npm run test:integration`, `npm run build`, `npm run bundle`, then `npm run test:download` before a release. The integration test needs npm registry access.
 - `npx prettier --check src tests scripts cli.js` must pass. `src/overlay.js` is generated: edit `src/inspector/` and commit the rebuilt file so GitHub installs stay in sync.
-- `npm run demo` re-records `docs/media/demo.gif` and `panel.png` after visible panel changes.
+- `npm run demo` re-records `docs/media/demo.gif` and `panel.png` from `scripts/demo-app/` after visible panel changes.
 
 Tests that run the installer set `HOME`, `USERPROFILE` and `CODEX_HOME` to a temporary folder and assert it, because cleanup deletes runtimes. Keep that for any new installer test.
 
