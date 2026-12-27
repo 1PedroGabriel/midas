@@ -350,9 +350,10 @@ try {
     await btn("prompt").fill("Cancelar teste");
     await btn("send").click();
     await btn("jobs").getByRole("button", { name: "Cancel" }).click();
-    assert.equal(
-      (await call("get_pending_requests")).at(-1).status,
-      "cancelled",
+    // The click returns before its request reaches the server.
+    await waitUntil(
+      async () =>
+        (await call("get_pending_requests")).at(-1).status === "cancelled",
     );
     // Held previews stack: finishing the older request keeps the newer one, cancelling restores the app's CSS.
     const plain = await color();
