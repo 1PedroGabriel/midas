@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import os from "node:os";
-import { join } from "node:path";
-import { build } from "vite";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   hasDevScript,
   detectPackageManager,
@@ -12,7 +13,7 @@ import {
   localUrls,
   startDevServer,
 } from "../../src/runner.js";
-import { withProject } from "../helpers.js";
+import { pause, withProject } from "../helpers.js";
 
 test("runner helpers detect PM/scripts, parse ANSI URLs and surface early exit output", async () => {
   assert.equal(hasDevScript({ scripts: { dev: "vite" } }), "dev");
@@ -78,4 +79,45 @@ test("runner hasDevScript recognizes start:dev and serve", () => {
   );
   assert.equal(hasDevScript({ scripts: { serve: "node b.js" } }), "serve");
   assert.equal(hasDevScript({ scripts: { build: "tsc" } }), null);
+});
+
+test("a killed Midas leaves no dev server behind", async () => {
+  await withProject(
+    {
+      "kid.mjs": "setInterval(() => {}, 1000);",
+      "dev.mjs": `import http from "node:http";
+import fs from "node:fs";
+import { spawn } from "node:child_process";
+const kid = spawn(process.execPath, ["kid.mjs"], { stdio: "ignore" });
+fs.writeFileSync("pids", process.pid + " " + kid.pid);
+http.createServer((q, r) => r.writeHead(200, { "content-type": "text/html" }).end("<p>dev")).listen(process.env.PORT, "127.0.0.1");`,
+    },
+    async (dir, at) => {
+      const runner = pathToFileURL(resolve("src/runner.js")).href;
+      const midas = spawn(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { startDevServer } from ${JSON.stringify(runner)};
+await startDevServer(".", ".", { command: "node dev.mjs" });
+console.log("ready");`,
+        ],
+        { cwd: dir, stdio: ["ignore", "pipe", "inherit"] },
+      );
+      await once(midas.stdout, "data");
+      midas.kill("SIGKILL");
+      const pids = fs.readFileSync(at("pids"), "utf8").split(" ").map(Number);
+      const alive = () =>
+        pids.filter((pid) => {
+          try {
+            return process.kill(pid, 0);
+          } catch {
+            return false;
+          }
+        });
+      for (const end = Date.now() + 10000; alive().length; await pause(100))
+        assert(Date.now() < end, "still running: " + alive());
+    },
+  );
 });

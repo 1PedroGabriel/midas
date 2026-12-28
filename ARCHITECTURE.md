@@ -29,6 +29,7 @@ agent ──stdio MCP──▶ src/server.js ──▶ preview host (one origin 
 | `src/static.js` | Static file server for plain HTML folders. |
 | `src/local.js` | Loopback URLs, reachability (`waitForUpstream`), token comparison and opening the browser. |
 | `src/runner.js` | Stack-agnostic dev server launcher: detects PM and `dev`/`start`/`start:dev`/`serve` scripts (or runs an explicit `command`), bypasses `npm-cli.js` cold boot when safe, probes already-running local ports in parallel (`probeLocalWebServer`), polls readiness at 40ms, parses local URLs from ANSI-stripped output, aborts cleanly, and kills the full process tree on close. |
+| `src/keeper.js` | Small process between Midas and the dev server. Stops the dev server's whole tree when Midas is killed and cannot do it. |
 | `src/instrument.js` | Adds `data-midas-source="file:line:col"` to static HTML/HTM elements in the preview only, skipping comments and raw-text elements (`<title>`, `<xmp>`, `<noscript>`, `<script>`, `<style>`, `<textarea>`). |
 | `src/queue.js` | Validates browser messages with Zod (including optional `selection.region`, `undo` action, and per-record key limits on `styles` and `variables`), tracks live agent listening state (`waiting`/`busy`/`idle`), `undoId`, and `recovering`, and holds up to 100 jobs. |
 | `src/review.js` | Server of the review page for the draft or temporary branch, on its own loopback port and unguessable path. Requires its exact `Host` and `Origin` and refuses framing. |

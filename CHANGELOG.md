@@ -16,6 +16,7 @@ All notable changes to Midas are listed here. Versions follow [semantic versioni
 
 ### Fixed
 
+- The dev server no longer stays running, holding its port and the draft folder, when the agent or Midas is killed.
 - The reload guard no longer blocks what the user asked for: sending, cancelling and **Undo** reset it, and a request that finishes while reloads are paused shows its result. Two quick requests and an Undo used to leave the old page on screen.
 - Eliminated phantom random reloads: `shouldIgnoreWatch` now ignores runtime/cache/generated/temp files and `bootstrap/cache` at any depth plus empty watch filenames, `flushWatch` verifies file `mtimeMs` and SHA-256 content changes before emitting reloads, and the browser reload circuit-breaker (`#reloadGuard`) pauses after 2+ reloads in 12s.
 - Passive RFC 6455 HMR WebSocket frame sniffing (`createHmrSniffer`), `ensureFresh` fallback reload when HMR stays silent, `waitForUpstream` readiness wait before reloading restarting servers, and always-sent `X-Midas-Rev` baseline.

@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { loopback, reachable } from "./local.js";
 
+const keeper = join(import.meta.dirname, "keeper.js");
+
 export function hasDevScript(pkg) {
   const scripts = pkg?.scripts;
   if (!scripts || typeof scripts !== "object") return null;
@@ -172,14 +174,17 @@ function killTree(child) {
 }
 
 function spawnCommand(projectRoot, draftRoot, { command, script }, env) {
-  const opts = {
-    cwd: draftRoot,
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: process.platform !== "win32",
-    windowsHide: true,
+  // Detached: Windows would otherwise kill the keeper together with Midas.
+  const run = (file, args = [], childEnv = env) => {
+    const child = spawn(
+      process.execPath,
+      [keeper, JSON.stringify({ file, args, shell: !args.length })],
+      { cwd: draftRoot, env: childEnv, detached: true, windowsHide: true },
+    );
+    child.stdin.on("error", () => {});
+    return child;
   };
-  if (command) return spawn(command, { ...opts, shell: true });
+  if (command) return run(command);
   let pkg = {};
   try {
     pkg = JSON.parse(
@@ -211,18 +216,15 @@ function spawnCommand(projectRoot, draftRoot, { command, script }, env) {
           .filter(Boolean)
           .join(delimiter),
       };
-      return spawn(rawCmd, { ...opts, env: nextEnv, shell: true });
+      return run(rawCmd, [], nextEnv);
     }
     const npmCli = findNpmCli();
-    if (npmCli)
-      return spawn(process.execPath, [npmCli, "run", scriptName], opts);
-    if (process.platform === "win32")
-      return spawn("npm.cmd run " + scriptName, { ...opts, shell: true });
-    return spawn("npm", ["run", scriptName], opts);
+    if (npmCli) return run(process.execPath, [npmCli, "run", scriptName]);
+    if (process.platform === "win32") return run("npm.cmd run " + scriptName);
+    return run("npm", ["run", scriptName]);
   }
-  if (process.platform === "win32")
-    return spawn(pm + ".cmd run " + scriptName, { ...opts, shell: true });
-  return spawn(pm, ["run", scriptName], opts);
+  if (process.platform === "win32") return run(pm + ".cmd run " + scriptName);
+  return run(pm, ["run", scriptName]);
 }
 
 // Starts any local dev server inside draftRoot, waits for a reachable loopback URL, and kills the full tree on close.
