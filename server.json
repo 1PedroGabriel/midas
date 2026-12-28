@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.1PedroGabriel/midas",
-  "title": "Midas",
-  "description": "Point at any element of your running web app and your coding agent makes the change.",
+  "title": "Midas: visual UI design editor",
+  "description": "Visual UI design editor for web apps: point at an element and your coding agent edits the code.",
   "repository": {
     "url": "https://github.com/1PedroGabriel/midas",
     "source": "github"

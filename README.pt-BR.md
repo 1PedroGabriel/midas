@@ -1,4 +1,4 @@
-# Midas
+# Midas: editor visual de design de UI para agentes de código
 
 **Aponte o que quer mudar no seu app rodando, peça ali mesmo e veja acontecer, com o agente de código que você já usa.**
 
@@ -19,6 +19,20 @@ Chega de descrever "o segundo cartão, aquele embaixo do título" num chat, ou d
 - **Mude de ideia.** Desfaça a última edição com um clique. Quando o Midas serve o app ou um repositório git, nada chega aos seus arquivos ou à sua branch antes da sua revisão.
 
 Funciona com qualquer stack web, roda só na sua máquina e não precisa de chave de API, conta nem mudança no app.
+
+## Quando usar
+
+O Midas ajuda quem já tem um site ou app web e quer melhorar o visual, com um agente cuidando do código:
+
+- mudar layout, cores, espaçamento, fontes ou textos clicando no elemento, sem saber CSS nem onde está o código;
+- percorrer uma página, enfileirar vários ajustes de design e revisar tudo junto;
+- testar cores e tamanhos ao vivo antes de pedir.
+
+Ele não desenha mockups, não gera imagens e não edita arquivos do Figma.
+
+O seu agente pode instalar para você. Cole isto no Claude Code, Codex, Cursor ou Antigravity:
+
+> Instale o Midas (`npx -y midas-ui`) para eu editar o design do meu site visualmente.
 
 ## Começo rápido
 

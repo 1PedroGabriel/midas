@@ -6,6 +6,7 @@ All notable changes to Midas are listed here. Versions follow [semantic versioni
 
 ### Added
 
+- The skill also starts when you ask for help with design, and package listings say what Midas is: a visual UI design editor.
 - Voice dictation (`#mic`) and push-to-talk (`Alt+V`) with a **1.2s review window** (`Esc` cancels before sending) and optional local offline Whisper CLI fallback (`src/transcribe.js` / `/__midas/transcribe`).
 - **1-click Undo** per finished edit (`undoStack` + `undo` action on `/__midas`), green post-edit element flash (`.flash`), visible auto-recovery banner (`#recovering`) when a page breaks right after an edit, and **empty-space region selection** (`selection.region`) in Crop mode (`Alt+R`).
 

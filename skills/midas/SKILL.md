@@ -1,6 +1,6 @@
 ---
 name: midas
-description: Let the user point at anything in their running web app and ask for changes from the browser, without switching back to the chat. Opens the current trusted web project, whatever its framework or dev server, and brings each request here with its context.
+description: Visual UI design editor for the user's running web app. Use when the user wants help with design or wants to edit a page visually - "help me with the design", "let me click and change it", "adjust the layout, colors, spacing or fonts", "me ajuda no design", "quero mexer no visual do site". The user points at anything in the browser and asks for changes there, without switching back to the chat; each request arrives here with its context. Works with any framework or dev server.
 ---
 
 Use the midas MCP tools in this conversation. The user stays on the screen: they point at exactly what they mean and write there, and you get the request with its context (element, source, styles, errors). Handle it as you would any request typed in the chat, whether it is about design, backend, a stopped service or configuration, with all your usual tools.

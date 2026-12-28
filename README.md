@@ -1,4 +1,4 @@
-# Midas
+# Midas: visual UI design editor for coding agents
 
 **Point at what you want changed in your running app, ask right there, and watch it happen, with the coding agent you already use.**
 
@@ -19,6 +19,20 @@ No more describing "the second card, the one under the title" in a chat, or goin
 - **Change your mind.** Undo the last edit with one click. When Midas serves the app or a git repository, nothing reaches your files or branch until you review it.
 
 It works with any web stack, runs on your machine only and needs no API key, account or change to your app.
+
+## When to use it
+
+Midas helps when you already have a web page or app and want to improve how it looks, with an agent doing the coding:
+
+- change layout, colors, spacing, fonts or text by clicking the element, without knowing CSS or where the code is;
+- go through a page and queue many small UI fixes, then review them together;
+- try colors and sizes live before asking for them.
+
+It does not draw mockups, generate images or edit Figma files.
+
+You can let your agent set it up. Paste this in Claude Code, Codex, Cursor or Antigravity:
+
+> Install Midas (`npx -y midas-ui`) so I can edit my site's design visually.
 
 ## Quickstart
 
