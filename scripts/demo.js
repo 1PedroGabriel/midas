@@ -194,22 +194,22 @@ try {
   await p.locator(".ack-btn").waitFor();
   await shot(1800);
 
-  // Scene 3: Edit the Deploy CTA button, then revert just that change with 1-click Undo.
-  const deployPos = await box(p.locator("#deploy-btn"));
+  // Scene 3: Click ONE KPI card and restyle ALL cards of the same class (.kpi-card) at once, then 1-click Undo.
+  const kpiCard = await p.locator("#latency-kpi").boundingBox();
   await request(
-    deployPos,
-    "Make this button pill-shaped and emerald green",
-    "Editing app.css",
+    { x: kpiCard.x + 8, y: kpiCard.y + 8 },
+    "Add a gold top border to all KPI cards",
+    "Editing app.css (.kpi-card)",
     () =>
       edit(
         css,
         (s) =>
           s +
-          "#deploy-btn { background: #059669; border-color: #047857; border-radius: 999px; padding: 8px 18px; }\n",
+          ".kpi-card { border-top: 3px solid #e5a312; background: linear-gradient(180deg, #fffdf5 0%, #ffffff 42%); }\n",
       ),
-    "Done. Deploy button is now emerald and pill-shaped.",
+    "Done. Updated all 4 .kpi-card items.",
   );
-  await shot(1300);
+  await shot(1500);
 
   const undo = ui.locator(".undo-job:visible");
   await glide(...Object.values(await box(undo)), 6);
@@ -219,7 +219,7 @@ try {
   assert.equal(await p.locator(".ack-btn").count(), 1);
   await shot(2400);
 
-  // --- Second GIF: Live CSS Styles editing directly in the browser (no agent wait) ---
+  // --- Second GIF: Live CSS Styles editing directly in the browser (This item only -> All matching) ---
   await btn("clear").click();
   // Double-click the header to snap the panel cleanly back to the bottom-right dock.
   const hbReset = await ui.locator("header").boundingBox();
@@ -228,13 +228,13 @@ try {
   sink = styleFrames;
   const kpi = await p.locator("#latency-kpi").boundingBox();
   await glide(kpi.x + 8, kpi.y + 8, 5, false);
-  await shot(650);
+  await shot(600);
   await p.mouse.down();
   await p.mouse.up();
-  await shot(650);
+  await shot(600);
   await glide(...Object.values(await box(ui.locator("#tweaksToggle"))), 6);
   await ui.locator("#tweaksToggle").click();
-  await shot(650);
+  await shot(600);
 
   const setStyle = async (id, value) => {
     const input = ui.locator("#" + id);
@@ -243,17 +243,23 @@ try {
     await input.fill("");
     for (let i = 0; i < value.length; i += 2) {
       await input.pressSequentially(value.slice(i, i + 2));
-      await shot(75);
+      await shot(70);
     }
     await shot(550);
   };
   await setStyle("background-color", "#0f172a");
   await setStyle("color", "#f8fafc");
-  // Toggle Show before / Show after live to compare before sending to the agent.
+  // Switch Scope from "This item only" to "All matching" so ALL 4 .kpi-card items update live at once!
+  const scopeSelect = ui.locator("#scope");
+  await glide(...Object.values(await box(scopeSelect)), 6);
+  await shot(350);
+  await scopeSelect.selectOption("shared");
+  await shot(1400);
+  // Toggle Show before / Show after live across all matching cards.
   const compare = ui.locator("#compare");
-  await glide(...Object.values(await box(compare)), 6);
+  await glide(...Object.values(await box(compare)), 5);
   await compare.click();
-  await shot(1100);
+  await shot(1000);
   await compare.click();
   await shot(1800);
 

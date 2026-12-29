@@ -1,6 +1,6 @@
-# Midas: visual UI design editor for coding agents
+# <img src=".claude-plugin/icon.png" width="30" height="30" alt="" align="absmiddle" /> Midas: visual UI design editor for coding agents
 
-**Point at what you want changed in your running web app, ask right there, and watch your coding agent edit the code.**
+**The Midas touch for your running web app: click any element, say what to change, and watch your coding agent turn it into gold.**
 
 [![npm version](https://img.shields.io/npm/v/midas-ui)](https://www.npmjs.com/package/midas-ui)
 [![npm downloads](https://img.shields.io/npm/dt/midas-ui)](https://www.npmjs.com/package/midas-ui)
@@ -9,7 +9,7 @@
 
 [Português](README.pt-BR.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-![Dragging the floating Midas panel across a SaaS dashboard, turning an alert into a critical red banner with an Acknowledge button, styling a Deploy button and reverting it with 1-click Undo](docs/media/demo.gif)
+![Dragging the gold Midas panel across a SaaS dashboard, turning a single alert into a critical red banner, restyling all 4 KPI cards of the same class at once, and reverting with 1-click Undo](docs/media/demo.gif)
 
 <sub>Real Midas, scripted agent: in your project, each edit takes as long as your agent does.</sub>
 
@@ -99,15 +99,15 @@ The repo also ships a Cursor plugin manifest (`.cursor-plugin/`). To install fro
 
 ## Examples: what you can do with it
 
-### 1. Drag the panel anywhere & edit deep UI components
-Midas floats directly over your entire running app — grab its header to move it out of the way, click any nested component in **Inspect** mode (`Alt+I`), and ask naturally:
-- *"Make this a critical red banner with an Acknowledge button."*
-- *"Tighten the vertical spacing here and align the icon with the first line of text."*
+### 1. Drag the panel anywhere — edit one item or every matching item at once
+Midas floats directly over your entire running app — grab its header to move it anywhere, click a single element in **Inspect** mode (`Alt+I`), or `Shift+click` multiple items:
+- **Single element:** *"Make this a critical red banner with an Acknowledge button."*
+- **All items sharing a class or component:** *"Add a gold top border to all KPI cards."*
 
-### 2. Edit CSS live without waiting for the agent
-Open the **Styles** drawer to test colors, typography, spacing or borders directly in the browser — instant feedback, **0 agent latency**. Toggle **Show before / Show after**, choose **This item only** or **All matching**, and press **Send** (even with an empty prompt) only when you're happy with the look.
+### 2. Edit CSS live without waiting for the agent (1 item or all matching)
+Open the **Styles** drawer to test colors, typography, spacing or borders directly in the browser — instant feedback, **0 agent latency**. Switch **Scope** between **This item only** and **All matching** (matches sibling component instances or elements sharing the same CSS class), toggle **Show before / Show after**, and press **Send** (even with an empty prompt) only when you're happy with the look.
 
-![Editing a KPI card live in the Midas Styles drawer without waiting for an agent, changing background and text colors and toggling Show before/after](docs/media/styles-demo.gif)
+![Editing a KPI card live in the Midas Styles drawer without waiting for an agent, switching Scope from This item only to All matching to update all 4 cards at once, and toggling Show before/after](docs/media/styles-demo.gif)
 
 ### 3. Add something where nothing exists yet (Crop mode)
 Switch to **Crop** mode (`Alt+R`) and drag a box over empty space (Midas captures the `Area W×H` relative to its container):
@@ -190,7 +190,7 @@ On macOS, `Alt` is `Option`. Leave nothing selected to target the whole page. Gi
 
 - **Proxy URL rejected:** Pass the root local `http://` origin only (`localhost`, `127.0.0.1` or `[::1]`, e.g. `http://127.0.0.1:3000`) — no `https://`, path, query string or credentials.
 - **Agent stopped listening:** If a request stays unclaimed for 15s, the panel warns you. Send any message in the same agent conversation to resume — queued requests stay intact.
-- **`Scope: All matching` only updates one item:** Requires a detected `source` coordinate (static HTML or React/Vue/Svelte dev metadata). Without it, Midas scopes to the current selection.
+- **`Scope: All matching` only updates one item:** Requires either a shared component `source` coordinate (React/Vue/Svelte dev metadata) or a shared CSS class list on the element. Plain unclassed elements without a shared source scope to the current selection.
 - **Strict CSP in proxy mode:** Midas adapts CSP headers on its local proxy (propagating script nonces and dropping `upgrade-insecure-requests`). Check the browser console if a directive still blocks an inline script/style.
 - **Auto-reload paused:** Triggered when a server reloads 2+ times in 12s; use the manual **Reload** button in the panel.
 - **Config or launch issues:** Run `npx -y midas-ui doctor` and attach the output to a [bug report](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Set `DEBUG=midas` for stack traces.

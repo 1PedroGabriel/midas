@@ -207,13 +207,25 @@ function mount() {
         hasSources = cachedSharedHasSources;
       } else {
         const key = (n) => source(n) && n.localName + " " + source(n);
+        const classKey = (n) => {
+          const list = [...n.classList].sort().join(" ");
+          return list ? n.localName + "." + list : "";
+        };
         const sources = new Set(items.map(key).filter(Boolean));
+        const classes = new Set(items.map(classKey).filter(Boolean));
         targets = new Set(items);
+        const tags = new Set(items.map((n) => n.localName));
         if (sources.size)
-          for (const tag of new Set(items.map((n) => n.localName)))
+          for (const tag of tags)
             for (const n of document.getElementsByTagName(tag))
               if (sources.has(key(n))) targets.add(n);
-        hasSources = sources.size > 0;
+        // When source coordinates are unique per item (e.g. static HTML or separate lines),
+        // fall back to matching elements that share the same tag and class list.
+        if (targets.size === items.length && classes.size)
+          for (const tag of tags)
+            for (const n of document.getElementsByTagName(tag))
+              if (classes.has(classKey(n))) targets.add(n);
+        hasSources = sources.size > 0 || classes.size > 0;
         cachedSharedItems = items;
         cachedSharedScope = scope;
         cachedSharedTargets = targets;

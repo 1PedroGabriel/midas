@@ -1,6 +1,6 @@
-# Midas: editor visual de design de UI para agentes de código
+# <img src=".claude-plugin/icon.png" width="30" height="30" alt="" align="absmiddle" /> Midas: editor visual de design de UI para agentes de código
 
-**Aponte o que quer mudar no seu app rodando, peça ali mesmo e veja o seu agente de código editar o projeto.**
+**O toque de Midas no seu app rodando: clique em qualquer elemento, diga o que mudar e veja seu agente de código transformar a interface.**
 
 [![versão no npm](https://img.shields.io/npm/v/midas-ui)](https://www.npmjs.com/package/midas-ui)
 [![downloads no npm](https://img.shields.io/npm/dt/midas-ui)](https://www.npmjs.com/package/midas-ui)
@@ -9,7 +9,7 @@
 
 [English](README.md) · [Arquitetura](ARCHITECTURE.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-![Arrastando o painel flutuante do Midas sobre um dashboard SaaS, transformando um alerta em banner crítico com botão Acknowledge, estilizando o botão de deploy e desfazendo com 1 clique](docs/media/demo.gif)
+![Arrastando o painel dourado do Midas sobre um dashboard SaaS, transformando um alerta em banner crítico, estilizando todos os 4 cards de KPI da mesma classe de uma vez e desfazendo com 1 clique](docs/media/demo.gif)
 
 <sub>Midas real, agente roteirizado: no seu projeto, cada edição leva o tempo do seu agente.</sub>
 
@@ -99,15 +99,15 @@ O repositório também inclui um manifesto de plugin para o Cursor (`.cursor-plu
 
 ## Exemplos: o que dá para fazer no dia a dia
 
-### 1. Arrastar o painel pela tela e editar componentes profundos
-O Midas flutua por cima da página inteira — arraste o cabeçalho dele para qualquer canto, clique em qualquer componente no modo **Inspecionar** (`Alt+I`) e peça em linguagem natural:
-- *"Transforme este alerta em um banner vermelho crítico com um botão Acknowledge."*
-- *"Reduza o espaçamento vertical aqui e alinhe o ícone com a primeira linha do texto."*
+### 1. Arraste o painel pela tela — edite 1 item exclusivo ou todos da mesma classe
+O Midas flutua por cima da página inteira — arraste o cabeçalho dele para qualquer canto, clique em um único elemento no modo **Inspecionar** (`Alt+I`) ou use `Shift+clique` para selecionar vários:
+- **Item único:** *"Transforme este alerta em um banner vermelho crítico com um botão Acknowledge."*
+- **Todos os itens da mesma classe ou componente:** *"Adicione uma borda superior dourada em todos os cards de KPI."*
 
-### 2. Editar estilos ao vivo direto no navegador (sem esperar o agente)
-Abra a gaveta **Estilos** para testar cores, tipografia, espaçamento e bordas na hora — retorno instantâneo, **sem esperar resposta do agente**. Compare **Ver antes / Ver depois**, escolha **Só este item** ou **Todos iguais** e só clique em **Enviar** (mesmo sem digitar texto) quando gostar do resultado para o agente gravar no código.
+### 2. Edite estilos ao vivo direto no navegador (1 item ou todos iguais, sem esperar o agente)
+Abra a gaveta **Estilos** para testar cores, tipografia, espaçamento e bordas na hora — retorno instantâneo, **sem esperar resposta do agente**. Alterne o **Escopo** entre **Só este item** e **Todos iguais** (agrupa instâncias do mesmo componente ou elementos com a mesma classe CSS), compare **Ver antes / Ver depois** e só clique em **Enviar** (mesmo sem digitar texto) quando gostar do resultado.
 
-![Editando um card de KPI ao vivo na gaveta Estilos do Midas sem esperar o agente, alterando fundo e texto e alternando Ver antes e depois](docs/media/styles-demo.gif)
+![Editando um card de KPI ao vivo na gaveta Estilos do Midas sem esperar o agente, alternando o Escopo de Só este item para Todos iguais para mudar os 4 cards juntos e comparando antes e depois](docs/media/styles-demo.gif)
 
 ### 3. Criar algo onde ainda não existe nada (modo Recorte)
 Troque para o modo **Recorte** (`Alt+R`) e arraste uma caixa numa área vazia (o Midas envia a `Área L×A` relativa ao contêiner):
@@ -190,7 +190,7 @@ No macOS, `Alt` é a tecla `Option`. Sem seleção ativa, o pedido vale para a p
 
 - **URL de proxy recusada:** Passe apenas a origem raiz local `http://` (`localhost`, `127.0.0.1` ou `[::1]`, ex.: `http://127.0.0.1:3000`) — sem `https://`, caminho, query string ou credenciais.
 - **O agente parou de escutar:** Se um pedido ficar 15s sem resposta, o painel avisa. Qualquer mensagem na mesma conversa retoma o agente e os pedidos na fila continuam lá.
-- **`Escopo: Todos iguais` altera só um item:** Exige coordenada `source` detectada (HTML estático ou metadados de dev de React/Vue/Svelte). Sem ela, aplica apenas ao item selecionado.
+- **`Escopo: Todos iguais` altera só um item:** Requer uma coordenada `source` compartilhada (metadados de dev de React/Vue/Svelte) ou uma classe CSS compartilhada no elemento. Elementos sem classe e sem origem compartilhada aplicam-se apenas à seleção atual.
 - **CSP estrita no modo proxy:** O Midas adapta os cabeçalhos CSP no proxy local (propagando nonces de script e removendo `upgrade-insecure-requests`). Se algo ainda for bloqueado, confira o console do navegador.
 - **Reload automático pausado:** Acionado quando o servidor recarrega 2+ vezes em 12s; use o botão manual **Recarregar** no painel.
 - **Problemas de configuração ou execução:** Rode `npx -y midas-ui doctor` e inclua a saída num [relato de bug](https://github.com/1PedroGabriel/midas/issues/new?template=bug_report.yml). Use `DEBUG=midas` para stack traces.

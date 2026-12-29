@@ -66,7 +66,7 @@ export const pt = {
 export const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
-const emblemSvg = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4.5 14.5V5.5l5.5 5.2 5.5-5.2v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const emblemSvg = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M5.5 3.5 18.8 11.1l-6 1.7-3 5.7Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
 const branchSvg = `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="5" cy="4" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M5 5.6v4.8M11.5 7.6c0 2-2 2.6-6.5 2.6"/></svg>`;
 const spinSvg = `<svg class="spin" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6" opacity=".22"/><path d="M14 8a6 6 0 0 0-6-6"/></svg>`;
 const stateIcons = {
@@ -87,11 +87,11 @@ export const css = `:root{
   --muted:#5c6070;
   --line:rgba(17,18,22,.09);
   --line-strong:rgba(17,18,22,.16);
-  --accent:#5b5bd6;
-  --accent-hover:#4e4ec8;
-  --accent-fg:#ffffff;
-  --accent-soft:color-mix(in srgb,var(--accent) 10%,transparent);
-  --accent-text:#4444b8;
+  --accent:#e5a312;
+  --accent-hover:#d19108;
+  --accent-fg:#181308;
+  --accent-soft:color-mix(in srgb,var(--accent) 13%,transparent);
+  --accent-text:#8f5f00;
   --ok:#0d7a54;
   --bad:#c81940;
   --bad-bg:#c81940;
@@ -109,11 +109,11 @@ export const css = `:root{
     --muted:#9397a8;
     --line:rgba(255,255,255,.09);
     --line-strong:rgba(255,255,255,.16);
-    --accent:#625fd6;
-    --accent-hover:#5653c9;
-    --accent-fg:#ffffff;
+    --accent:#f2b729;
+    --accent-hover:#f7c74f;
+    --accent-fg:#161107;
     --accent-soft:color-mix(in srgb,var(--accent) 16%,transparent);
-    --accent-text:#a8a5ff;
+    --accent-text:#f6c445;
     --ok:#34d399;
     --bad:#fb7185;
     --bad-bg:#dc2646;
@@ -140,9 +140,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-l
 .brand{display:inline-flex;align-items:center;gap:9px;font-weight:600;font-size:13.5px;letter-spacing:-.015em;color:var(--fg)}
 .emblem{
   width:24px;height:24px;border-radius:7px;
-  background:var(--accent);color:var(--accent-fg);
+  background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 72%,#fff3b0),var(--accent));color:var(--accent-fg);
   display:inline-flex;align-items:center;justify-content:center;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 1px 3px rgba(0,0,0,.18);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 1px 3px rgba(24,19,8,.2);
 }
 .branch{
   display:inline-flex;align-items:center;gap:6px;max-width:100%;

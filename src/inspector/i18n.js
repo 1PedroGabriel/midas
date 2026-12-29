@@ -18,7 +18,8 @@ const en = {
   deselect: "Clear selection",
   pickTitle: "Alt + I · Alt + S selects the focused element",
   noFocus: "Tab to an element on the page, then press Alt+S.",
-  noSourceShared: "No source file detected; applies to this selection only.",
+  noSourceShared:
+    "No shared source or class detected; applies to this selection only.",
   cropping: "Drag a region · Esc cancels",
   parentTitle: "Select parent element · Alt + ↑ (Alt + ↓ first child)",
   parent: "Parent",
@@ -141,7 +142,7 @@ const pt = {
   pickTitle: "Alt + I · Alt + S seleciona o elemento em foco",
   noFocus: "Use Tab até um elemento da página e tecle Alt+S.",
   noSourceShared:
-    "Arquivo de origem não detectado; aplica-se só a esta seleção.",
+    "Nenhuma origem ou classe compartilhada detectada; aplica-se só a esta seleção.",
   cropping: "Arraste uma região · Esc cancela",
   parentTitle: "Selecionar elemento pai · Alt + ↑ (Alt + ↓ primeiro filho)",
   parent: "Pai",
