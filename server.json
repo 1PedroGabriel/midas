@@ -3,6 +3,14 @@
   "name": "io.github.1PedroGabriel/midas",
   "title": "Midas: visual UI design editor",
   "description": "Visual UI design editor for web apps: point at an element and your coding agent edits the code.",
+  "websiteUrl": "https://github.com/1PedroGabriel/midas#readme",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/1PedroGabriel/midas/main/.claude-plugin/icon.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/1PedroGabriel/midas",
     "source": "github"

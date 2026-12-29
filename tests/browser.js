@@ -1148,17 +1148,24 @@ try {
       const link = btn("draft").getByRole("link", { name: "Review and apply" });
       await link.waitFor();
       const reviewUrl = await link.getAttribute("href");
-      assert.equal(
-        await p.evaluate(
-          (u) =>
-            fetch(u).then(
-              () => "read",
-              () => "blocked",
-            ),
-          reviewUrl,
-        ),
-        "blocked",
-      );
+      // A trailing FSEvents reload on macOS can briefly recreate the execution context right after Undo.
+      let crossOrigin;
+      await waitUntil(async () => {
+        try {
+          crossOrigin = await p.evaluate(
+            (u) =>
+              fetch(u).then(
+                () => "read",
+                () => "blocked",
+              ),
+            reviewUrl,
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      assert.equal(crossOrigin, "blocked");
       const { revision: finalRevision } = await call("review_design");
       for (const origin of [new URL(p.url()).origin, "null"])
         assert.equal(

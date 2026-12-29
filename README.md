@@ -4,6 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/midas-ui)](https://www.npmjs.com/package/midas-ui)
 [![npm downloads](https://img.shields.io/npm/dt/midas-ui)](https://www.npmjs.com/package/midas-ui)
+[![Midas: visual UI design editor MCP on mcprush](https://mcprush.com/badge/midas-visual-ui-design-editor-mcp/score.svg)](https://mcprush.com/to/midas-visual-ui-design-editor-mcp?ref=badge)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=midas&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIm1pZGFzLXVpIiwic2VydmUiXX0%3D)
 
