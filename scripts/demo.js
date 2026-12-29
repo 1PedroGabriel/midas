@@ -1,7 +1,7 @@
 // Records the README visuals:
-// - docs/media/demo.gif (floating panel drag + click-to-edit + 1-click Undo on a full SaaS dashboard)
-// - docs/media/styles-demo.gif (live CSS Styles drawer editing directly in the browser + Show before/after)
-// - docs/media/crop-and-queue.png (Crop mode on empty chart space + reviewable draft)
+// - docs/media/demo.gif (floating panel drag + click-to-edit + class-wide edit + 1-click Undo)
+// - docs/media/styles-demo.gif (live CSS Styles drawer editing: This item only -> All matching + Show before/after)
+// - docs/media/crop-demo.gif (Crop mode dragging an empty area + agent creating new UI right inside it)
 // Drives scripts/demo-app through the real MCP server and plays the agent's part.
 // Run with `npm run demo` (Edge on Windows, Playwright Chromium elsewhere).
 import assert from "node:assert/strict";
@@ -35,6 +35,7 @@ const browser = await chromium.launch(
 fs.mkdirSync(out, { recursive: true });
 const frames = [];
 const styleFrames = [];
+const cropFrames = [];
 const staticDir = fs.mkdtempSync(join(os.tmpdir(), "midas-demo-"));
 const originals = new Map();
 try {
@@ -263,25 +264,70 @@ try {
   await compare.click();
   await shot(1800);
 
-  // --- Distinct static screenshot: Crop mode targeting empty space + draft review ---
+  // --- Third GIF: Crop mode dragging an empty area & agent creating new UI there ---
   await ui.locator("#tweaksToggle").click();
+  await btn("clear")
+    .click()
+    .catch(() => {});
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(150);
+  listening = listen();
+  sink = cropFrames;
+  await shot(600);
+  await glide(...Object.values(await box(btn("crop"))), 6);
+  await shot(250);
   await btn("crop").click();
+  await shot(350);
   const chartBox = await p.locator(".area-chart").boundingBox();
-  const rx = chartBox.x + 20;
-  const ry = chartBox.y + 10;
-  await p.mouse.move(rx, ry);
+  const rx = chartBox.x + 18;
+  const ry = chartBox.y + 8;
+  await glide(rx, ry, 7);
+  await shot(250);
   await p.mouse.down();
-  await p.mouse.move(rx + 215, ry + 56, { steps: 6 });
+  await glide(rx + 225, ry + 58, 9);
   await p.mouse.up();
   await ui
     .locator("#info")
     .getByText(/Area\s+\d+×\d+/)
     .waitFor();
-  await prompt.fill("Add a live Peak RPS callout badge in this empty area");
-  const sendPos = await box(btn("send"));
-  await p.mouse.move(sendPos.x, sendPos.y);
-  await p.waitForTimeout(250);
-  await p.screenshot({ path: resolve(out, "crop-and-queue.png") });
+  await shot(750);
+  await glide(...Object.values(await box(prompt)), 6);
+  await typeInto(prompt, "Add a live Peak RPS callout badge here");
+  await shot(450);
+  await glide(...Object.values(await box(btn("send"))), 4);
+  await btn("send").click();
+  const { id: cropId } = await listening;
+  await call("send_feedback", {
+    id: cropId,
+    feedback: "Adding Peak RPS badge to chart",
+  });
+  await btn("jobs").getByText("Adding Peak RPS badge to chart").waitFor();
+  await shot(1100);
+  edit(
+    css,
+    (s) =>
+      s +
+      ".peak-badge { position: absolute; top: 8px; left: 16px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(255, 255, 255, 0.96); border: 1.5px solid #e5a312; border-radius: 9px; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); font-size: 12px; }\n" +
+      ".peak-badge .dot { width: 8px; height: 8px; background: #e5a312; border-radius: 50%; }\n" +
+      ".peak-badge strong { color: #0f172a; font-weight: 700; }\n" +
+      ".peak-badge span { color: #15803d; font-weight: 700; font-size: 11px; padding: 1px 6px; background: #dcfce7; border-radius: 99px; }\n",
+  );
+  edit(html, (s) =>
+    s.replace(
+      '<div class="chart-stage">',
+      '<div class="chart-stage">\n                <div class="peak-badge"><i class="dot"></i><div><small style="display:block;color:#64748b;font-size:10px;line-height:1.1">PEAK THROUGHPUT</small><strong>4,820 req/s</strong></div><span>+14%</span></div>',
+    ),
+  );
+  await call("finish_request", {
+    id: cropId,
+    feedback: "Done. Added Peak RPS callout in that area.",
+  });
+  await p.locator(".peak-badge").waitFor();
+  await btn("jobs")
+    .getByText("Done. Added Peak RPS callout in that area.")
+    .waitFor();
+  listening = listen();
+  await shot(2400);
 
   if (process.env.DEMO_FRAMES) {
     frames.forEach(({ png }, i) =>
@@ -290,6 +336,12 @@ try {
     styleFrames.forEach(({ png }, i) =>
       fs.writeFileSync(
         resolve(process.env.DEMO_FRAMES, "style-" + i + ".png"),
+        png,
+      ),
+    );
+    cropFrames.forEach(({ png }, i) =>
+      fs.writeFileSync(
+        resolve(process.env.DEMO_FRAMES, "crop-" + i + ".png"),
         png,
       ),
     );
@@ -372,3 +424,4 @@ async function encodeGif(frameList, filename, maxBytes = 4e6) {
 
 await encodeGif(frames, "demo.gif");
 await encodeGif(styleFrames, "styles-demo.gif");
+await encodeGif(cropFrames, "crop-demo.gif");

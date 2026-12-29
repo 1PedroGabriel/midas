@@ -114,7 +114,7 @@ Switch to **Crop** mode (`Alt+R`) and drag a box over empty space (Midas capture
 - *"Add a live Peak RPS callout badge in this empty area."*
 - *"Put a search bar and filter pill here matching the navbar style."*
 
-![Crop mode selecting an empty Area 215x56 region inside a chart card, with draft changes ready for Review and apply](docs/media/crop-and-queue.png)
+![Dragging a Crop box over empty space inside a chart card and asking Midas to add a live Peak RPS callout badge right in that area](docs/media/crop-demo.gif)
 
 ### 4. Queue a full UI review pass
 Walk through a page and submit 4–5 small fixes in a row without waiting between each one:

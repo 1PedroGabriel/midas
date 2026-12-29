@@ -114,7 +114,7 @@ Troque para o modo **Recorte** (`Alt+R`) e arraste uma caixa numa área vazia (o
 - *"Adicione um selo de pico de requisições ao vivo nesta área vazia."*
 - *"Coloque uma barra de busca e um filtro aqui combinando com o estilo da navbar."*
 
-![Modo Recorte selecionando uma área vazia de 215x56 dentro de um gráfico, com alterações no rascunho prontas para Revisar e aplicar](docs/media/crop-and-queue.png)
+![Arrastando uma caixa de Recorte em uma área vazia de um gráfico e pedindo para o Midas criar um selo de pico de requisições exatamente naquele espaço](docs/media/crop-demo.gif)
 
 ### 4. Fazer uma rodada de revisão visual em lote
 Percorra a página e mande 4 ou 5 ajustes seguidos sem precisar esperar cada um terminar:
