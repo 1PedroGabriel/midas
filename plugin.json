@@ -4,7 +4,8 @@
   "version": "0.4.0",
   "description": "Visual UI design editor for web apps: point at an element and your coding agent edits the code.",
   "author": {
-    "name": "1PedroGabriel"
+    "name": "Pedro Gabriel",
+    "url": "https://github.com/1PedroGabriel"
   },
   "homepage": "https://github.com/1PedroGabriel/midas#readme",
   "repository": "https://github.com/1PedroGabriel/midas",
