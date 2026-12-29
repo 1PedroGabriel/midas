@@ -9,7 +9,7 @@
 
 [English](README.md) · [Arquitetura](ARCHITECTURE.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-![Alguém aponta um plano de preços e pede destaque, a página muda, e depois um título mais curto é revertido com um clique em Desfazer](docs/media/demo.gif)
+![Arrastando o painel flutuante do Midas sobre um dashboard SaaS, transformando um alerta em banner crítico com botão Acknowledge, estilizando o botão de deploy e desfazendo com 1 clique](docs/media/demo.gif)
 
 <sub>Midas real, agente roteirizado: no seu projeto, cada edição leva o tempo do seu agente.</sub>
 
@@ -99,20 +99,22 @@ O repositório também inclui um manifesto de plugin para o Cursor (`.cursor-plu
 
 ## Exemplos: o que dá para fazer no dia a dia
 
-![Painel do Midas selecionando um cartão de preço, mostrando uma edição concluída com Desfazer em 1 clique e Revisar e aplicar](docs/media/panel.png)
-
-### 1. Ajustar um elemento existente
-Clique em um card, botão ou título no modo **Inspecionar** (`Alt+I`) e peça em linguagem natural:
-- *"Destaque este plano como recomendado, adicione um selo 'Mais popular' e aumente o contraste do botão."*
+### 1. Arrastar o painel pela tela e editar componentes profundos
+O Midas flutua por cima da página inteira — arraste o cabeçalho dele para qualquer canto, clique em qualquer componente no modo **Inspecionar** (`Alt+I`) e peça em linguagem natural:
+- *"Transforme este alerta em um banner vermelho crítico com um botão Acknowledge."*
 - *"Reduza o espaçamento vertical aqui e alinhe o ícone com a primeira linha do texto."*
 
-### 2. Criar algo onde ainda não existe nada
-Troque para o modo **Recorte** (`Alt+R`) e arraste uma caixa numa área vazia (o Midas envia a região `L×A` relativa ao contêiner):
-- *"Adicione aqui um aviso discreto de garantia de 7 dias."*
+### 2. Editar estilos ao vivo direto no navegador (sem esperar o agente)
+Abra a gaveta **Estilos** para testar cores, tipografia, espaçamento e bordas na hora — retorno instantâneo, **sem esperar resposta do agente**. Compare **Ver antes / Ver depois**, escolha **Só este item** ou **Todos iguais** e só clique em **Enviar** (mesmo sem digitar texto) quando gostar do resultado para o agente gravar no código.
+
+![Editando um card de KPI ao vivo na gaveta Estilos do Midas sem esperar o agente, alterando fundo e texto e alternando Ver antes e depois](docs/media/styles-demo.gif)
+
+### 3. Criar algo onde ainda não existe nada (modo Recorte)
+Troque para o modo **Recorte** (`Alt+R`) e arraste uma caixa numa área vazia (o Midas envia a `Área L×A` relativa ao contêiner):
+- *"Adicione um selo de pico de requisições ao vivo nesta área vazia."*
 - *"Coloque uma barra de busca e um filtro aqui combinando com o estilo da navbar."*
 
-### 3. Testar CSS ao vivo e mandar aplicar no código
-Abra a gaveta **Estilos** no painel para testar cores, espaçamentos e fontes direto na página, compare **Ver antes / Ver depois** e escolha **Só este item** ou **Todos iguais**. Clique em **Enviar** — mesmo sem digitar nada — para o agente levar esses ajustes exatos para o código-fonte.
+![Modo Recorte selecionando uma área vazia de 215x56 dentro de um gráfico, com alterações no rascunho prontas para Revisar e aplicar](docs/media/crop-and-queue.png)
 
 ### 4. Fazer uma rodada de revisão visual em lote
 Percorra a página e mande 4 ou 5 ajustes seguidos sem precisar esperar cada um terminar:

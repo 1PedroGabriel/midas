@@ -1,4 +1,7 @@
-// Records the README demo: docs/media/demo.gif and docs/media/panel.png.
+// Records the README visuals:
+// - docs/media/demo.gif (floating panel drag + click-to-edit + 1-click Undo on a full SaaS dashboard)
+// - docs/media/styles-demo.gif (live CSS Styles drawer editing directly in the browser + Show before/after)
+// - docs/media/crop-and-queue.png (Crop mode on empty chart space + reviewable draft)
 // Drives scripts/demo-app through the real MCP server and plays the agent's part.
 // Run with `npm run demo` (Edge on Windows, Playwright Chromium elsewhere).
 import assert from "node:assert/strict";
@@ -13,7 +16,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const out = resolve("docs/media");
 const [W, H] = [1280, 800];
-const [GW, GH] = [W, H]; // GIF size; lower it if the file passes 4 MB
+const [GW, GH] = [W, H]; // GIF size; lower if file exceeds 4 MB
 const client = new Client({ name: "midas-demo", version: "1" });
 const call = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args });
@@ -31,6 +34,7 @@ const browser = await chromium.launch(
 );
 fs.mkdirSync(out, { recursive: true });
 const frames = [];
+const styleFrames = [];
 const staticDir = fs.mkdtempSync(join(os.tmpdir(), "midas-demo-"));
 const originals = new Map();
 try {
@@ -81,32 +85,52 @@ try {
   const ui = p.locator("midas-panel"),
     btn = (key) => ui.locator("#" + key);
   await ui.locator("#status[data-online]").waitFor({ state: "attached" });
+  let sink = frames;
   const shot = async (delay = 120) =>
-    frames.push({ png: await p.screenshot(), delay });
-  let at = { x: 640, y: 400 };
-  const glide = async (x, y, n = 6) => {
+    sink.push({ png: await p.screenshot(), delay });
+  let at = { x: 640, y: 380 };
+  const glide = async (x, y, n = 6, record = true) => {
     for (let i = 1; i <= n; i++) {
       await p.mouse.move(
         at.x + ((x - at.x) * i) / n,
         at.y + ((y - at.y) * i) / n,
       );
-      await shot(60);
+      if (record) await shot(55);
+      else await p.waitForTimeout(16);
     }
     at = { x, y };
   };
-  const typeInto = async (field, text, every = 4) => {
+  const typeInto = async (field, text, every = 5) => {
     await field.click();
     for (let i = 0; i < text.length; i += every) {
       await field.pressSequentially(text.slice(i, i + every));
-      await shot(70);
+      await shot(65);
     }
   };
-  await p.mouse.move(at.x, at.y);
-  await shot(1400);
   const box = async (el) => {
     const b = await el.boundingBox();
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   };
+  // Drag the floating Midas panel by its header across the page.
+  const dragPanelTo = async (targetX, targetY, steps = 10, record = true) => {
+    const hb = await ui.locator("header").boundingBox();
+    const grab = { x: hb.x + 110, y: hb.y + hb.height / 2 };
+    await glide(grab.x, grab.y, 6, record);
+    if (record) await shot(220);
+    await p.mouse.down();
+    await p.waitForTimeout(30);
+    await glide(targetX, targetY, steps, record);
+    await p.mouse.up();
+    if (record) await shot(600);
+    else await p.waitForTimeout(100);
+  };
+
+  await p.mouse.move(at.x, at.y);
+  await shot(1200);
+
+  // Scene 1: Show that the chat panel floats over the entire app and can be dragged anywhere.
+  await dragPanelTo(175, 290, 10, true);
+
   const prompt = btn("prompt");
   // The agent listens between requests, as it does in real use.
   const listen = () => {
@@ -115,79 +139,155 @@ try {
     return wait;
   };
   let listening = listen();
-  // Point, ask, and let the agent's part claim the request, edit the draft and finish.
-  const request = async (at, text, progress, change, done) => {
-    await glide(at.x, at.y, 8);
-    await shot(500);
+  const request = async (target, text, progress, change, done) => {
+    await glide(target.x, target.y, 7);
+    await shot(420);
     await p.mouse.down();
     await p.mouse.up();
-    await shot(900);
-    await glide(...Object.values(await box(prompt)), 7);
+    await shot(750);
+    await glide(...Object.values(await box(prompt)), 6);
     await typeInto(prompt, text);
-    await shot(600);
+    await shot(500);
     await glide(...Object.values(await box(btn("send"))), 4);
     await btn("send").click();
     const { id } = await listening;
     await call("send_feedback", { id, feedback: progress });
     await btn("jobs").getByText(progress).waitFor();
-    await shot(1300);
+    await shot(1100);
     change();
     await call("finish_request", { id, feedback: done });
     await btn("jobs").getByText(done).waitFor();
     listening = listen();
   };
-  const plan = p.locator(".plan").nth(1);
-  const b = await plan.boundingBox();
-  // Inside the padding, so the card is picked rather than its text.
+
+  // Scene 2: Click a nested alert card in the complex dashboard and transform it.
+  const alertEl = p.locator("#incident-alert");
+  const ab = await alertEl.boundingBox();
   await request(
-    { x: b.x + 10, y: b.y + 60 },
-    "Make this the featured plan, with a Most popular badge",
+    { x: ab.x + 12, y: ab.y + 12 },
+    "Make this a critical red banner with an Acknowledge button",
     "Editing index.html and app.css",
     () => {
       edit(
         css,
         (s) =>
           s +
-          ".plan.featured { color: #fff; background: #1f5a41; border-color: #1f5a41; }\n.plan.featured button { color: #22302a; background: #f2c14e; }\n.badge { position: absolute; top: -13px; right: 20px; padding: 2px 12px; font-size: 13px; font-weight: 600; color: #22302a; background: #f2c14e; border-radius: 6px; }\n",
+          ".incident-banner.critical { background: #fef2f2; border: 1.5px solid #ef4444; box-shadow: 0 2px 10px rgba(239, 68, 68, 0.14); }\n" +
+          ".incident-banner.critical strong { color: #991b1b; }\n" +
+          ".incident-banner.critical p { color: #7f1d1d; }\n" +
+          ".ack-btn { padding: 6px 10px; font-size: 11.5px; font-weight: 700; color: #fff; background: #dc2626; border: 0; border-radius: 6px; white-space: nowrap; }\n",
       );
       edit(html, (s) =>
-        s.replace(
-          /<article class="plan">(\s*)<h2>Household/,
-          '<article class="plan featured">$1<span class="badge">Most popular</span>$1<h2>Household',
-        ),
+        s
+          .replace(
+            '<div class="incident-banner" id="incident-alert">',
+            '<div class="incident-banner critical" id="incident-alert">',
+          )
+          .replace(
+            "checkout-api reported 19 timeouts in sa-east-1 · 3m ago</p>\n                </div>",
+            'checkout-api reported 19 timeouts in sa-east-1 · 3m ago</p>\n                </div>\n                <button class="ack-btn" type="button">Acknowledge</button>',
+          ),
       );
     },
-    "Done. Household is now the featured plan.",
+    "Done. Upgraded to a critical banner with Acknowledge.",
   );
-  await p.locator(".badge").waitFor();
-  await shot(2200);
-  await p.screenshot({ path: resolve(out, "panel.png") });
-  const title = await p.locator("h1").boundingBox();
+  await p.locator(".ack-btn").waitFor();
+  await shot(1800);
+
+  // Scene 3: Edit the Deploy CTA button, then revert just that change with 1-click Undo.
+  const deployPos = await box(p.locator("#deploy-btn"));
   await request(
-    { x: title.x + 200, y: title.y + 24 },
-    "Shorter headline",
-    "Editing index.html",
+    deployPos,
+    "Make this button pill-shaped and emerald green",
+    "Editing app.css",
     () =>
-      edit(html, (s) =>
-        s.replace("Fresh coffee, roasted the day it ships", "Roasted today"),
+      edit(
+        css,
+        (s) =>
+          s +
+          "#deploy-btn { background: #059669; border-color: #047857; border-radius: 999px; padding: 8px 18px; }\n",
       ),
-    "Done. The headline is now two words.",
+    "Done. Deploy button is now emerald and pill-shaped.",
   );
-  await p.getByRole("heading", { name: "Roasted today" }).waitFor();
-  await shot(1500);
-  // Changed my mind: one click brings the headline back and keeps the plan.
+  await shot(1300);
+
   const undo = ui.locator(".undo-job:visible");
   await glide(...Object.values(await box(undo)), 6);
-  await shot(500);
+  await shot(420);
   await undo.click();
-  await p.getByRole("heading", { name: /^Fresh coffee/ }).waitFor();
-  assert.equal(await p.locator(".badge").count(), 1);
   await btn("jobs").getByText("Undone").first().waitFor();
-  await shot(3000);
-  if (process.env.DEMO_FRAMES)
+  assert.equal(await p.locator(".ack-btn").count(), 1);
+  await shot(2400);
+
+  // --- Second GIF: Live CSS Styles editing directly in the browser (no agent wait) ---
+  await btn("clear").click();
+  // Double-click the header to snap the panel cleanly back to the bottom-right dock.
+  const hbReset = await ui.locator("header").boundingBox();
+  await p.mouse.dblclick(hbReset.x + 110, hbReset.y + hbReset.height / 2);
+  await p.waitForTimeout(150);
+  sink = styleFrames;
+  const kpi = await p.locator("#latency-kpi").boundingBox();
+  await glide(kpi.x + 8, kpi.y + 8, 5, false);
+  await shot(650);
+  await p.mouse.down();
+  await p.mouse.up();
+  await shot(650);
+  await glide(...Object.values(await box(ui.locator("#tweaksToggle"))), 6);
+  await ui.locator("#tweaksToggle").click();
+  await shot(650);
+
+  const setStyle = async (id, value) => {
+    const input = ui.locator("#" + id);
+    await glide(...Object.values(await box(input)), 5);
+    await input.click();
+    await input.fill("");
+    for (let i = 0; i < value.length; i += 2) {
+      await input.pressSequentially(value.slice(i, i + 2));
+      await shot(75);
+    }
+    await shot(550);
+  };
+  await setStyle("background-color", "#0f172a");
+  await setStyle("color", "#f8fafc");
+  // Toggle Show before / Show after live to compare before sending to the agent.
+  const compare = ui.locator("#compare");
+  await glide(...Object.values(await box(compare)), 6);
+  await compare.click();
+  await shot(1100);
+  await compare.click();
+  await shot(1800);
+
+  // --- Distinct static screenshot: Crop mode targeting empty space + draft review ---
+  await ui.locator("#tweaksToggle").click();
+  await btn("crop").click();
+  const chartBox = await p.locator(".area-chart").boundingBox();
+  const rx = chartBox.x + 20;
+  const ry = chartBox.y + 10;
+  await p.mouse.move(rx, ry);
+  await p.mouse.down();
+  await p.mouse.move(rx + 215, ry + 56, { steps: 6 });
+  await p.mouse.up();
+  await ui
+    .locator("#info")
+    .getByText(/Area\s+\d+×\d+/)
+    .waitFor();
+  await prompt.fill("Add a live Peak RPS callout badge in this empty area");
+  const sendPos = await box(btn("send"));
+  await p.mouse.move(sendPos.x, sendPos.y);
+  await p.waitForTimeout(250);
+  await p.screenshot({ path: resolve(out, "crop-and-queue.png") });
+
+  if (process.env.DEMO_FRAMES) {
     frames.forEach(({ png }, i) =>
       fs.writeFileSync(resolve(process.env.DEMO_FRAMES, i + ".png"), png),
     );
+    styleFrames.forEach(({ png }, i) =>
+      fs.writeFileSync(
+        resolve(process.env.DEMO_FRAMES, "style-" + i + ".png"),
+        png,
+      ),
+    );
+  }
 } finally {
   // Leave no draft behind: restore the edited files so close_design discards it.
   for (const [path, text] of originals) fs.writeFileSync(path, text);
@@ -197,66 +297,72 @@ try {
   fs.rmSync(staticDir, { recursive: true, force: true });
 }
 
-// Decode the PNG frames with the browser, then encode one palette for all frames.
-// Pixels equal to the previous frame become transparent, which keeps the GIF small.
-const decoder = await chromium.launch(
-  process.platform === "win32" ? { channel: "msedge" } : {},
-);
-const pixels = [];
-try {
-  const page = await decoder.newPage();
-  for (const { png } of frames) {
-    const b64 = await page.evaluate(
-      async ([src, w, h]) => {
-        const img = new Image();
-        img.src = "data:image/png;base64," + src;
-        await img.decode();
-        const c = new OffscreenCanvas(w, h);
-        const g = c.getContext("2d");
-        g.imageSmoothingQuality = "high";
-        g.drawImage(img, 0, 0, w, h);
-        const data = g.getImageData(0, 0, w, h).data;
-        let s = "";
-        for (let i = 0; i < data.length; i += 0x8000)
-          s += String.fromCharCode(...data.subarray(i, i + 0x8000));
-        return btoa(s);
-      },
-      [png.toString("base64"), GW, GH],
-    );
-    pixels.push(new Uint8Array(Buffer.from(b64, "base64")));
+// Decode PNG frames with the browser, then encode one palette per GIF.
+// Pixels equal to the previous frame become transparent, which keeps files small.
+async function encodeGif(frameList, filename, maxBytes = 4e6) {
+  const decoder = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : {},
+  );
+  const pixels = [];
+  try {
+    const page = await decoder.newPage();
+    for (const { png } of frameList) {
+      const b64 = await page.evaluate(
+        async ([src, w, h]) => {
+          const img = new Image();
+          img.src = "data:image/png;base64," + src;
+          await img.decode();
+          const c = new OffscreenCanvas(w, h);
+          const g = c.getContext("2d");
+          g.imageSmoothingQuality = "high";
+          g.drawImage(img, 0, 0, w, h);
+          const data = g.getImageData(0, 0, w, h).data;
+          let s = "";
+          for (let i = 0; i < data.length; i += 0x8000)
+            s += String.fromCharCode(...data.subarray(i, i + 0x8000));
+          return btoa(s);
+        },
+        [png.toString("base64"), GW, GH],
+      );
+      pixels.push(new Uint8Array(Buffer.from(b64, "base64")));
+    }
+  } finally {
+    await decoder.close();
   }
-} finally {
-  await decoder.close();
-}
-// A sample of every fourth frame is enough for the shared palette.
-const picked = pixels.filter((_, i) => i % 4 === 0);
-const sample = new Uint8Array(picked.length * GW * GH * 4);
-picked.forEach((f, i) => sample.set(f, i * f.length));
-const palette = quantize(sample, 255);
-while (palette.length < 256) palette.push([255, 0, 255]);
-const clear = 255;
-const gif = GIFEncoder();
-let previous;
-frames.forEach(({ delay }, i) => {
-  const index = applyPalette(pixels[i], palette);
-  const shown = index.slice();
-  if (previous)
-    for (let k = 0; k < index.length; k++)
-      if (index[k] === previous[k]) index[k] = clear;
-  previous = shown;
-  gif.writeFrame(index, GW, GH, {
-    palette,
-    delay,
-    transparent: i > 0,
-    transparentIndex: clear,
-    dispose: 1,
+  const step = Math.max(1, Math.floor(pixels.length / 25));
+  const picked = pixels.filter((_, i) => i % step === 0);
+  const sample = new Uint8Array(picked.length * GW * GH * 4);
+  picked.forEach((f, i) => sample.set(f, i * f.length));
+  const palette = quantize(sample, 255);
+  while (palette.length < 256) palette.push([255, 0, 255]);
+  const clear = 255;
+  const gif = GIFEncoder();
+  let previous;
+  frameList.forEach(({ delay }, i) => {
+    const index = applyPalette(pixels[i], palette);
+    const shown = index.slice();
+    if (previous)
+      for (let k = 0; k < index.length; k++)
+        if (index[k] === previous[k]) index[k] = clear;
+    previous = shown;
+    gif.writeFrame(index, GW, GH, {
+      palette,
+      delay,
+      transparent: i > 0,
+      transparentIndex: clear,
+      dispose: 1,
+    });
   });
-});
-gif.finish();
-fs.writeFileSync(resolve(out, "demo.gif"), gif.bytes());
-const size = fs.statSync(resolve(out, "demo.gif")).size;
-const seconds = frames.reduce((n, f) => n + f.delay, 0) / 1000;
-console.log(
-  `${frames.length} frames, ${seconds.toFixed(0)} s, demo.gif ${(size / 1e6).toFixed(2)} MB`,
-);
-assert(size <= 4e6, "demo.gif must stay under 4 MB");
+  gif.finish();
+  const dest = resolve(out, filename);
+  fs.writeFileSync(dest, gif.bytes());
+  const size = fs.statSync(dest).size;
+  const seconds = frameList.reduce((n, f) => n + f.delay, 0) / 1000;
+  console.log(
+    `${filename}: ${frameList.length} frames, ${seconds.toFixed(1)} s, ${(size / 1e6).toFixed(2)} MB`,
+  );
+  assert(size <= maxBytes, `${filename} must stay under ${maxBytes / 1e6} MB`);
+}
+
+await encodeGif(frames, "demo.gif");
+await encodeGif(styleFrames, "styles-demo.gif");

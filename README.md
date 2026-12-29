@@ -9,7 +9,7 @@
 
 [Português](README.pt-BR.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-![Pointing at a pricing plan and asking to feature it, the page updating, then a shorter headline that one click on Undo reverts](docs/media/demo.gif)
+![Dragging the floating Midas panel across a SaaS dashboard, turning an alert into a critical red banner with an Acknowledge button, styling a Deploy button and reverting it with 1-click Undo](docs/media/demo.gif)
 
 <sub>Real Midas, scripted agent: in your project, each edit takes as long as your agent does.</sub>
 
@@ -99,20 +99,22 @@ The repo also ships a Cursor plugin manifest (`.cursor-plugin/`). To install fro
 
 ## Examples: what you can do with it
 
-![Midas panel selecting a pricing card, showing a completed edit with 1-click Undo and Review and apply](docs/media/panel.png)
-
-### 1. Polish an existing element
-Click a pricing card, button or header in **Inspect** mode (`Alt+I`) and ask naturally:
-- *"Make this the featured plan, with a 'Most popular' badge and stronger button contrast."*
+### 1. Drag the panel anywhere & edit deep UI components
+Midas floats directly over your entire running app — grab its header to move it out of the way, click any nested component in **Inspect** mode (`Alt+I`), and ask naturally:
+- *"Make this a critical red banner with an Acknowledge button."*
 - *"Tighten the vertical spacing here and align the icon with the first line of text."*
 
-### 2. Add something where nothing exists yet
-Switch to **Crop** mode (`Alt+R`) and drag a box over empty space (Midas captures the region `W×H` relative to its container):
-- *"Add a subtle 7-day money-back guarantee note right in this space."*
+### 2. Edit CSS live without waiting for the agent
+Open the **Styles** drawer to test colors, typography, spacing or borders directly in the browser — instant feedback, **0 agent latency**. Toggle **Show before / Show after**, choose **This item only** or **All matching**, and press **Send** (even with an empty prompt) only when you're happy with the look.
+
+![Editing a KPI card live in the Midas Styles drawer without waiting for an agent, changing background and text colors and toggling Show before/after](docs/media/styles-demo.gif)
+
+### 3. Add something where nothing exists yet (Crop mode)
+Switch to **Crop** mode (`Alt+R`) and drag a box over empty space (Midas captures the `Area W×H` relative to its container):
+- *"Add a live Peak RPS callout badge in this empty area."*
 - *"Put a search bar and filter pill here matching the navbar style."*
 
-### 3. Preview CSS live, then ask the agent to write it to code
-Open the **Styles** drawer in the panel to adjust colors, spacing or typography live on the page, toggle **Show before / Show after**, and choose **This item only** or **All matching**. Press **Send** — even with an empty text box — and the agent applies those exact styles to your component.
+![Crop mode selecting an empty Area 215x56 region inside a chart card, with draft changes ready for Review and apply](docs/media/crop-and-queue.png)
 
 ### 4. Queue a full UI review pass
 Walk through a page and submit 4–5 small fixes in a row without waiting between each one:
