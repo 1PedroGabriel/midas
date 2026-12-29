@@ -2,6 +2,18 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.4.1
+
+### Added
+
+- **Class-based `Scope: All matching` (`shared`)** (`src/inspector/main.js`): when elements do not share a single dev source coordinate (such as static HTML, server-rendered templates, or separate JSX lines sharing a CSS class), **All matching** now automatically falls back to matching elements with the same tag and class list for live CSS preview and scoping.
+- Repository authorship metadata across `package.json`, `LICENSE`, plugin manifests, and `.github/CODEOWNERS`.
+
+### Changed
+
+- **Midas Gold & Obsidian identity** (`src/inspector/panel.css`, `src/inspector/panel.html`, `src/review-page.js`): unified the browser overlay and diff review page with the gold-and-obsidian palette and cursor emblem from `.claude-plugin/icon.png`, including a golden post-edit `.flash`.
+- Simplified [README.md](README.md) and [README.pt-BR.md](README.pt-BR.md) around purpose, quickstart, and concrete examples, backed by three distinct animated GIF demos (`demo.gif`, `styles-demo.gif`, `crop-demo.gif`) recorded on a full SaaS dashboard (`scripts/demo-app/`).
+
 ## 0.4.0
 
 ### Added
