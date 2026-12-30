@@ -113,19 +113,22 @@ export function attachDraft($, selection, changes, select) {
   window.addEventListener("pagehide", () => saveDraft(true));
   // An edit above the element moves its line: accept it when nothing else looks the same.
   function moved(target, n) {
+    if (!target.source) return false;
     const place = (s) => s && s.replace(/:\d+(:\d+)$/, "$1");
+    const targetPlace = place(target.source);
+    const targetClasses = String(target.classes ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ");
     const like = (el) =>
-      place(source(el)) === place(target.source) &&
-      [...el.classList].join(" ") ===
-        String(target.classes ?? "")
-          .split(/\s+/)
-          .filter(Boolean)
-          .join(" ");
-    return (
-      Boolean(target.source) &&
-      like(n) &&
-      [...document.getElementsByTagName(target.tag)].filter(like).length === 1
-    );
+      place(source(el)) === targetPlace &&
+      [...el.classList].join(" ") === targetClasses;
+    if (!like(n)) return false;
+    let matches = 0;
+    for (const el of document.getElementsByTagName(target.tag)) {
+      if (like(el) && ++matches > 1) return false;
+    }
+    return matches === 1;
   }
   function restoreDraft(attempt = 0) {
     if (!token || !pendingTargets || selection().length) return;

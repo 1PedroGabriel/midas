@@ -145,21 +145,31 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
     clearTimeout(revTimer);
     revTimer = null;
     if (!pendingWatch.size) return false;
+    const suppressed = suppressReload();
     // Saving a file also reports its folder, untouched metadata touches, or identical rewrites.
     const names = [...pendingWatch].filter((name) => {
       if (!name) return false;
+      // When HMR is active, skip hashing/reading non-template files since emitRev would suppress them anyway.
+      if (suppressed && !isServerTemplate(name)) return false;
       try {
         const abs = resolve(watchRoot, name);
         const st = fs.statSync(abs, { throwIfNoEntry: false });
         if (!st?.isFile()) return false;
         if (st.mtimeMs < startedAt - 1000) return false;
+        const prev = seenFiles.get(abs);
+        if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size)
+          return false;
         const sig =
           st.size <= 262144
             ? createHash("sha256").update(fs.readFileSync(abs)).digest("hex")
             : st.mtimeMs + ":" + st.size;
-        if (seenFiles.get(abs) === sig) return false;
+        if (prev?.sig === sig) {
+          prev.mtimeMs = st.mtimeMs;
+          prev.size = st.size;
+          return false;
+        }
         seenFiles.delete(abs);
-        seenFiles.set(abs, sig);
+        seenFiles.set(abs, { mtimeMs: st.mtimeMs, size: st.size, sig });
         if (seenFiles.size > 500)
           seenFiles.delete(seenFiles.keys().next().value);
         return true;

@@ -97,11 +97,28 @@ export function attachPicker({
     const area = getRegion?.() || null;
     watchSelection(sel);
     const nodes = [...sel, ...(hover && !sel.includes(hover) ? [hover] : [])];
+    // Read pass: measure all boxes with a shared per-frame ancestor clip cache (no layout thrashing).
+    const clipCache = new Map();
+    const measured = nodes.map((n, i) => {
+      const box = visible(n, clipCache);
+      const isHover = i >= sel.length;
+      const label = !isHover
+        ? String(i + 1)
+        : n.localName +
+          " · " +
+          Math.round(box ? box.rawWidth : n.getBoundingClientRect().width) +
+          "×" +
+          Math.round(box ? box.rawHeight : n.getBoundingClientRect().height);
+      return { box, isHover, label };
+    });
+    const vw = innerWidth,
+      vh = innerHeight;
+    // Write pass: update overlay DOM in one batch.
     const total = nodes.length + (area ? 1 : 0);
     const marks = $("marks");
     while (marks.children.length > total) marks.lastChild.remove();
     let layout = "";
-    nodes.forEach((n, i) => {
+    measured.forEach(({ box, isHover, label }, i) => {
       let mark = marks.children[i];
       if (!mark) {
         mark = document.createElement("div");
@@ -109,22 +126,8 @@ export function attachPicker({
         mark.append(document.createElement("i"));
         marks.append(mark);
       }
-      const box = visible(n);
-      const isHover = i >= sel.length;
       mark.toggleAttribute("data-hover", isHover);
       mark.removeAttribute("data-region");
-      let label;
-      if (!isHover) {
-        label = String(i + 1);
-      } else {
-        const size = n.getBoundingClientRect();
-        label =
-          n.localName +
-          " · " +
-          Math.round(size.width) +
-          "×" +
-          Math.round(size.height);
-      }
       if (mark.firstChild.textContent !== label)
         mark.firstChild.textContent = label;
       draw(mark, box);
@@ -133,15 +136,9 @@ export function attachPicker({
         : "-;";
       // Labels sit above the box; at the viewport top they go below it, or inside when it fills the screen.
       const top = !!box && box.y < 24;
-      mark.toggleAttribute(
-        "data-below",
-        top && box.y + box.height < innerHeight - 24,
-      );
-      mark.toggleAttribute(
-        "data-inside",
-        top && box.y + box.height >= innerHeight - 24,
-      );
-      mark.toggleAttribute("data-end", !!box && box.x + 180 > innerWidth);
+      mark.toggleAttribute("data-below", top && box.y + box.height < vh - 24);
+      mark.toggleAttribute("data-inside", top && box.y + box.height >= vh - 24);
+      mark.toggleAttribute("data-end", !!box && box.x + 180 > vw);
     });
     if (area) {
       let mark = marks.children[nodes.length];
@@ -165,13 +162,9 @@ export function attachPicker({
       draw(mark, box);
       mark.toggleAttribute("data-below", box.y < 24);
       mark.removeAttribute("data-inside");
-      mark.toggleAttribute("data-end", box.x + 180 > innerWidth);
+      mark.toggleAttribute("data-end", box.x + 180 > vw);
     }
-    if (start) {
-      stillFrames = 0;
-      lastLayout = layout;
-      schedule();
-    } else if (sel.length) {
+    if (sel.length && !document.hidden) {
       if (layout !== lastLayout) {
         lastLayout = layout;
         stillFrames = 0;
@@ -179,7 +172,7 @@ export function attachPicker({
       } else if (++stillFrames < 2) {
         schedule();
       } else {
-        idleTimer = setTimeout(schedule, 250);
+        idleTimer = setTimeout(schedule, 500);
       }
     } else {
       lastLayout = "";
@@ -247,12 +240,30 @@ export function attachPicker({
       syncHost();
     });
   }
-  new MutationObserver(() => {
+  const needsHostSync = (records) => {
+    if (activeModal && !activeModal.isConnected) return true;
+    for (const r of records) {
+      if (r.type === "attributes") {
+        const tag = r.target?.localName;
+        if (tag === "dialog" || r.target?.hasAttribute?.("popover"))
+          return true;
+        continue;
+      }
+      for (const n of r.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.localName === "dialog" || n.querySelector?.("dialog"))
+          return true;
+      }
+    }
+    return false;
+  };
+  const mo = new MutationObserver((records) => {
     if (isClosed?.()) return;
     if (!host.isConnected) syncHost();
-    else queueSyncHost();
+    else if (needsHostSync(records)) queueSyncHost();
     if (active() && (selection().length || hover || start)) schedule();
-  }).observe(document.documentElement, {
+  });
+  mo.observe(document.documentElement, {
     childList: true,
     subtree: true,
     attributes: true,
@@ -278,6 +289,8 @@ export function attachPicker({
       height: Math.abs(start.y - e.clientY),
     };
   }
+  let cropRaf = 0,
+    pendingCrop = null;
   for (const type of [
     "pointerdown",
     "pointermove",
@@ -294,7 +307,7 @@ export function attachPicker({
           isClosed?.() ||
           mode === "browse" ||
           ($("body").hidden && !start) ||
-          (!start && e.composedPath().includes(host))
+          (!start && (e.target === host || host.contains(e.target)))
         ) {
           if (hover) {
             hover = null;
@@ -311,8 +324,13 @@ export function attachPicker({
           return;
         if (type === "pointermove") {
           if (start) {
-            draw($("cropBox"), region(e));
-            schedule();
+            pendingCrop = region(e);
+            if (!cropRaf) {
+              cropRaf = requestAnimationFrame(() => {
+                cropRaf = 0;
+                if (start && pendingCrop) draw($("cropBox"), pendingCrop);
+              });
+            }
           } else if (mode === "pick") {
             pendingHover = { x: e.clientX, y: e.clientY, alt: e.altKey };
             if (!hoverRaf) {
@@ -334,46 +352,55 @@ export function attachPicker({
           }
           return;
         }
-        const target = hitTarget(e.clientX, e.clientY, host, e.altKey);
         e.preventDefault();
         e.stopImmediatePropagation();
         if (type === "pointerdown" && mode === "crop")
           start = { x: e.clientX, y: e.clientY };
         if (type === "pointerup" && start) {
+          cancelAnimationFrame(cropRaf);
+          cropRaf = 0;
+          pendingCrop = null;
           const a = region(e);
           setMode("pick");
-          // Outermost elements only: a card counts once, not once per nested child.
+          // Top-down traversal prunes host, SVG icons, and subtrees of already-kept elements,
+          // and stops as soon as the 40-item cap (+1 for wasLimited) is exceeded.
           const kept = [],
+            clipCache = new Map(),
             ax2 = a.x + a.width,
             ay2 = a.y + a.height;
-          for (const n of document.querySelectorAll("body *")) {
-            if (n === host || kept.some((k) => k.contains(n))) continue;
-            if (n.ownerSVGElement && isIcon(n.ownerSVGElement)) continue;
-            // Fast AABB pre-filter skips elements outside the drag region without ancestor getComputedStyle walks.
-            const raw = n.getBoundingClientRect();
-            if (
-              raw.width === 0 ||
-              raw.height === 0 ||
-              raw.right < a.x ||
-              raw.left > ax2 ||
-              raw.bottom < a.y ||
-              raw.top > ay2
-            )
-              continue;
-            const b = visible(n);
-            if (
-              !b ||
-              b.x < a.x ||
-              b.y < a.y ||
-              b.x + b.width > ax2 ||
-              b.y + b.height > ay2
-            )
-              continue;
-            if (
-              n.contains(hitTarget(b.x + b.width / 2, b.y + b.height / 2, host))
-            )
-              kept.push(n);
-          }
+          const walkCrop = (parent) => {
+            for (const n of parent.children) {
+              if (kept.length > 40) return;
+              if (n === host) continue;
+              const raw = n.getBoundingClientRect();
+              if (raw.width > 0 && raw.height > 0) {
+                const intersects =
+                  raw.right >= a.x &&
+                  raw.left <= ax2 &&
+                  raw.bottom >= a.y &&
+                  raw.top <= ay2;
+                if (intersects) {
+                  const b = visible(n, clipCache);
+                  if (
+                    b &&
+                    b.x >= a.x &&
+                    b.y >= a.y &&
+                    b.x + b.width <= ax2 &&
+                    b.y + b.height <= ay2 &&
+                    n.contains(
+                      hitTarget(b.x + b.width / 2, b.y + b.height / 2, host),
+                    )
+                  ) {
+                    kept.push(n);
+                    continue;
+                  }
+                }
+              }
+              if (n instanceof SVGElement && isIcon(n)) continue;
+              if (n.children.length) walkCrop(n);
+            }
+          };
+          walkCrop(document.body);
           if (kept.length > 0) {
             select(kept);
           } else if (a.width >= 12 && a.height >= 12) {
@@ -383,7 +410,9 @@ export function attachPicker({
                 ? hit
                 : document.body;
             const cBox =
-              container !== document.body ? visible(container) : null;
+              container !== document.body
+                ? visible(container, clipCache)
+                : null;
             const area = {
               box: [
                 Math.round(a.x),
@@ -406,15 +435,18 @@ export function attachPicker({
           } else {
             select([]);
           }
-        } else if (type === "pointerup" && mode === "pick" && target) {
-          select(
-            e.shiftKey
-              ? selection().includes(target)
-                ? selection().filter((n) => n !== target)
-                : [...selection(), target]
-              : [target],
-          );
-          if ($("body").hidden) $("fold").click();
+        } else if (type === "pointerup" && mode === "pick") {
+          const target = hitTarget(e.clientX, e.clientY, host, e.altKey);
+          if (target) {
+            select(
+              e.shiftKey
+                ? selection().includes(target)
+                  ? selection().filter((n) => n !== target)
+                  : [...selection(), target]
+                : [target],
+            );
+            if ($("body").hidden) $("fold").click();
+          }
         }
       },
       true,
@@ -535,5 +567,13 @@ export function attachPicker({
   syncHost();
   if (savedMode === "browse") setMode("browse");
   else paint();
-  return { schedule };
+  return {
+    schedule,
+    close() {
+      stopPaint();
+      cancelAnimationFrame(cropRaf);
+      mo.disconnect();
+      resizer?.disconnect();
+    },
+  };
 }

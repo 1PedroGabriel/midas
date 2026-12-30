@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
@@ -38,7 +38,7 @@ function sanitizeLang(lang) {
   return /^[a-z]{2}$/.test(part) ? part : "auto";
 }
 
-function findOnPath(name) {
+async function findOnPath(name) {
   const pathEnv = process.env.PATH || process.env.Path || "";
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
   const isWin = process.platform === "win32";
@@ -53,8 +53,9 @@ function findOnPath(name) {
     for (const ext of exts) {
       const candidate = path.join(dir, name + ext);
       try {
-        if (!fs.statSync(candidate).isFile()) continue;
-        if (!isWin) fs.accessSync(candidate, fs.constants.X_OK);
+        const st = await fs.promises.stat(candidate);
+        if (!st.isFile()) continue;
+        if (!isWin) await fs.promises.access(candidate, fs.constants.X_OK);
         return candidate;
       } catch {}
     }
@@ -63,32 +64,42 @@ function findOnPath(name) {
 }
 
 function hasFasterWhisper(pythonBin) {
+  return new Promise((resolve) => {
+    execFile(
+      pythonBin,
+      ["-c", "import faster_whisper"],
+      {
+        timeout: 5000,
+        windowsHide: true,
+        shell: false,
+      },
+      (err) => resolve(!err),
+    );
+  });
+}
+
+async function modelFile() {
+  const model = process.env.MIDAS_WHISPER_MODEL;
+  if (!model) return null;
   try {
-    execFileSync(pythonBin, ["-c", "import faster_whisper"], {
-      stdio: "ignore",
-      timeout: 5000,
-      windowsHide: true,
-      shell: false,
-    });
-    return true;
+    await fs.promises.access(model);
+    return model;
   } catch {
-    return false;
+    return null;
   }
 }
 
-function modelFile() {
-  const model = process.env.MIDAS_WHISPER_MODEL;
-  return model && fs.existsSync(model) ? model : null;
-}
-
-function detectEngine() {
-  const cppBin = findOnPath("whisper-cli") || findOnPath("whisper-cpp");
-  if (cppBin && modelFile()) return { kind: "cpp", bin: cppBin };
-  const cliBin = findOnPath("whisper");
+async function detectEngine() {
+  const [cppBin, cliBin, model] = await Promise.all([
+    findOnPath("whisper-cli").then((b) => b || findOnPath("whisper-cpp")),
+    findOnPath("whisper"),
+    modelFile(),
+  ]);
+  if (cppBin && model) return { kind: "cpp", bin: cppBin };
   if (cliBin) return { kind: "whisper", bin: cliBin };
   for (const name of ["python3", "python"]) {
-    const pyBin = findOnPath(name);
-    if (pyBin && hasFasterWhisper(pyBin))
+    const pyBin = await findOnPath(name);
+    if (pyBin && (await hasFasterWhisper(pyBin)))
       return { kind: "faster_whisper", bin: pyBin };
   }
   // Surface whisper-cli/cpp even without a model so transcribe() returns an actionable error.
@@ -116,23 +127,31 @@ function run(cmd, args) {
   });
 }
 
-function readFirstTxt(dir, baseName) {
+async function readFirstTxt(dir, baseName) {
   const preferred = path.join(dir, baseName + ".txt");
-  if (fs.existsSync(preferred)) return fs.readFileSync(preferred, "utf8");
-  const first = fs.readdirSync(dir).find((f) => f.endsWith(".txt"));
-  return first ? fs.readFileSync(path.join(dir, first), "utf8") : "";
+  try {
+    return await fs.promises.readFile(preferred, "utf8");
+  } catch {}
+  const entries = await fs.promises.readdir(dir);
+  const first = entries.find((f) => f.endsWith(".txt"));
+  return first ? fs.promises.readFile(path.join(dir, first), "utf8") : "";
 }
 
 export function createTranscriber() {
   let cached;
+  let pending;
   function detect() {
-    if (cached === undefined) cached = detectEngine();
-    return cached;
+    if (cached !== undefined) return Promise.resolve(cached);
+    pending ??= detectEngine().then((res) => {
+      cached = res;
+      return res;
+    });
+    return pending;
   }
 
   return {
     available() {
-      return Boolean(detect());
+      return Boolean(cached);
     },
 
     async transcribe(buffer, contentType, lang) {
@@ -144,19 +163,21 @@ export function createTranscriber() {
       if (data.length > MAX_AUDIO_BYTES)
         return { error: "Audio exceeds 10 MB limit." };
 
-      const engine = detect();
+      const engine = await detect();
       if (!engine) return { error: NO_WHISPER_ERROR };
 
       const language = sanitizeLang(lang);
       const ext = extForContentType(contentType);
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "midas-whisper-"));
+      const tmpDir = await fs.promises.mkdtemp(
+        path.join(os.tmpdir(), "midas-whisper-"),
+      );
       const audioPath = path.join(tmpDir, "audio" + ext);
 
       try {
-        fs.writeFileSync(audioPath, data);
+        await fs.promises.writeFile(audioPath, data);
 
         if (engine.kind === "cpp") {
-          const model = modelFile();
+          const model = await modelFile();
           if (!model)
             return {
               error:
@@ -175,9 +196,10 @@ export function createTranscriber() {
             "-of",
             outBase,
           ]);
-          const txt = fs.existsSync(outBase + ".txt")
-            ? fs.readFileSync(outBase + ".txt", "utf8")
-            : stdout;
+          let txt = stdout;
+          try {
+            txt = await fs.promises.readFile(outBase + ".txt", "utf8");
+          } catch {}
           return { text: txt.trim() };
         }
 
@@ -191,7 +213,7 @@ export function createTranscriber() {
             audioPath,
           ];
           await run(engine.bin, args);
-          return { text: readFirstTxt(tmpDir, "audio").trim() };
+          return { text: (await readFirstTxt(tmpDir, "audio")).trim() };
         }
 
         const stdout = await run(engine.bin, [
@@ -207,7 +229,9 @@ export function createTranscriber() {
           : err?.message || "Transcription failed.";
         return { error: msg };
       } finally {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
+        await fs.promises
+          .rm(tmpDir, { recursive: true, force: true })
+          .catch(() => {});
       }
     },
   };

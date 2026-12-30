@@ -268,6 +268,12 @@ export async function startDevServer(
         clearTimeout(timer);
         clearInterval(poller);
         signal?.removeEventListener("abort", onAbort);
+        // Stop regex-scanning every dev server log chunk once startup has settled.
+        child.stdout?.off("data", onData);
+        child.stderr?.off("data", onData);
+        child.stdout?.on("data", append);
+        child.stderr?.on("data", append);
+        candidates.clear();
         fn(val);
       };
       // The output may also name an API or a proxy target, and an API may take PORT first.

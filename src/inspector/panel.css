@@ -212,6 +212,8 @@ section {
 section[data-moving] {
   box-shadow: var(--shadow-lift);
   opacity: 0.96;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 section[data-agent="busy"]::before,
 section[data-state="reconnecting"]::before,

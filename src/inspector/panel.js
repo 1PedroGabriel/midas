@@ -84,23 +84,52 @@ export function attachPanel(ui, $, panel) {
     clamp();
     remember();
   };
+  let dragRaf = 0;
+  let dragSize = null;
+  function clampWith(w, h) {
+    if (!position) {
+      panel.style.removeProperty("inset");
+      return;
+    }
+    const vp = window.visualViewport;
+    const vw = vp ? Math.min(innerWidth, vp.width) : innerWidth;
+    const vh = vp ? Math.min(innerHeight, vp.height) : innerHeight;
+    const [x, y] = position;
+    panel.style.inset =
+      Math.max(4, Math.min(y, vh - h - 4)) +
+      "px auto auto " +
+      Math.max(4, Math.min(x, vw - w - 4)) +
+      "px";
+  }
   header.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || e.target.closest("button")) return;
+    const ox = panel.offsetLeft,
+      oy = panel.offsetTop;
+    dragSize = [panel.offsetWidth, panel.offsetHeight];
     header.setAttribute("data-moving", "");
     panel.setAttribute("data-moving", "");
-    drag = [e.clientX - panel.offsetLeft, e.clientY - panel.offsetTop];
+    drag = [e.clientX - ox, e.clientY - oy];
     try {
       header.setPointerCapture(e.pointerId);
     } catch {}
   };
   header.onpointermove = (e) => {
-    if (drag) {
-      position = [e.clientX - drag[0], e.clientY - drag[1]];
-      clamp();
+    if (!drag) return;
+    position = [e.clientX - drag[0], e.clientY - drag[1]];
+    if (!dragRaf) {
+      dragRaf = requestAnimationFrame(() => {
+        dragRaf = 0;
+        if (dragSize) clampWith(dragSize[0], dragSize[1]);
+        else clamp();
+      });
     }
   };
   header.onlostpointercapture = () => {
+    cancelAnimationFrame(dragRaf);
+    dragRaf = 0;
+    if (drag && position) clamp();
     drag = null;
+    dragSize = null;
     header.removeAttribute("data-moving");
     panel.removeAttribute("data-moving");
     if (position) position = [panel.offsetLeft, panel.offsetTop];

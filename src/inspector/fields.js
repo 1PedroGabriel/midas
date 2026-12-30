@@ -27,7 +27,7 @@ const colors = new Set(["background-color", "color", "fill", "stroke"]);
 // Computed colors come as rgb()/rgba() or CSS Color 4 strings; the native picker only takes opaque #rrggbb.
 let colorCtx;
 export function toHex(value) {
-  if (!value || value === "transparent") return null;
+  if (!value || value === "transparent" || value === "none") return null;
   if (/^rgba?\(/.test(value)) {
     const nums = value.match(/[\d.]+%?|none/gi);
     if (!nums || nums.length < 3) return null;

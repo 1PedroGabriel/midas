@@ -45,8 +45,26 @@ export function createHmrSniffer(onUpgrade, onUpdate) {
   let upgraded = false;
   let dead = false;
   let buf = Buffer.alloc(0);
+  let skipRemaining = 0;
+  const trim = (next) => {
+    if (!next.length) return Buffer.alloc(0);
+    // Copy tiny tails so idle sockets do not pin large TCP read slabs.
+    if (next.length <= 64 && next.buffer.byteLength > 4096)
+      return Buffer.from(next);
+    return next;
+  };
   const consumeFrames = () => {
-    while (buf.length >= 2) {
+    while (buf.length) {
+      if (skipRemaining > 0) {
+        if (buf.length <= skipRemaining) {
+          skipRemaining -= buf.length;
+          buf = Buffer.alloc(0);
+          return;
+        }
+        buf = trim(buf.subarray(skipRemaining));
+        skipRemaining = 0;
+      }
+      if (buf.length < 2) return;
       const opcode = buf[0] & 0x0f;
       const masked = (buf[1] & 0x80) !== 0;
       let len = buf[1] & 0x7f;
@@ -69,24 +87,39 @@ export function createHmrSniffer(onUpgrade, onUpdate) {
         buf = Buffer.alloc(0);
         return;
       }
-      if (buf.length < offset + len) return;
+      // Large frames only need a 512-byte prefix to classify; skip the rest in O(1) without O(N^2) buffering.
+      const need = len > 4096 ? 512 : len;
+      if (buf.length < offset + need) return;
       if (opcode === 0x1 || opcode === 0x2) {
-        let payload = buf.subarray(offset, offset + len);
+        let payload = buf.subarray(offset, offset + need);
         if (masked) {
-          const sampleLen = Math.min(len, 4096);
-          const unmasked = Buffer.allocUnsafe(sampleLen);
+          const unmasked = Buffer.allocUnsafe(need);
           const maskOff = offset - 4;
-          for (let i = 0; i < sampleLen; i++)
+          for (let i = 0; i < need; i++)
             unmasked[i] = payload[i] ^ buf[maskOff + (i & 3)];
           payload = unmasked;
         }
         if (isHmrUpdatePayload(payload)) onUpdate();
       }
-      buf = buf.subarray(offset + len);
+      const total = offset + len;
+      if (buf.length >= total) {
+        buf = trim(buf.subarray(total));
+      } else {
+        skipRemaining = total - buf.length;
+        buf = Buffer.alloc(0);
+      }
     }
   };
   return (chunk) => {
     if (dead || !chunk?.length) return;
+    if (upgraded && skipRemaining > 0 && !buf.length) {
+      if (chunk.length <= skipRemaining) {
+        skipRemaining -= chunk.length;
+        return;
+      }
+      chunk = chunk.subarray(skipRemaining);
+      skipRemaining = 0;
+    }
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
     if (!upgraded) {
       const end = buf.indexOf("\r\n\r\n");
@@ -104,7 +137,7 @@ export function createHmrSniffer(onUpgrade, onUpdate) {
         return;
       }
       upgraded = true;
-      buf = buf.subarray(end + 4);
+      buf = trim(buf.subarray(end + 4));
       onUpgrade();
     }
     if (buf.length) consumeFrames();

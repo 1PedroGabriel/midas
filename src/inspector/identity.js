@@ -23,24 +23,25 @@ function source(el) {
   const s = f?._debugSource;
   if (s) return clip(s.fileName + ":" + s.lineNumber + ":" + s.columnNumber);
   // React 19: first app frame of the element's creation stack; "~" marks compiled, approximate coordinates.
-  for (const [, url, line, col] of String(f?._debugStack?.stack).matchAll(
-    /(https?:\/\/[^\s()]+):(\d+):(\d+)/g,
-  ))
-    if (!url.includes("node_modules"))
-      try {
-        let path = new URL(url).pathname;
+  if (f?._debugStack?.stack)
+    for (const [, url, line, col] of String(f._debugStack.stack).matchAll(
+      /(https?:\/\/[^\s()]+):(\d+):(\d+)/g,
+    ))
+      if (!url.includes("node_modules"))
         try {
-          path = decodeURIComponent(path);
+          let path = new URL(url).pathname;
+          try {
+            path = decodeURIComponent(path);
+          } catch {}
+          if (
+            path.includes("node_modules") ||
+            /^\/(@fs|@react-refresh|@vite|__midas)(\/|$)/.test(path)
+          )
+            continue;
+          // Bundled chunks (Next/Turbopack, webpack) name no source file: better no answer than a wrong one.
+          if (/^\/(_next|static|assets)\//.test(path)) return null;
+          return clip("~" + path.slice(1) + ":" + line + ":" + col);
         } catch {}
-        if (
-          path.includes("node_modules") ||
-          /^\/(@fs|@react-refresh|@vite|__midas)(\/|$)/.test(path)
-        )
-          continue;
-        // Bundled chunks (Next/Turbopack, webpack) name no source file: better no answer than a wrong one.
-        if (/^\/(_next|static|assets)\//.test(path)) return null;
-        return clip("~" + path.slice(1) + ":" + line + ":" + col);
-      } catch {}
   const file = el.__vueParentComponent?.type?.__file;
   return file ? clip(file) : null;
 }
@@ -91,12 +92,25 @@ function instance(el) {
 }
 const varValueRe =
   /^#[\da-f]{3,8}$|^(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^)]+\)$|^-?[\d.]+(px|rem|em|%)$/i;
+const defaultStyles = {
+  "box-shadow": "none",
+  "letter-spacing": "normal",
+  gap: "normal",
+  "align-items": "normal",
+  "justify-content": "normal",
+  opacity: "1",
+  "border-radius": "0px",
+  "text-align": "start",
+};
 function describeGeometry(el, brief = false) {
   const b = el.getBoundingClientRect(),
     scroll = [];
   if (!brief)
     for (let n = el.parentElement; n && scroll.length < 12; n = n.parentElement)
-      if (n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth)
+      if (
+        (n.scrollLeft !== 0 || n.scrollTop !== 0) &&
+        (n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth)
+      )
         scroll.push({ tag: n.localName, offset: [n.scrollLeft, n.scrollTop] });
   return {
     path: instance(el),
@@ -104,42 +118,46 @@ function describeGeometry(el, brief = false) {
     scroll,
   };
 }
-function describeElement(el, inputs) {
-  const s = getComputedStyle(el),
-    b = el.getBoundingClientRect(),
+function describeElement(el, inputs, brief = false) {
+  const b = el.getBoundingClientRect(),
     styles = {},
     variables = {},
-    parents = [],
-    scroll = [],
-    isSvg = el instanceof SVGElement;
-  for (const k in inputs) {
-    if (!isSvg && (k === "fill" || k === "stroke" || k === "stroke-width"))
-      continue;
-    const v = s.getPropertyValue(k);
-    if (v && !v.includes("url(")) styles[k] = v.slice(0, 240);
-  }
-  for (
-    let i = 0, len = s.length, scanned = 0, found = 0;
-    i < len && scanned < 200 && found < 8;
-    i++
-  ) {
-    const k = s[i];
-    if (!k.startsWith("--")) continue;
-    scanned++;
-    const v = s.getPropertyValue(k).trim();
-    if (varValueRe.test(v)) {
-      variables[k.slice(0, 240)] = v.slice(0, 240);
-      found++;
+    parents = [];
+  if (!brief) {
+    const s = getComputedStyle(el),
+      isSvg = el instanceof SVGElement,
+      display = s.getPropertyValue("display");
+    const isFlex = display.includes("flex");
+    for (const k in inputs) {
+      if (!isSvg && (k === "fill" || k === "stroke" || k === "stroke-width"))
+        continue;
+      if (k === "width" || k === "height") continue;
+      if (k === "flex-direction" && !isFlex) continue;
+      const v = s.getPropertyValue(k);
+      if (!v || v.includes("url(") || defaultStyles[k] === v) continue;
+      styles[k] = v.slice(0, 240);
     }
-  }
-  for (let n = el.parentElement; n; n = n.parentElement) {
-    if (parents.length < 8)
+    for (
+      let i = 0, len = s.length, scanned = 0, found = 0;
+      i < len && scanned < 200 && found < 8;
+      i++
+    ) {
+      const k = s[i];
+      if (!k.startsWith("--") || k.startsWith("--tw-")) continue;
+      scanned++;
+      const v = s.getPropertyValue(k).trim();
+      if (varValueRe.test(v) && v !== "0px") {
+        variables[k.slice(0, 240)] = v.slice(0, 240);
+        found++;
+      }
+    }
+    for (
+      let n = el.parentElement;
+      n && parents.length < 8;
+      n = n.parentElement
+    ) {
       parents.push((source(n) || n.localName).slice(0, 240));
-    if (
-      scroll.length < 12 &&
-      (n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth)
-    )
-      scroll.push({ tag: n.localName, offset: [n.scrollLeft, n.scrollTop] });
+    }
   }
   return {
     source: source(el),
@@ -152,10 +170,12 @@ function describeElement(el, inputs) {
     styles,
     variables,
     parents,
-    scroll,
-    related: [el.previousElementSibling, el.nextElementSibling]
-      .filter(Boolean)
-      .map((n) => clip(source(n) || n.localName)),
+    scroll: [],
+    related: brief
+      ? []
+      : [el.previousElementSibling, el.nextElementSibling]
+          .filter(Boolean)
+          .map((n) => clip(source(n) || n.localName)),
   };
 }
 

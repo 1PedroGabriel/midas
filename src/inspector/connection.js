@@ -178,14 +178,16 @@ export function connect($, token, onClosed, onJobs) {
   // Updates only what changed: screen readers hear new text once and reading position is kept.
   function render(jobs, undoId) {
     last = jobs;
+    let fresh = false;
+    let changed = false;
     const ids = new Set(jobs.map((j) => j.id));
     for (const [id, view] of rendered) {
       if (!ids.has(id)) {
         view.item.remove();
         rendered.delete(id);
+        changed = true;
       }
     }
-    let fresh = false;
     for (const j of jobs) {
       if (hiddenSet.has(j.id)) continue;
       let view = rendered.get(j.id);
@@ -222,6 +224,7 @@ export function connect($, token, onClosed, onJobs) {
         list.append(item);
         view = { item, state, text, cancel, undo };
         rendered.set(j.id, view);
+        changed = true;
       }
       if (view.item.dataset.state !== j.status) {
         if (view.item.dataset.state === "active" && j.status === "done")
@@ -229,14 +232,22 @@ export function connect($, token, onClosed, onJobs) {
         view.item.dataset.state = j.status;
         view.state.textContent = t(j.status);
         view.cancel.hidden = !["queued", "active"].includes(j.status);
+        changed = true;
       }
-      view.undo.hidden = !(j.status === "done" && j.id === undoId);
-      if (view.text.textContent !== j.feedback)
+      const hideUndo = !(j.status === "done" && j.id === undoId);
+      if (view.undo.hidden !== hideUndo) {
+        view.undo.hidden = hideUndo;
+        changed = true;
+      }
+      if (view.text.textContent !== j.feedback) {
         view.text.textContent = j.feedback;
+        changed = true;
+      }
     }
     if (fresh) remember();
-    $("clear").hidden = !jobs.some((j) => finished(j) && !hiddenSet.has(j.id));
-    if (pinned) list.scrollTop = list.scrollHeight;
+    const hideClear = !jobs.some((j) => finished(j) && !hiddenSet.has(j.id));
+    if ($("clear").hidden !== hideClear) $("clear").hidden = hideClear;
+    if (pinned && changed) list.scrollTop = list.scrollHeight;
   }
   function makeCopyButton(labelKey, textKey) {
     const btn = document.createElement("button");
@@ -282,7 +293,11 @@ export function connect($, token, onClosed, onJobs) {
   reviewLink.rel = "noopener";
   reviewLink.textContent = t("reviewApply");
   draftEl.replaceChildren(draftText, reviewLink);
+  let lastDraftKey = "";
   function drafted(count, review, branch) {
+    const key = count + "|" + (review || "") + "|" + (branch || "");
+    if (key === lastDraftKey) return;
+    lastDraftKey = key;
     draftEl.hidden = !count;
     reviewLink.hidden = !review;
     if (review && reviewLink.href !== review) reviewLink.href = review;
@@ -303,21 +318,28 @@ export function connect($, token, onClosed, onJobs) {
     idleText,
     makeCopyButton("copyResume", "resumePrompt"),
   );
+  let lastStale = false;
   function idle(jobs, agent) {
     const hasQueued = jobs.some((j) => j.status === "queued");
     if (agent !== "idle" || !hasQueued) idleSince = 0;
     else if (!idleSince) idleSince = Date.now();
     const stale = idleSince > 0 && Date.now() - idleSince > IDLE_MS;
+    if (stale === lastStale) return;
+    lastStale = stale;
     idleEl.hidden = !stale;
     idleText.textContent = stale ? t("agentIdle") : "";
   }
+  let lastRecovering = null;
   function renderRecovering(on) {
+    const active = Boolean(on);
+    if (active === lastRecovering) return;
+    lastRecovering = active;
     const el = $("recovering");
     if (el) {
-      el.hidden = !on;
-      el.textContent = on ? t("autoFixing") : "";
+      el.hidden = !active;
+      el.textContent = active ? t("autoFixing") : "";
     }
-    panel?.toggleAttribute("data-recovering", Boolean(on));
+    panel?.toggleAttribute("data-recovering", active);
   }
   function end() {
     if (closed) return;
@@ -365,7 +387,7 @@ export function connect($, token, onClosed, onJobs) {
         clearTimeout(pollTimer);
         pollTimer = setTimeout(
           loop,
-          live ? 400 : document.hidden ? 5000 : 2000,
+          document.hidden ? 5000 : live ? 400 : 2000,
         );
       }
     });

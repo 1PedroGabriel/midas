@@ -69,7 +69,13 @@ function mount() {
     "focusin",
     "focusout",
   ])
-    host.addEventListener(type, (e) => e.stopPropagation());
+    host.addEventListener(
+      type,
+      (e) => e.stopPropagation(),
+      type === "touchstart" || type === "touchend"
+        ? { passive: true }
+        : undefined,
+    );
   let items = [],
     original = [],
     selectedRegion = null,
@@ -104,7 +110,7 @@ function mount() {
   }
   const inputs = buildFields($, setChange);
   $("fields").addEventListener("change", commit);
-  const describe = (el) => describeElement(el, inputs);
+  const describe = (el, i = 0) => describeElement(el, inputs, i >= 3);
   function reconcile() {
     if (!items.length) return false;
     const next = items.map((n, i) => {
@@ -135,10 +141,14 @@ function mount() {
   function payload() {
     const seen = new Set();
     const context = original.map((item, i) => {
-      const key = JSON.stringify([item.source, item.styles, item.variables]);
-      // Full context for the first items only: big selections stay cheap for the model to read.
-      const brief = seen.has(key) || i >= 3;
-      seen.add(key);
+      // Ignore width/height when deduplicating sibling components so cards with different text dedupe cleanly.
+      let brief = i >= 3;
+      if (!brief) {
+        const { width: _w, height: _h, ...stableStyles } = item.styles || {};
+        const key = JSON.stringify([item.source, stableStyles, item.variables]);
+        brief = seen.has(key);
+        seen.add(key);
+      }
       const geometry = describeGeometry(items[i], brief);
       return {
         ...item,
@@ -188,8 +198,9 @@ function mount() {
     lastRenderedChanges = null;
   function preview(refresh = false) {
     reset();
+    const tweaksVisible = !$("tweaks").hidden;
     let base;
-    if (refresh && items.length) {
+    if (refresh && tweaksVisible && items.length) {
       const s = getComputedStyle(items[0]);
       base = {};
       for (const k of Object.keys(inputs))
@@ -206,7 +217,10 @@ function mount() {
         targets = cachedSharedTargets;
         hasSources = cachedSharedHasSources;
       } else {
-        const key = (n) => source(n) && n.localName + " " + source(n);
+        const key = (n) => {
+          const s = source(n);
+          return s && n.localName + " " + s;
+        };
         const classKey = (n) => {
           const list = [...n.classList].sort().join(" ");
           return list ? n.localName + "." + list : "";
@@ -259,7 +273,7 @@ function mount() {
     $("compare").setAttribute("aria-pressed", String(before));
     $("undo").disabled = !undo.length;
     $("redo").disabled = !redo.length;
-    if (items.length) {
+    if (tweaksVisible && items.length) {
       const computed =
         refresh && !restore.length ? null : getComputedStyle(items[0]);
       for (const [k, input] of Object.entries(inputs)) {
@@ -391,6 +405,7 @@ function mount() {
     const open = $("tweaks").hidden;
     $("tweaks").hidden = !open;
     $("tweaksToggle").setAttribute("aria-expanded", String(open));
+    if (open && items.length) preview(true);
   };
   $("compare").onclick = () => {
     before = !before;
@@ -464,20 +479,22 @@ function mount() {
     reset();
     // The selection was described with the held CSS on: read its real styles again.
     original = original.map((item, i) => {
-      if (!items[i].isConnected) return item;
-      const { styles, variables } = describe(items[i]);
+      if (i >= 3 || !items[i].isConnected) return item;
+      const { styles, variables } = describe(items[i], i);
       return { ...item, styles, variables };
     });
     // A refresh rewrites the fields, so skip it while the user types in one.
     preview(!$("fields").contains(ui.activeElement));
   }
-  let voice;
+  let voice, stopProblems;
   const { rpc, error, start } = connect(
     $,
     token,
     () => {
       closed = $("send").disabled = true;
       voice?.stop();
+      stopProblems?.();
+      picker.close?.();
       releasePending([...pendingPreviews.keys()]);
       $("browse").click();
       for (const id of ["browse", "pick", "crop", "mic"]) $(id).disabled = true;
@@ -560,7 +577,7 @@ function mount() {
     isClosed: () => closed,
   });
   if (token) {
-    watchProblems();
+    stopProblems = watchProblems();
     $("send").disabled = false;
     if (document.readyState === "complete") restoreDraft();
     else window.addEventListener("load", () => restoreDraft(), { once: true });

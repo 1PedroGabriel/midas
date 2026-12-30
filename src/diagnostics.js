@@ -1,10 +1,14 @@
 import { stripAnsi } from "./runner.js";
 
-const noise = /^\/(favicon\.ico|\.well-known\/)|\.map$/;
-// Query strings and fragments can carry tokens.
+const noise =
+  /^\/(favicon\.|apple-touch-icon|manifest\.json$|site\.webmanifest$|robots\.txt$|\.well-known\/)|\.map$/i;
+// Query strings and fragments can carry tokens; keep trailing :line:col on stack frames.
 const clean = (text, max) =>
   stripAnsi(String(text))
-    .replace(/(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>)]*/g, "$1")
+    .replace(
+      /(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>):]*((?::\d+){1,2})?/g,
+      "$1$2",
+    )
     .replace(/\?[\w%.[\]-]+=[^\s"'<>)]*/g, "")
     .trim()
     .slice(0, max);
@@ -16,6 +20,7 @@ export class Diagnostics {
   delivered = 0;
   // Problems up to here belong to earlier requests.
   settled = 0;
+  lastOutput = "";
   onNew = null;
   runner = null;
   add(kind, message) {
@@ -33,7 +38,7 @@ export class Diagnostics {
       seq: known?.seq > this.settled ? known.seq : ++this.seq,
       at: Date.now(),
     });
-    if (!known) this.onNew?.();
+    if (!known) this.onNew?.(kind, message);
     if (this.problems.size > 50)
       this.problems.delete(this.problems.keys().next().value);
   }
@@ -54,7 +59,7 @@ export class Diagnostics {
   settle() {
     this.settled = this.seq;
   }
-  report(after = 0, limit = Infinity) {
+  report(after = 0, limit = Infinity, { dedupeOutput = false } = {}) {
     const all = [...this.problems.values()].filter((p) => p.seq > after);
     // Failed requests can be many and are often only a consequence.
     if (all.length > limit)
@@ -67,14 +72,26 @@ export class Diagnostics {
         count,
         secondsAgo: Math.round((Date.now() - at) / 1000),
       }));
-    const devServer = this.runner && {
-      running: this.runner.running(),
-      output: clean(this.runner.output(), 1500),
-      ...(!this.runner.running() && {
-        restart:
-          "Call close_design, then open_design: the draft, its edits and unfinished requests resume.",
-      }),
-    };
+    let devServer;
+    if (this.runner) {
+      const running = this.runner.running();
+      const output = clean(this.runner.output(), 1500);
+      const hasServerProblem = problems.some((p) => p.kind === "dev-server");
+      const includeOutput =
+        !dedupeOutput ||
+        !running ||
+        hasServerProblem ||
+        output !== this.lastOutput;
+      if (dedupeOutput && includeOutput) this.lastOutput = output;
+      devServer = {
+        running,
+        ...(includeOutput && { output }),
+        ...(!running && {
+          restart:
+            "Call close_design, then open_design: the draft, its edits and unfinished requests resume.",
+        }),
+      };
+    }
     return {
       problems,
       ...(all.length > limit && {
@@ -85,7 +102,7 @@ export class Diagnostics {
   }
   // Each problem is delivered once per request, so quiet sessions cost the agent nothing.
   fresh() {
-    const context = this.report(this.delivered, 15);
+    const context = this.report(this.delivered, 15, { dedupeOutput: true });
     this.delivered = this.seq;
     return context.problems.length ? { context } : {};
   }

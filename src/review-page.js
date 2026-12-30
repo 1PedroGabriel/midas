@@ -440,24 +440,30 @@ const splitPath = (file) => {
   return `<span class="file-dir">${esc(file.slice(0, i + 1))}</span><span class="file-base">${esc(file.slice(i + 1))}</span>`;
 };
 
-const matchDiffFile = (line, files) => {
+const matchDiffFile = (line, files, byHeader, byName) => {
   if (line.startsWith("diff --git ")) {
     const rest = line.slice(11);
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
-      if (rest === `a/${f} b/${f}` || rest === `"a/${f}" "b/${f}"`) return i;
-    }
+    const exact = byHeader.get(rest);
+    if (exact !== undefined) return exact;
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       if (rest.endsWith(` b/${f}`) || rest.endsWith(` "b/${f}"`)) return i;
     }
   } else if (line.startsWith("Binary file changed: ")) {
-    return files.indexOf(line.slice(21));
+    return byName.get(line.slice(21)) ?? -1;
   }
   return -1;
 };
 
 const parseDiff = (diff, files) => {
+  const byHeader = new Map();
+  const byName = new Map();
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    byName.set(f, i);
+    byHeader.set(`a/${f} b/${f}`, i);
+    byHeader.set(`"a/${f}" "b/${f}"`, i);
+  }
   const stats = files.map(() => ({ add: 0, del: 0 }));
   const anchored = new Set();
   let head = true;
@@ -470,7 +476,7 @@ const parseDiff = (diff, files) => {
       line.startsWith("Binary file changed: ");
     if (isFile) {
       head = true;
-      cur = matchDiffFile(line, files);
+      cur = matchDiffFile(line, files, byHeader, byName);
       let idAttr = "";
       if (cur !== -1 && !anchored.has(cur)) {
         anchored.add(cur);
@@ -527,11 +533,13 @@ export function changesPage(
     totalAdd || totalDel
       ? `<span class="totals">${totalAdd ? `<span class="stat-add">+${totalAdd}</span>` : ""}${totalDel ? `<span class="stat-del">-${totalDel}</span>` : ""}</span>`
       : "";
+  const deletedSet = new Set(deleted);
+  const addedSet = new Set(added);
   const fileRows = files
     .map((f, i) => {
-      const badge = deleted.includes(f)
+      const badge = deletedSet.has(f)
         ? `<strong class="badge badge-del">${t.deleted}</strong>`
-        : added.includes(f)
+        : addedSet.has(f)
           ? `<span class="badge badge-add">${t.added}</span>`
           : "";
       const { add, del } = stats[i];

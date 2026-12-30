@@ -113,7 +113,9 @@ export function createProxy({
           if (adapted.header) h["content-security-policy"] = adapted.header;
           else delete h["content-security-policy"];
         }
-        if (!h["content-encoding"]) {
+        const ce = (h["content-encoding"] || "").trim().toLowerCase();
+        if (!ce || ce === "identity") {
+          delete h["content-encoding"];
           delete h["content-length"];
           delete h["transfer-encoding"];
           res.writeHead(r.statusCode, h);

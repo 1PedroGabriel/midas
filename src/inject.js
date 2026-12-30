@@ -55,9 +55,11 @@ function headStart(html) {
 // Works on latin1 text, which keeps every byte whatever the page's encoding.
 export function injectStream(nonce = "") {
   const early = earlyTag(nonce),
-    overlay = overlayTag(nonce);
+    overlay = overlayTag(nonce),
+    maxSniff = 65536;
   let text = "",
-    started = false;
+    started = false,
+    passthrough = false;
   // What may be the page's last "</body>" is held back, but not one inside a script.
   const tailRe =
     /<(?:\/(?:b(?:o(?:d(?:y\s*(?:>\s*(?:<[^>]*>?\s*)?)?)?)?)?)?)?$/i;
@@ -71,13 +73,25 @@ export function injectStream(nonce = "") {
   };
   return new Transform({
     transform(chunk, _, done) {
+      if (passthrough) return done(null, chunk);
       text += chunk.toString("latin1");
       if (!started) {
         const at = headStart(text),
           rest = text.slice(at).replace(/^(?:\s|<!--[\s\S]*?-->)+/, "");
+        const full = isFullDocument(text);
+        if (
+          !full &&
+          (text.length > maxSniff ||
+            (at === 0 && /^<(?!html|head|!)[a-z][^>]*>/i.test(rest)))
+        ) {
+          passthrough = true;
+          const out = Buffer.from(text, "latin1");
+          text = "";
+          return done(null, out);
+        }
         // Known once <head> has passed, or another tag shows that there is none.
         started =
-          isFullDocument(text) &&
+          full &&
           (/<head(?:\s[^>]*)?>$/i.test(text.slice(0, at)) ||
             /^<(?!html|head)[a-z][^>]*>/i.test(rest));
         if (!started) return done();
@@ -86,6 +100,7 @@ export function injectStream(nonce = "") {
       done(null, release());
     },
     flush(done) {
+      if (passthrough) return done();
       if (!started) text = isFullDocument(text) ? inject(text, nonce) : text;
       else if (/^<\/body\s*>\s*(?:<\/html\s*>\s*)?$/i.test(text))
         text = overlay + text;

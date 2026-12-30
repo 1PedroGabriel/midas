@@ -123,7 +123,10 @@ export class Queue {
         "Request unavailable: it is not queued or active. Check get_pending_requests.",
       );
     j.feedback = feedback;
-    if (status) j.status = status;
+    if (status) {
+      j.status = status;
+      if (!["active", "queued"].includes(status)) j.selection = null;
+    }
   }
   receive(body) {
     // Fast path for heartbeat polls (99% of /__midas traffic): skips Zod union parsing.

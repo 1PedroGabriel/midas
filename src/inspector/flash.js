@@ -1,27 +1,41 @@
 import { draw, visible } from "./geometry.js";
 import { source } from "./identity.js";
 
-// A green flash over what a finished request changed. The target is kept in the tab,
+// A golden flash over what a finished request changed. The target is kept in the tab,
 // because the edit usually reloads the page.
 const key = "midas:lastTarget";
+let hasSaved = true;
 export function rememberTarget(id, sources) {
   try {
     sessionStorage.setItem(
       key,
       JSON.stringify({ id, sources, at: Date.now() }),
     );
+    hasSaved = true;
   } catch {}
 }
 export function flashFinished(jobs, layer, items) {
+  if (!hasSaved) return;
   try {
-    const saved = JSON.parse(sessionStorage.getItem(key));
-    if (!saved) return;
+    const raw = sessionStorage.getItem(key);
+    if (!raw) {
+      hasSaved = false;
+      return;
+    }
+    const saved = JSON.parse(raw);
+    if (!saved) {
+      hasSaved = false;
+      return;
+    }
     const recent = saved.id && Date.now() - saved.at < 15000;
     if (recent && !jobs.some((j) => j.id === saved.id && j.status === "done"))
       return;
     sessionStorage.removeItem(key);
+    hasSaved = false;
     if (recent) flash(layer, targets(saved.sources, items));
-  } catch {}
+  } catch {
+    hasSaved = false;
+  }
 }
 function targets(sources, items) {
   const connected = items.filter((n) => n.isConnected);

@@ -159,7 +159,8 @@ function reconcileRefresh(project, root, draft, listed, baseline) {
 export async function createDraft(project) {
   const init = initDraftBase(project);
   let { baseline } = init,
-    usesGit;
+    usesGit,
+    initialStats;
   try {
     if (init.resumed) {
       const [draft, listed] = await Promise.all([
@@ -167,17 +168,25 @@ export async function createDraft(project) {
         copyProjectAsync(project),
       ]);
       usesGit = listed.git;
+      initialStats = draft.stats;
       baseline = reconcileRefresh(project, init.root, draft, listed, baseline);
     } else {
       baseline = await copyProjectAsync(project, init.root);
       usesGit = baseline.git;
+      initialStats = baseline.stats;
     }
     writeAtomic(init.saved, JSON.stringify([...baseline]));
   } catch (e) {
     init.unlock();
     throw e;
   }
-  return buildDraftHandle({ ...init, project, baseline, usesGit });
+  return buildDraftHandle({
+    ...init,
+    project,
+    baseline,
+    usesGit,
+    initialStats,
+  });
 }
 
 function buildDraftHandle({
@@ -188,9 +197,10 @@ function buildDraftHandle({
   baseline,
   resumed,
   usesGit,
+  initialStats,
   unlock,
 }) {
-  const statCache = new Map();
+  const statCache = initialStats ? new Map(initialStats) : new Map();
   let checked = new Set(),
     ignored = new Set();
   // Cached hashes can miss a same-size edit within one mtime tick: use them only for the panel's count.
@@ -231,8 +241,8 @@ function buildDraftHandle({
     );
   }
   // Puts the draft back to a snapshot; files outside it go back to the original.
-  function restore(before) {
-    const now = new Map(review().changes.map(([key, , after]) => [key, after]));
+  function restore(before, plan = review()) {
+    const now = new Map(plan.changes.map(([key, , after]) => [key, after]));
     return restoreFiles({
       base,
       root,
@@ -303,7 +313,7 @@ function buildDraftHandle({
     if (revision !== plan.revision)
       throw fail("changed", "Draft changed. Review again.");
     if (!plan.files.length) return { discarded: [] };
-    const { restored, kept } = restore(new Map());
+    const { restored, kept } = restore(new Map(), plan);
     if (kept.length)
       throw fail("conflict", "Could not restore: " + kept.join(", "), kept[0]);
     return { discarded: restored };

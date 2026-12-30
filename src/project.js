@@ -173,10 +173,12 @@ export async function copyProjectAsync(root, copyTo) {
   // An empty list means that a parent repository ignores this folder.
   if (!list?.length) return scanAsync(root, copyTo, true);
   const files = new Map(),
+    stats = new Map(),
     made = new Set(),
     realRoot = fs.realpathSync.native(root),
     work = [];
   files.git = true;
+  files.stats = stats;
   const candidates = list.filter((rel) => !skipped(rel));
   // Only call realpathNative on files with case-colliding spellings in the git index.
   const lowerCounts = new Map();
@@ -223,8 +225,20 @@ export async function copyProjectAsync(root, copyTo) {
       work.push({ ...item, target: null });
     }
   }
+  const cachedAt = Date.now();
   await runPool(work, 32, async ({ path, key, st, target }) => {
-    files.set(key, await hashAndCopyFileAsync(path, target, st));
+    const digest = await hashAndCopyFileAsync(path, target, st);
+    files.set(key, digest);
+    if (target) {
+      const dstSt = await fs.promises.lstat(target).catch(() => null);
+      if (dstSt?.isFile())
+        stats.set(key, {
+          size: dstSt.size,
+          mtimeMs: dstSt.mtimeMs,
+          hash: digest,
+          cachedAt,
+        });
+    }
   });
   return files;
 }
@@ -259,8 +273,10 @@ export function scanDraft(root, cache, trustCache) {
 // Originals may contain links (skipped); a draft must not (refused).
 export async function scanAsync(root, copyTo, skipLinks = false) {
   const files = new Map(),
+    stats = new Map(),
     made = copyTo ? new Set() : null,
     work = [];
+  files.stats = stats;
   function collect(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name),
@@ -285,9 +301,21 @@ export async function scanAsync(root, copyTo, skipLinks = false) {
     }
   }
   collect(root);
+  const cachedAt = Date.now();
   await runPool(work, 16, async ({ path, key, target }) => {
     const st = await fs.promises.lstat(path);
-    files.set(key, await hashAndCopyFileAsync(path, target, st));
+    const digest = await hashAndCopyFileAsync(path, target, st);
+    files.set(key, digest);
+    const refSt = target
+      ? await fs.promises.lstat(target).catch(() => null)
+      : st;
+    if (refSt?.isFile())
+      stats.set(key, {
+        size: refSt.size,
+        mtimeMs: refSt.mtimeMs,
+        hash: digest,
+        cachedAt,
+      });
   });
   return files;
 }

@@ -14,7 +14,7 @@ import {
 
 // The user's own way to apply, without going back to the chat. It has its own origin,
 // so scripts of the previewed app can neither read it nor press the button.
-export async function createReview({ read, apply, discard }) {
+export async function createReview({ read, status, apply, discard }) {
   const path = "/" + randomBytes(32).toString("hex");
   let origin, done, doneKind;
   const server = http.createServer(async (req, res) => {
@@ -41,7 +41,7 @@ export async function createReview({ read, apply, discard }) {
         return res.writeHead(404).end();
       if (req.method === "GET") {
         if (req.headers["x-midas-status"] === "1") {
-          const { busy, files, revision } = read();
+          const info = (status || read)();
           return res
             .writeHead(200, {
               "Content-Type": "application/json; charset=utf-8",
@@ -51,9 +51,11 @@ export async function createReview({ read, apply, discard }) {
             })
             .end(
               JSON.stringify({
-                busy: Boolean(busy),
-                files: files.length,
-                revision,
+                busy: Boolean(info.busy),
+                files: Array.isArray(info.files)
+                  ? info.files.length
+                  : Number(info.files) || 0,
+                revision: info.revision || "",
               }),
             );
         }

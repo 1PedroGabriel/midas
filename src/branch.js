@@ -301,26 +301,27 @@ export function createBranchDraft(project) {
     const untracked = plan.changes
       .filter(([, before]) => before === undefined)
       .map(([key]) => key);
-    const pieces = [];
-    // Chunk tracked pathspecs so Windows 32 KB command-line limits are never hit.
-    for (let i = 0; i < tracked.length; i += 100) {
-      try {
-        const out = git(project, [
-          "-c",
-          "core.autocrlf=false",
-          "diff",
-          "--no-color",
-          "-U3",
-          state.baseCommit,
-          "--",
-          ...tracked.slice(i, i + 100),
-        ]);
-        if (out) pieces.push(out);
-      } catch {}
+    // Lazy generator so git diff / file reads stop as soon as maxBytes is reached.
+    function* pieces() {
+      for (let i = 0; i < tracked.length; i += 100) {
+        try {
+          const out = git(project, [
+            "-c",
+            "core.autocrlf=false",
+            "diff",
+            "--no-color",
+            "-U3",
+            state.baseCommit,
+            "--",
+            ...tracked.slice(i, i + 100),
+          ]);
+          if (out) yield out;
+        } catch {}
+      }
+      for (const key of untracked)
+        yield diffFile(key, undefined, join(project, key));
     }
-    for (const key of untracked)
-      pieces.push(diffFile(key, undefined, join(project, key)));
-    return joinDiffs(pieces, maxBytes);
+    return joinDiffs(pieces(), maxBytes);
   }
 
   function snapshot(plan = review()) {
@@ -332,16 +333,18 @@ export function createBranchDraft(project) {
     );
   }
 
-  function restore(before) {
+  function restore(before, plan = review()) {
+    const known = new Map(plan.changes.map(([key, , after]) => [key, after]));
     const { restored, kept } = restoreFiles({
       base,
       root: project,
-      keys: new Set([...before.keys(), ...review().files]),
+      keys: new Set([...before.keys(), ...plan.files]),
       contentOf: (key) =>
         before.has(key)
           ? before.get(key)
           : gitBlob(state.baseCommit, key.replaceAll("\\", "/")),
       currentOf(key) {
+        if (known.has(key)) return known.get(key);
         const path = join(project, key),
           st = lstat(path);
         return st?.isFile() ? hashFile(path, st.size) : undefined;
@@ -421,10 +424,15 @@ export function createBranchDraft(project) {
 
     if (!state.hasPreexisting && state.baseBranch) {
       try {
-        git(project, ["checkout", state.baseBranch]);
-        git(project, ["merge", "--ff-only", state.branch]);
-        state.baseHead = git(project, ["rev-parse", "HEAD"]).trim();
-        git(project, ["checkout", state.branch]);
+        // Fast-forward baseBranch ref directly without double-checking out the working tree.
+        git(project, ["merge-base", "--is-ancestor", state.baseHead, newHead]);
+        git(project, [
+          "update-ref",
+          "refs/heads/" + state.baseBranch,
+          newHead,
+          state.baseHead,
+        ]);
+        state.baseHead = newHead;
       } catch (e) {
         // Roll back the temporary commit so apply() remains atomic and retryable.
         try {
@@ -520,7 +528,7 @@ export function createBranchDraft(project) {
     if (revision !== plan.revision)
       throw fail("changed", "Draft changed. Review again.");
     if (!plan.files.length) return { discarded: [] };
-    const { restored, kept } = restore(new Map());
+    const { restored, kept } = restore(new Map(), plan);
     if (kept.length)
       throw fail("conflict", "Could not restore: " + kept.join(", "), kept[0]);
     return { discarded: restored };

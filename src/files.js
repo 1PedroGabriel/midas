@@ -11,11 +11,12 @@ export const secretFile = (name) =>
   /\.(pem|key)$/i.test(name);
 export const hash = (data) => createHash("sha256").update(data).digest("hex");
 export const smallLimit = 1 << 20;
-// In chunks: readFileSync refuses files over 2 GiB.
-const chunk = Buffer.allocUnsafe(smallLimit);
+// In chunks: readFileSync refuses files over 2 GiB. Allocated lazily on first >1 MiB file.
+let chunk;
 export function hashFile(path, size) {
   if (size !== undefined && size <= smallLimit)
     return hash(fs.readFileSync(path));
+  chunk ||= Buffer.allocUnsafe(smallLimit);
   const sum = createHash("sha256"),
     fd = fs.openSync(path, "r");
   try {

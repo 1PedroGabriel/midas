@@ -12,18 +12,21 @@ function add(kind, message) {
 }
 const text = (v) => {
   try {
-    if (v instanceof Error)
+    if (v instanceof Error) {
+      const allFrames = String(v.stack)
+        .split("\n")
+        .filter((l) => /:\d+:\d+/.test(l));
+      const appFrames = allFrames.filter(
+        (l) => !/(?:node_modules|@vite|@react-refresh|__midas)/.test(l),
+      );
+      const frames = (appFrames.length ? appFrames : allFrames).slice(0, 4);
       return (
         v.name +
         ": " +
         v.message +
-        "\n" +
-        String(v.stack)
-          .split("\n")
-          .filter((l) => /:\d+:\d+/.test(l))
-          .slice(0, 4)
-          .join("\n")
+        (frames.length ? "\n" + frames.join("\n") : "")
       );
+    }
     if (typeof v !== "object" || v === null) return String(v);
     // Big app objects are cut while reading, not after.
     let budget = 40;
@@ -104,8 +107,9 @@ export function watchProblems() {
     for (const [kind, value] of early.queue.splice(0)) handlers[kind](value);
   }
   // The Midas host already sees same-origin requests; only the page sees the other servers.
+  let po;
   try {
-    new PerformanceObserver((list) => {
+    po = new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         const url = new URL(e.name);
         if (
@@ -124,8 +128,10 @@ export function watchProblems() {
         )
           checkServer(url.origin);
       }
-    }).observe({ type: "resource", buffered: true });
+    });
+    po.observe({ type: "resource", buffered: true });
   } catch {}
+  return () => po?.disconnect();
 }
 export const takeProblems = () => pending.splice(0, 10);
 export const returnProblems = (list) => pending.unshift(...list);

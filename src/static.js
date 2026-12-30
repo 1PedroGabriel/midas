@@ -114,11 +114,17 @@ export function createStatic(root) {
         })
         .end(req.method === "HEAD" ? undefined : body);
     }
+    const etag = `W/"${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`;
     const headers = {
       "Content-Type": type || "application/octet-stream",
       "Content-Length": st.size,
-      "Cache-Control": "no-store",
+      "Cache-Control": "no-cache",
+      ETag: etag,
     };
+    if (req.headers["if-none-match"] === etag)
+      return res
+        .writeHead(304, { "Cache-Control": "no-cache", ETag: etag })
+        .end();
     if (req.method === "HEAD") return res.writeHead(200, headers).end();
     if (st.size > 262144) {
       res.writeHead(200, headers);

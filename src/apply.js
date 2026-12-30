@@ -35,11 +35,12 @@ export function applyPlan({ project, root, base, baseline, plan }) {
           k.toLowerCase() === key.toLowerCase() &&
           lstat(resolve(projectRoot, k))?.ino === st.ino,
       );
-    if (renamed && hash(old) === baseline.get(renamed))
+    const oldHash = old && hash(old);
+    if (renamed && oldHash === baseline.get(renamed))
       return load({ key, target, mode, after });
     // The project already has this version, or both sides deleted the file.
-    if ((old && hash(old)) === after) return { key, after, same: true };
-    if ((old && hash(old)) !== before)
+    if (oldHash === after) return { key, after, same: true };
+    if (oldHash !== before)
       throw fail("conflict", "Project conflict: " + key, key);
     return after
       ? load({ key, target, old, mode, after })

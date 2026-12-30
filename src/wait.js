@@ -7,6 +7,9 @@ const installed = (entry = "") =>
   );
 export const maxWait = 1800;
 export function waitSeconds(client = "", entry) {
+  const override = Number(process.env.MIDAS_WAIT_SECONDS);
+  if (override >= 1 && Number.isFinite(override))
+    return Math.min(maxWait, Math.floor(override));
   if (client === "claude-code") {
     const own = Number(process.env.MCP_TOOL_TIMEOUT) / 1000 - 5;
     return own > 0 ? Math.min(maxWait, Math.floor(own) || 1) : maxWait;

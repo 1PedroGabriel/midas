@@ -15,6 +15,7 @@ const minifyAssets = {
       const compact = raw
         .replace(/<!--[\s\S]*?-->/g, "")
         .replace(/>\s+</g, "><")
+        .replace(/\s+/g, " ")
         .trim();
       return { contents: compact, loader: "text" };
     });

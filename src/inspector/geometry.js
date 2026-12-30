@@ -1,4 +1,22 @@
-function visible(n) {
+function clipOf(p, cache) {
+  if (cache?.has(p)) return cache.get(p);
+  const s = getComputedStyle(p);
+  let res = null;
+  if (s.overflowX !== "visible" || s.overflowY !== "visible") {
+    const a = p.getBoundingClientRect();
+    res = {
+      ox: s.overflowX !== "visible",
+      oy: s.overflowY !== "visible",
+      left: a.left,
+      right: a.right,
+      top: a.top,
+      bottom: a.bottom,
+    };
+  }
+  cache?.set(p, res);
+  return res;
+}
+function visible(n, clipCache) {
   if (!n.isConnected || getComputedStyle(n).visibility !== "visible") return;
   const b = n.getBoundingClientRect();
   let x = Math.max(0, b.left),
@@ -7,21 +25,27 @@ function visible(n) {
     d = Math.min(innerHeight, b.bottom);
   if (r <= x || d <= y) return;
   for (let p = n.parentElement; p && p !== document.body; p = p.parentElement) {
-    const s = getComputedStyle(p);
-    if (s.overflowX === "visible" && s.overflowY === "visible") continue;
-    const a = p.getBoundingClientRect();
-    if (s.overflowX !== "visible") {
-      x = Math.max(x, a.left);
-      r = Math.min(r, a.right);
+    const c = clipOf(p, clipCache);
+    if (!c) continue;
+    if (c.ox) {
+      x = Math.max(x, c.left);
+      r = Math.min(r, c.right);
       if (r <= x) return;
     }
-    if (s.overflowY !== "visible") {
-      y = Math.max(y, a.top);
-      d = Math.min(d, a.bottom);
+    if (c.oy) {
+      y = Math.max(y, c.top);
+      d = Math.min(d, c.bottom);
       if (d <= y) return;
     }
   }
-  return { x, y, width: r - x, height: d - y };
+  return {
+    x,
+    y,
+    width: r - x,
+    height: d - y,
+    rawWidth: b.width,
+    rawHeight: b.height,
+  };
 }
 function draw(el, b) {
   el.hidden = !b;

@@ -67,26 +67,29 @@ const targetsFor = (project) => {
   };
 };
 const targets = targetsFor(project);
-const detected = Object.keys(targets).filter(
-  (a) =>
-    fs.existsSync(targets[a][0]) ||
-    fs.existsSync(
-      dirname(targets[a][0]) === root ? targets[a][1] : dirname(targets[a][0]),
-    ) ||
-    (process.env.PATH || "")
-      .split(delimiter)
-      .some((dir) =>
-        ["", ".cmd", ".exe", ".ps1"].some((ext) =>
-          fs.existsSync(join(dir, a + ext)),
-        ),
-      ),
-);
 const requested = process.argv.slice(3).filter((arg) => arg !== "--project");
+const detectAgents = () =>
+  Object.keys(targets).filter(
+    (a) =>
+      fs.existsSync(targets[a][0]) ||
+      fs.existsSync(
+        dirname(targets[a][0]) === root
+          ? targets[a][1]
+          : dirname(targets[a][0]),
+      ) ||
+      (process.env.PATH || "")
+        .split(delimiter)
+        .some((dir) =>
+          ["", ".cmd", ".exe", ".ps1"].some((ext) =>
+            fs.existsSync(join(dir, a + ext)),
+          ),
+        ),
+  );
 const agents = requested.length
   ? [...new Set(requested)]
   : project
     ? Object.keys(targets)
-    : detected;
+    : detectAgents();
 if (!agents.length)
   throw Error(
     "No client detected. Specify a client, for example: npx -y midas-ui install codex",

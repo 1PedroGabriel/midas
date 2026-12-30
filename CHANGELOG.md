@@ -2,6 +2,14 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.4.3
+
+### Changed
+
+- **Server, proxy, HMR & git performance:** eliminated O(N²) buffering/rescanning in `injectStream` (`src/inject.js`) and `createHmrSniffer` (`src/hmr.js`), added a lightweight `status()` endpoint for the 2s review-page busy poll (avoiding redundant full-tree SHA-256 scans and discarded 1 MiB diffs), generated pure add/delete diffs in-process without spawning `git`, made `branch.diff()` lazy, switched `branch.apply()` to fast-forward `git update-ref` without double working-tree checkouts, seeded `statCache` on draft creation, made Whisper detection/transcription fully async (`src/transcribe.js`), added `ETag`/`304` to `src/static.js`, and deduplicated watcher/runner/setup work.
+- **Browser inspector fluidity:** filtered `MutationObserver` in `src/inspector/picker.js` to modal/popover mutations with cleanup on close, split `paint()` into batched read/write passes with per-frame ancestor clip caching, rAF-throttled panel drag (disabling `backdrop-filter` while moving) and Crop box drawing, pruned Crop traversal top-down with a 40-item cutoff, fast-pathed `toHex("none")`, skipped hidden `#tweaks` updates, reduced background-tab polling to 5s, and stopped forced layouts on no-op poll renders.
+- **MCP token & diagnostic efficiency:** cut `skills/midas/SKILL.md` in half and trimmed duplicated `instructions`/tool descriptions in `src/server.js`, pruned default CSS/duplicate `width`/`height`/`--tw-*`/zero-offset `scroll` from selection payloads (fixing sibling deduplication), preserved `:line:col` on query-string URLs in `src/diagnostics.js`, deduplicated unchanged `devServer.output`, filtered favicon/manifest/robots 404 noise, restricted `watchBreakage` wakeups to severe errors, capped `get_pending_requests` history, and added `MIDAS_WAIT_SECONDS` override.
+
 ## 0.4.2
 
 ### Added
