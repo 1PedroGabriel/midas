@@ -63,7 +63,7 @@ try {
       try {
         const dest = runtimePlan(src).dest;
         process.env.MIDAS_RUNTIME_ROOT = fs.existsSync(dest)
-          ? fs.realpathSync.native(dest)
+          ? fs.realpathSync(dest)
           : dest;
       } catch {
         process.env.MIDAS_RUNTIME_ROOT = src;
