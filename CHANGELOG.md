@@ -2,6 +2,17 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.4.2
+
+### Added
+
+- MCP Registry metadata in `server.json`: `websiteUrl` and `icons` (512×512 gold cursor emblem) plus the compact MCPRush badge in the READMEs.
+
+### Fixed
+
+- Upgraded `vite` dev dependency from `7.3.6` to `7.3.8`, clearing all 6 Dependabot advisories (`0 vulnerabilities` in `npm audit` and `runtime-lock.json`).
+- Stabilized a trailing post-Undo reload race in `tests/browser.js` on macOS.
+
 ## 0.4.1
 
 ### Added
