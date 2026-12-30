@@ -1,7 +1,7 @@
 {
   "name": "midas",
   "displayName": "Midas",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Visual UI design editor for web apps: point at an element and your coding agent edits the code.",
   "author": {
     "name": "Pedro Gabriel",

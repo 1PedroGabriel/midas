@@ -1,7 +1,7 @@
 {
   "name": "midas-ui",
   "description": "Visual UI design editor for your web app: click any element in your browser, say what to change, and your coding agent (Claude Code, Codex, Cursor, Antigravity) edits the code. MCP server for frontend, CSS and web design.",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "author": {
     "name": "Pedro Gabriel",
     "url": "https://github.com/1PedroGabriel"
