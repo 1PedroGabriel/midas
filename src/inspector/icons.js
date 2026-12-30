@@ -27,10 +27,13 @@ export function hitTarget(x, y, host, precise = false) {
   // Only inspect the hit control's descendants. Never pick through a covering sibling.
   const box = hit.getBoundingClientRect();
   if (
-    !hit.matches('button,a,label,[role="button"]') &&
-    (box.width > 400 || box.height > 150)
+    box.width > 600 ||
+    box.height > 300 ||
+    (!hit.matches('button,a,label,[role="button"]') &&
+      (box.width > 400 || box.height > 150))
   )
     return hit;
+  const clipCache = new Map();
   for (const icon of hit.querySelectorAll(candidates)) {
     const rect = icon.getBoundingClientRect();
     if (
@@ -45,7 +48,7 @@ export function hitTarget(x, y, host, precise = false) {
     )
       continue;
     if (getComputedStyle(icon).opacity === "0") continue;
-    const b = visible(icon);
+    const b = visible(icon, clipCache);
     if (b && x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
       return icon;
   }

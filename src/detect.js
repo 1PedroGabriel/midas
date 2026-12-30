@@ -67,12 +67,11 @@ function missingEnvHint(dir) {
   }
   return null;
 }
-function inspectProjectHints(root) {
+function inspectProjectHints(root, subs) {
   const hints = [];
   for (const f of manifestFiles) {
     if (existsSync(resolve(root, f))) hints.push(f);
   }
-  const hasManifest = hints.length > 0;
   if (
     hints.includes("package.json") &&
     !existsSync(resolve(root, "node_modules"))
@@ -80,7 +79,6 @@ function inspectProjectHints(root) {
     hints.push("missing node_modules");
   const rootEnv = missingEnvHint(root);
   if (rootEnv) hints.push(rootEnv);
-  const subs = listWebSubfolders(root);
   for (const sub of subs) {
     const parts = [sub.mode + (sub.script ? ":" + sub.script : "")];
     if (
@@ -92,18 +90,21 @@ function inspectProjectHints(root) {
     if (subEnv) parts.push(subEnv);
     hints.push(sub.rel + " (" + parts.join(", ") + ")");
   }
-  return { hasManifest: hasManifest || subs.length > 0, hints };
+  return hints;
 }
 // How to show a project: attach to a running server, run its dev script, or serve its files.
 export async function detectTarget(root, { command, upstream }) {
   if (upstream) return { mode: "proxy", root, upstream };
   const own = detectMode(root, command);
   if (own) return { ...own, root };
-  const sub = detectWebSubfolder(root);
-  if (sub) return { mode: sub.mode, script: sub.script, root: sub.root };
-  const { hasManifest, hints } = inspectProjectHints(root);
+  const subs = listWebSubfolders(root);
+  if (subs.length === 1)
+    return { mode: subs[0].mode, script: subs[0].script, root: subs[0].root };
+  const hasManifest =
+    subs.length > 0 || manifestFiles.some((f) => existsSync(resolve(root, f)));
   const live = hasManifest ? await probeLocalWebServer() : null;
-  if (live) return { mode: "proxy", root, upstream: live };
+  if (live) return { mode: "proxy", root, upstream: live, probed: true };
+  const hints = inspectProjectHints(root, subs);
   throw Error(
     "Midas cannot serve " +
       root +

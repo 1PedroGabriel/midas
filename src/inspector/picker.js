@@ -10,6 +10,7 @@ export function attachPicker({
   select,
   renderInfo,
   reconcile,
+  openTweaks,
   cancelSync,
   isClosed,
 }) {
@@ -19,12 +20,14 @@ export function attachPicker({
     returnTo,
     raf = 0,
     idleTimer = 0,
+    idleDelay = 500,
     hoverRaf = 0,
     pendingHover = null,
     lastLayout = "",
     stillFrames = 0,
     activeModal = null,
     savedTouch;
+  const ac = new AbortController();
   const observed = new Set();
   const resizer =
     typeof ResizeObserver === "function"
@@ -51,6 +54,7 @@ export function attachPicker({
   function schedule() {
     clearTimeout(idleTimer);
     idleTimer = 0;
+    idleDelay = 500;
     if (!raf && active()) raf = requestAnimationFrame(paint);
   }
   function stopPaint() {
@@ -58,6 +62,7 @@ export function attachPicker({
     raf = 0;
     clearTimeout(idleTimer);
     idleTimer = 0;
+    idleDelay = 500;
     cancelAnimationFrame(hoverRaf);
     hoverRaf = 0;
     pendingHover = null;
@@ -172,11 +177,16 @@ export function attachPicker({
       } else if (++stillFrames < 2) {
         schedule();
       } else {
-        idleTimer = setTimeout(schedule, 500);
+        idleTimer = setTimeout(() => {
+          idleTimer = 0;
+          if (!raf && active()) raf = requestAnimationFrame(paint);
+        }, idleDelay);
+        idleDelay = Math.min(idleDelay * 2, 4000);
       }
     } else {
       lastLayout = "";
       stillFrames = 0;
+      idleDelay = 500;
     }
   }
   function setMode(value) {
@@ -240,8 +250,10 @@ export function attachPicker({
       syncHost();
     });
   }
+  const dialogs = document.getElementsByTagName("dialog");
   const needsHostSync = (records) => {
     if (activeModal && !activeModal.isConnected) return true;
+    const hasDialogs = dialogs.length > 0;
     for (const r of records) {
       if (r.type === "attributes") {
         const tag = r.target?.localName;
@@ -249,6 +261,7 @@ export function attachPicker({
           return true;
         continue;
       }
+      if (!hasDialogs) continue;
       for (const n of r.addedNodes) {
         if (n.nodeType !== 1) continue;
         if (n.localName === "dialog" || n.querySelector?.("dialog"))
@@ -272,14 +285,23 @@ export function attachPicker({
   window.addEventListener("scroll", schedule, {
     capture: true,
     passive: true,
+    signal: ac.signal,
   });
-  window.addEventListener("resize", schedule, { passive: true });
+  window.addEventListener("resize", schedule, {
+    passive: true,
+    signal: ac.signal,
+  });
   window.addEventListener(
     "toggle",
     (e) => {
-      if (e.target?.nodeType === 1) syncHost();
+      if (
+        !isClosed?.() &&
+        e.target?.nodeType === 1 &&
+        e.target.hasAttribute("popover")
+      )
+        syncHost();
     },
-    true,
+    { capture: true, signal: ac.signal },
   );
   function region(e) {
     return {
@@ -386,13 +408,16 @@ export function attachPicker({
                     b.x >= a.x &&
                     b.y >= a.y &&
                     b.x + b.width <= ax2 &&
-                    b.y + b.height <= ay2 &&
-                    n.contains(
-                      hitTarget(b.x + b.width / 2, b.y + b.height / 2, host),
-                    )
+                    b.y + b.height <= ay2
                   ) {
-                    kept.push(n);
-                    continue;
+                    const hit = document.elementFromPoint(
+                      b.x + b.width / 2,
+                      b.y + b.height / 2,
+                    );
+                    if (hit && hit !== host && n.contains(hit)) {
+                      kept.push(n);
+                      continue;
+                    }
                   }
                 }
               }
@@ -449,7 +474,7 @@ export function attachPicker({
           }
         }
       },
-      true,
+      { capture: true, signal: ac.signal },
     );
   }
   window.addEventListener(
@@ -502,8 +527,7 @@ export function attachPicker({
         setMode("pick");
         select([el]);
         if ($("body").hidden) $("fold").click();
-        $("tweaks").hidden = false;
-        $("tweaksToggle")?.setAttribute("aria-expanded", "true");
+        openTweaks?.();
         const field =
           el instanceof SVGElement
             ? $("vector")?.querySelector("input:not([type='color'])") ||
@@ -557,7 +581,7 @@ export function attachPicker({
         $(e.shiftKey ? "redo" : "undo").click();
       }
     },
-    true,
+    { capture: true, signal: ac.signal },
   );
 
   let savedMode;
@@ -572,6 +596,7 @@ export function attachPicker({
     close() {
       stopPaint();
       cancelAnimationFrame(cropRaf);
+      ac.abort();
       mo.disconnect();
       resizer?.disconnect();
     },

@@ -48,8 +48,16 @@ export function localUrls(text) {
 }
 
 // True when the address serves a page, false when it is an API or fails.
-function servesPage(url, timeoutMs = 0) {
+function servesPage(url, timeoutMs = 0, signal) {
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((ok) => {
+    let settled = false;
+    const finish = (v) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      ok(v);
+    };
     const req = http
       .get(
         url,
@@ -61,34 +69,58 @@ function servesPage(url, timeoutMs = 0) {
         },
         (r) => {
           r.destroy();
-          ok(
+          finish(
             r.statusCode < 400 &&
               (r.statusCode >= 300 ||
                 /text\/html/i.test(r.headers["content-type"] || "")),
           );
         },
       )
-      .on("error", () => ok(false));
+      .on("error", () => finish(false));
+    const onAbort = () => {
+      req.destroy();
+      finish(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     if (timeoutMs > 0)
       req.on("timeout", () => {
         req.destroy();
-        ok(false);
+        finish(false);
       });
   });
 }
 
 // Fast parallel probe for an already-running local web server.
+// Resolves as soon as the highest-priority responding port is determined and aborts slower probes.
 export async function probeLocalWebServer(
   ports = [3000, 5173, 5174, 8000, 8080, 3001, 4000, 4200, 4321, 8081],
 ) {
-  const results = await Promise.all(
-    ports.map(async (port) => {
+  if (!ports.length) return null;
+  const ac = new AbortController();
+  const state = ports.map(() => undefined); // undefined = pending, null = miss, URL = hit
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (winner) => {
+      if (done) return;
+      done = true;
+      ac.abort();
+      resolve(winner);
+    };
+    const check = () => {
+      for (let i = 0; i < state.length; i++) {
+        if (state[i] === undefined) return; // higher-priority port still in flight
+        if (state[i]) return finish(state[i]);
+      }
+      finish(null);
+    };
+    ports.forEach((port, i) => {
       const url = new URL("http://127.0.0.1:" + port);
-      if (!(await reachable(url))) return null;
-      return (await servesPage(url, 350)) ? url : null;
-    }),
-  );
-  return results.find(Boolean) || null;
+      servesPage(url, 350, ac.signal).then((up) => {
+        state[i] = up ? url : null;
+        if (!done) check();
+      });
+    });
+  });
 }
 
 function freePort() {
@@ -262,11 +294,13 @@ export async function startDevServer(
         probing = false,
         reprobe = false,
         firstUp = 0;
+      const probeAbort = new AbortController();
       const done = (fn, val) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         clearInterval(poller);
+        probeAbort.abort();
         signal?.removeEventListener("abort", onAbort);
         // Stop regex-scanning every dev server log chunk once startup has settled.
         child.stdout?.off("data", onData);
@@ -288,10 +322,14 @@ export async function startDevServer(
         try {
           await Promise.all(
             [...candidates.values()].map(async (c) => {
-              if (c.up || !(await reachable(c.url))) return;
+              if (
+                c.up ||
+                !(await reachable(c.url, { signal: probeAbort.signal }))
+              )
+                return;
               c.up = true;
               firstUp ||= Date.now();
-              servesPage(c.url).then((page) => {
+              servesPage(c.url, 0, probeAbort.signal).then((page) => {
                 c.page = page;
                 if (page) done(resolveReady, c.url);
               });

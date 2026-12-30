@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, extname, resolve } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 import { waitForUpstream } from "./local.js";
 
 const ignoredWatchDirs = new Set([
@@ -76,7 +76,6 @@ const shouldIgnoreWatch = (filename) => {
 export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
   let rev = 0,
     revTimer,
-    watcher,
     closed = false,
     hmrSockets = 0,
     sawUpgrade = false,
@@ -84,10 +83,12 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
     lastWatchAt = 0,
     hmrFallbackTimer = null,
     hmrFallbackTargetAt = 0,
+    fallbackGen = 0,
     lastEmitKind = null,
     lastEmitFiles = null,
     lastEmitAt = 0,
     sinceFinish = null;
+  const watchers = new Map();
   const pendingWatch = new Set();
   const sseClients = new Set();
   const startedAt = Date.now();
@@ -95,6 +96,7 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
   const suppressReload = () =>
     Boolean(upstream && (hmrSockets > 0 || sawUpgrade));
   const cancelHmrFallback = () => {
+    fallbackGen++;
     clearTimeout(hmrFallbackTimer);
     hmrFallbackTimer = null;
   };
@@ -110,20 +112,21 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
     }
     hmrFallbackTargetAt = Math.max(hmrFallbackTargetAt, targetAt);
     clearTimeout(hmrFallbackTimer);
+    const gen = ++fallbackGen;
     const delay = hmrSockets > 0 ? graceMs : Math.min(graceMs, 250);
     hmrFallbackTimer = setTimeout(async () => {
       hmrFallbackTimer = null;
       const target = hmrFallbackTargetAt;
       hmrFallbackTargetAt = 0;
       if (upstream) await waitForUpstream(upstream, 1800);
-      if (closed) return;
+      if (closed || gen !== fallbackGen) return;
       if (hmrSockets > 0 && lastHmrUpdateAt >= target) return;
       emitRev("page", undefined, true);
     }, delay);
     hmrFallbackTimer.unref?.();
   };
   const emitRev = (kind, files, force = false) => {
-    onChange();
+    if (kind !== "css") onChange();
     if (!force && suppressReload()) return;
     rev++;
     lastEmitKind = kind;
@@ -141,57 +144,82 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
       }
     }
   };
-  const flushWatch = () => {
+  let flushing = null;
+  const flushWatch = async () => {
     clearTimeout(revTimer);
     revTimer = null;
     if (!pendingWatch.size) return false;
-    const suppressed = suppressReload();
-    // Saving a file also reports its folder, untouched metadata touches, or identical rewrites.
-    const names = [...pendingWatch].filter((name) => {
-      if (!name) return false;
-      // When HMR is active, skip hashing/reading non-template files since emitRev would suppress them anyway.
-      if (suppressed && !isServerTemplate(name)) return false;
-      try {
-        const abs = resolve(watchRoot, name);
-        const st = fs.statSync(abs, { throwIfNoEntry: false });
-        if (!st?.isFile()) return false;
-        if (st.mtimeMs < startedAt - 1000) return false;
-        const prev = seenFiles.get(abs);
-        if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size)
-          return false;
-        const sig =
-          st.size <= 262144
-            ? createHash("sha256").update(fs.readFileSync(abs)).digest("hex")
-            : st.mtimeMs + ":" + st.size;
-        if (prev?.sig === sig) {
-          prev.mtimeMs = st.mtimeMs;
-          prev.size = st.size;
-          return false;
-        }
-        seenFiles.delete(abs);
-        seenFiles.set(abs, { mtimeMs: st.mtimeMs, size: st.size, sig });
-        if (seenFiles.size > 500)
-          seenFiles.delete(seenFiles.keys().next().value);
-        return true;
-      } catch {
-        return false;
-      }
-    });
+    if (flushing) {
+      await flushing;
+      if (!pendingWatch.size || closed) return false;
+    }
+    const batch = [...pendingWatch];
     pendingWatch.clear();
-    // macOS can report those alone. A real deletion shows on the reload at finish_request.
-    if (!names.length) return false;
-    lastWatchAt = Date.now();
-    const cssOnly = names.every(
-      (name) => extname(name).toLowerCase() === ".css",
-    );
-    const hasServerTemplate =
-      !cssOnly && names.some((name) => isServerTemplate(name));
-    if (sinceFinish !== "page") sinceFinish = cssOnly ? "css" : "page";
-    const files = cssOnly
-      ? [...new Set(names.filter(Boolean).map((n) => basename(n)))]
-      : undefined;
-    emitRev(cssOnly ? "css" : "page", files, hasServerTemplate);
-    return true;
+    const suppressed = suppressReload();
+    const run = (async () => {
+      const names = [];
+      let idx = 0;
+      const checkOne = async (name) => {
+        if (!name || closed) return;
+        // When HMR is active, skip hashing/reading non-template files since emitRev would suppress them anyway.
+        if (suppressed && !isServerTemplate(name)) return;
+        try {
+          const abs = resolve(watchRoot, name);
+          const st = await fs.promises.stat(abs).catch(() => null);
+          if (!st?.isFile()) return;
+          if (st.mtimeMs < startedAt - 1000) return;
+          const prev = seenFiles.get(abs);
+          if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size)
+            return;
+          const sig =
+            st.size <= 262144
+              ? createHash("sha256")
+                  .update(await fs.promises.readFile(abs))
+                  .digest("hex")
+              : st.mtimeMs + ":" + st.size;
+          if (prev?.sig === sig) {
+            prev.mtimeMs = st.mtimeMs;
+            prev.size = st.size;
+            return;
+          }
+          seenFiles.delete(abs);
+          seenFiles.set(abs, { mtimeMs: st.mtimeMs, size: st.size, sig });
+          if (seenFiles.size > 500)
+            seenFiles.delete(seenFiles.keys().next().value);
+          names.push(name);
+        } catch {}
+      };
+      const workers = Array.from(
+        { length: Math.min(8, batch.length) },
+        async () => {
+          while (idx < batch.length) await checkOne(batch[idx++]);
+        },
+      );
+      await Promise.all(workers);
+      if (closed || !names.length) return false;
+      lastWatchAt = Date.now();
+      const cssOnly = names.every(
+        (name) => extname(name).toLowerCase() === ".css",
+      );
+      const hasServerTemplate =
+        !cssOnly && names.some((name) => isServerTemplate(name));
+      if (sinceFinish !== "page") sinceFinish = cssOnly ? "css" : "page";
+      const files = cssOnly
+        ? [...new Set(names.filter(Boolean).map((n) => basename(n)))]
+        : undefined;
+      emitRev(cssOnly ? "css" : "page", files, hasServerTemplate);
+      return true;
+    })();
+    flushing = run;
+    try {
+      return await run;
+    } finally {
+      if (flushing === run) flushing = null;
+      if (pendingWatch.size && !closed && !revTimer) {
+        revTimer = setTimeout(flushWatch, 100);
+        revTimer.unref?.();
+      }
+    }
   };
   const ensureFresh = (sinceMs, graceMs = hmrGraceMs) => {
     if (!suppressReload()) {
@@ -209,10 +237,17 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
   const bumpRev = (kind, force = false) => {
     if (!force && suppressReload()) return;
     if (!kind) {
-      const flushed = flushWatch(),
-        seen = sinceFinish;
+      const seen = sinceFinish;
       sinceFinish = null;
-      if (flushed) return;
+      if (pendingWatch.size || flushing) {
+        flushWatch().then((flushed) => {
+          if (closed || flushed) return;
+          if (seen && !upstream) return;
+          if (seen === "css" && Date.now() - lastEmitAt < 2000) return;
+          emitRev("page", undefined, force);
+        });
+        return;
+      }
       // Files served from disk already reached the browser; a dev server may still have been rebuilding.
       if (seen && !upstream) return;
       if (seen === "css" && Date.now() - lastEmitAt < 2000) return;
@@ -234,21 +269,79 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
     }
   }, 15000);
   heartbeat.unref?.();
-  if (watchRoot)
-    watcher = fs
-      .watch(watchRoot, { recursive: true }, (_, filename) => {
-        if (!filename || shouldIgnoreWatch(filename)) return;
-        onChange();
-        // The app may store data in these. An agent's edit to one shows at finish_request.
-        if (upstream && /\.(json|jsonl|ndjson|csv|txt)$/i.test(filename ?? ""))
-          return;
-        lastWatchAt = Date.now();
-        pendingWatch.add(String(filename));
-        clearTimeout(revTimer);
-        revTimer = setTimeout(flushWatch, 100);
-        revTimer.unref?.();
-      })
-      .on("error", () => {});
+  // Pruned directory watching: never attach OS watches inside node_modules, .git, or build caches.
+  const isIgnoredDirName = (name) =>
+    ignoredWatchDirs.has(name) ||
+    (name.startsWith(".") && name !== ".well-known");
+  const maxWatchers = 2000;
+  const onWatchEvent = (rel) => {
+    if (!rel || closed || shouldIgnoreWatch(rel)) return;
+    onChange(rel);
+    // The app may store data in these. An agent's edit to one shows at finish_request.
+    if (upstream && /\.(json|jsonl|ndjson|csv|txt)$/i.test(rel)) return;
+    lastWatchAt = Date.now();
+    pendingWatch.add(rel);
+    clearTimeout(revTimer);
+    revTimer = setTimeout(flushWatch, 100);
+    revTimer.unref?.();
+  };
+  const watchDir = (dir, recursive) => {
+    if (closed || watchers.has(dir) || watchers.size >= maxWatchers) return;
+    try {
+      const w = fs
+        .watch(dir, { recursive }, (_, filename) => {
+          if (!filename || closed) return;
+          const full = join(dir, String(filename));
+          const rel = relative(watchRoot, full);
+          if (!recursive) {
+            const name = String(filename);
+            if (!isIgnoredDirName(name)) {
+              const st = fs.lstatSync(full, { throwIfNoEntry: false });
+              if (st?.isDirectory()) {
+                if (process.platform === "linux") attachLinuxTree(full);
+                else watchDir(full, true);
+              }
+            }
+          }
+          onWatchEvent(rel);
+        })
+        .on("error", () => {
+          watchers.delete(dir);
+          try {
+            w.close();
+          } catch {}
+        });
+      watchers.set(dir, w);
+    } catch {}
+  };
+  const attachLinuxTree = (dir) => {
+    watchDir(dir, false);
+    if (watchers.size >= maxWatchers) return;
+    try {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+        if (isIgnoredDirName(entry.name)) continue;
+        attachLinuxTree(join(dir, entry.name));
+        if (watchers.size >= maxWatchers) break;
+      }
+    } catch {}
+  };
+  if (watchRoot) {
+    if (process.platform === "linux") {
+      attachLinuxTree(watchRoot);
+    } else {
+      watchDir(watchRoot, false);
+      try {
+        for (const entry of fs.readdirSync(watchRoot, {
+          withFileTypes: true,
+        })) {
+          if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+          if (isIgnoredDirName(entry.name)) continue;
+          watchDir(join(watchRoot, entry.name), true);
+        }
+      } catch {}
+    }
+  }
   return {
     bumpRev,
     ensureFresh,
@@ -304,7 +397,12 @@ export function createReloader({ upstream, watchRoot, hmrGraceMs, onChange }) {
         } catch {}
       }
       sseClients.clear();
-      watcher?.close();
+      for (const w of watchers.values()) {
+        try {
+          w.close();
+        } catch {}
+      }
+      watchers.clear();
     },
   };
 }

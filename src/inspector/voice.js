@@ -40,13 +40,16 @@ export function attachVoice({
     pttMode = false,
     prefix = "",
     session = 0,
+    pttSeq = 0,
     lastNotice = "",
     reviewTimer = 0,
     recognition = null,
     recorder = null,
     stream = null,
+    transcribeAbort = null,
     donePromise = null,
     resolveDone = null;
+  const ac = new AbortController();
 
   function setListeningUI(on) {
     if (mic) {
@@ -246,6 +249,13 @@ export function attachVoice({
       const blob = new Blob(chunks, { type: mimeType });
       try {
         if (!blob.size || !token || isClosed?.()) return;
+        transcribeAbort?.abort();
+        const fetchAc = (transcribeAbort = new AbortController());
+        const signal =
+          typeof AbortSignal.any === "function" &&
+          typeof AbortSignal.timeout === "function"
+            ? AbortSignal.any([fetchAc.signal, AbortSignal.timeout(30000)])
+            : fetchAc.signal;
         const res = await fetch("/__midas/transcribe", {
           method: "POST",
           headers: {
@@ -254,6 +264,7 @@ export function attachVoice({
             "X-Midas-Lang": navigator.language || "en-US",
           },
           body: blob,
+          signal,
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error) {
@@ -265,8 +276,10 @@ export function attachVoice({
           clearNotice();
         }
       } catch (err) {
-        showNotice(t("micError", err?.message || "network"));
+        if (err?.name !== "AbortError" && !isClosed?.())
+          showNotice(t("micError", err?.message || "network"));
       } finally {
+        transcribeAbort = null;
         finishDone();
       }
     };
@@ -287,6 +300,7 @@ export function attachVoice({
   function start(ptt = false) {
     if (isClosed?.() || !token) return;
     if (listening) return;
+    pttSeq++;
     cancelReview();
     const id = ++session;
     listening = true;
@@ -385,7 +399,7 @@ export function attachVoice({
         start(true);
       }
     },
-    true,
+    { capture: true, signal: ac.signal },
   );
 
   window.addEventListener(
@@ -395,33 +409,53 @@ export function attachVoice({
       if (e.code !== "KeyV" && e.key !== "Alt") return;
       e.preventDefault();
       pttMode = false;
+      const runId = ++pttSeq;
       const wait = stop();
       const timeout = new Promise((resolve) =>
         setTimeout(resolve, PTT_WAIT_MS),
       );
       Promise.race([wait, timeout]).then(() => {
-        if (isClosed?.() || !prompt?.value.trim()) return;
+        if (
+          runId !== pttSeq ||
+          listening ||
+          isClosed?.() ||
+          !prompt?.value.trim()
+        )
+          return;
         cancelReview();
         showNotice(t("micAutoSend"));
         reviewTimer = setTimeout(() => {
           reviewTimer = 0;
           clearNotice();
-          if (!isClosed?.() && prompt?.value.trim()) onSubmit?.();
+          if (runId === pttSeq && !isClosed?.() && prompt?.value.trim())
+            onSubmit?.();
         }, PTT_REVIEW_MS);
       });
     },
-    true,
+    { capture: true, signal: ac.signal },
   );
 
-  window.addEventListener("pagehide", () => {
-    pttMode = false;
-    cancelReview();
-    stop();
-  });
+  window.addEventListener(
+    "pagehide",
+    () => {
+      pttMode = false;
+      pttSeq++;
+      cancelReview();
+      stop();
+    },
+    { signal: ac.signal },
+  );
 
   return {
     isListening: () => listening,
     start,
     stop,
+    close() {
+      pttMode = false;
+      pttSeq++;
+      transcribeAbort?.abort();
+      ac.abort();
+      stop();
+    },
   };
 }

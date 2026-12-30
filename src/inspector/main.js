@@ -10,7 +10,7 @@ import {
 } from "./identity.js";
 import { attachPanel } from "./panel.js";
 import { attachPicker } from "./picker.js";
-import { buildFields, toHex } from "./fields.js";
+import { buildFields, propNames, propSet, toHex } from "./fields.js";
 import { connect } from "./connection.js";
 import { isIcon, paintTargets } from "./icons.js";
 import { t, localize } from "./i18n.js";
@@ -108,9 +108,17 @@ function mount() {
     before = false;
     preview();
   }
-  const inputs = buildFields($, setChange);
-  $("fields").addEventListener("change", commit);
-  const describe = (el, i = 0) => describeElement(el, inputs, i >= 3);
+  let inputs = null;
+  function ensureFields() {
+    if (!inputs) {
+      inputs = buildFields($, setChange);
+      $("fields").addEventListener("change", commit);
+    }
+    $("vector").hidden =
+      !items.length || !items.every((n) => n instanceof SVGElement);
+    return inputs;
+  }
+  const describe = (el, i = 0) => describeElement(el, propNames, i >= 3);
   function reconcile() {
     if (!items.length) return false;
     const next = items.map((n, i) => {
@@ -195,16 +203,25 @@ function mount() {
     cachedSharedScope = null,
     cachedSharedTargets = null,
     cachedSharedHasSources = false,
+    paintCache = new WeakMap(),
     lastRenderedChanges = null;
+  function getPaintTargets(el, prop) {
+    if (el.localName !== "svg") return [el];
+    let map = paintCache.get(el);
+    if (!map) paintCache.set(el, (map = new Map()));
+    let hit = map.get(prop);
+    if (!hit) map.set(prop, (hit = paintTargets(el, prop)));
+    return hit;
+  }
   function preview(refresh = false) {
     reset();
     const tweaksVisible = !$("tweaks").hidden;
+    const activeInputs = tweaksVisible ? ensureFields() : inputs;
     let base;
     if (refresh && tweaksVisible && items.length) {
       const s = getComputedStyle(items[0]);
       base = {};
-      for (const k of Object.keys(inputs))
-        base[k] = s.getPropertyValue(k).trim();
+      for (const k of propNames) base[k] = s.getPropertyValue(k).trim();
     }
     const scope = $("scope").value;
     let targets, hasSources;
@@ -263,7 +280,7 @@ function mount() {
       const entries = Object.entries(changes);
       for (const target of targets)
         for (const [k, v] of entries)
-          for (const el of paintTargets(target, k))
+          for (const el of getPaintTargets(target, k))
             restore.push({ el, prop: k, value: v });
       paint(restore);
     }
@@ -273,10 +290,10 @@ function mount() {
     $("compare").setAttribute("aria-pressed", String(before));
     $("undo").disabled = !undo.length;
     $("redo").disabled = !redo.length;
-    if (tweaksVisible && items.length) {
+    if (tweaksVisible && items.length && activeInputs) {
       const computed =
         refresh && !restore.length ? null : getComputedStyle(items[0]);
-      for (const [k, input] of Object.entries(inputs)) {
+      for (const [k, input] of Object.entries(activeInputs)) {
         if (!refresh && !input.swatch) continue;
         const val = computed ? computed.getPropertyValue(k).trim() : base[k];
         if (refresh) {
@@ -305,16 +322,31 @@ function mount() {
   }
   // Pending CSS shows above the prompt, so a request never carries hidden edits.
   function renderChanges(focusIndex = -1) {
-    const chips = Object.entries(changes).map(([k, v], idx) => {
+    const entries = Object.entries(changes);
+    const box = $("changes");
+    const existing = box.children;
+    if (
+      focusIndex < 0 &&
+      existing.length === entries.length &&
+      entries.every(([k], i) => existing[i].dataset.prop === k)
+    ) {
+      entries.forEach(([k, v], i) => {
+        const label = k + ": " + v;
+        if (existing[i].textContent !== label) existing[i].textContent = label;
+      });
+      return;
+    }
+    const chips = entries.map(([k, v], idx) => {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "chip";
+      chip.dataset.prop = k;
       chip.title = t("removeChange", k);
       chip.setAttribute("aria-label", chip.title);
       chip.textContent = k + ": " + v;
       chip.onclick = () => {
         const wasFocused = ui.activeElement === chip;
-        if (inputs[k]) inputs[k].value = "";
+        if (inputs?.[k]) inputs[k].value = "";
         commit();
         nextChipFocus = wasFocused ? idx : -1;
         setChange(k, "");
@@ -322,7 +354,7 @@ function mount() {
       };
       return chip;
     });
-    $("changes").replaceChildren(...chips);
+    box.replaceChildren(...chips);
     if (focusIndex >= 0) {
       const next = chips[Math.min(focusIndex, chips.length - 1)] || $("prompt");
       next?.focus();
@@ -372,6 +404,7 @@ function mount() {
   }
   function select(list, region = null) {
     reset();
+    paintCache = new WeakMap();
     selectedRegion = region;
     wasLimited = list.length > 40;
     items = [...new Set(list)].slice(0, 40);
@@ -386,8 +419,9 @@ function mount() {
     $("parent").disabled = !items.some(
       (n) => n.parentElement && n.parentElement !== document.body,
     );
-    $("vector").hidden =
-      !items.length || !items.every((n) => n instanceof SVGElement);
+    if (inputs)
+      $("vector").hidden =
+        !items.length || !items.every((n) => n instanceof SVGElement);
     $("send").disabled = !token || sending || closed;
     $("prompt").placeholder = t(
       items.length || selectedRegion ? "placeholder" : "placeholderPage",
@@ -401,11 +435,20 @@ function mount() {
     select(
       items.map((n) => n.parentElement).filter((n) => n && n !== document.body),
     );
+  function openTweaks() {
+    $("tweaks").hidden = false;
+    $("tweaksToggle").setAttribute("aria-expanded", "true");
+    ensureFields();
+    if (items.length) preview(true);
+  }
   $("tweaksToggle").onclick = () => {
     const open = $("tweaks").hidden;
-    $("tweaks").hidden = !open;
-    $("tweaksToggle").setAttribute("aria-expanded", String(open));
-    if (open && items.length) preview(true);
+    if (open) {
+      openTweaks();
+    } else {
+      $("tweaks").hidden = true;
+      $("tweaksToggle").setAttribute("aria-expanded", "false");
+    }
   };
   $("compare").onclick = () => {
     before = !before;
@@ -434,6 +477,7 @@ function mount() {
     select,
     renderInfo,
     reconcile,
+    openTweaks,
     cancelSync: () => clearTimeout(timer),
     isClosed: () => closed,
   });
@@ -447,7 +491,8 @@ function mount() {
       select(nodes);
       changes = Object.fromEntries(
         Object.entries(css || {}).filter(
-          ([k, v]) => inputs[k] && typeof v === "string" && CSS.supports(k, v),
+          ([k, v]) =>
+            propSet.has(k) && typeof v === "string" && CSS.supports(k, v),
         ),
       );
       preview(true);
@@ -477,6 +522,7 @@ function mount() {
     if (!done.length) return;
     releasePending(done);
     reset();
+    paintCache = new WeakMap();
     // The selection was described with the held CSS on: read its real styles again.
     original = original.map((item, i) => {
       if (i >= 3 || !items[i].isConnected) return item;
@@ -492,7 +538,7 @@ function mount() {
     token,
     () => {
       closed = $("send").disabled = true;
-      voice?.stop();
+      voice?.close ? voice.close() : voice?.stop();
       stopProblems?.();
       picker.close?.();
       releasePending([...pendingPreviews.keys()]);

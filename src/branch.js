@@ -32,11 +32,13 @@ function gitOk(cwd, args) {
 }
 
 function commitIdentityArgs(cwd) {
-  const name = gitOk(cwd, ["config", "user.name"]);
-  const email = gitOk(cwd, ["config", "user.email"]);
+  // Single git config call checks both user.name and user.email.
+  const raw = gitOk(cwd, ["config", "--get-regexp", "^user\\.(name|email)$"]);
+  const hasName = raw && /^user\.name\s+\S/m.test(raw);
+  const hasEmail = raw && /^user\.email\s+\S/m.test(raw);
   const extra = [];
-  if (!name) extra.push("-c", "user.name=Midas");
-  if (!email) extra.push("-c", "user.email=midas@local");
+  if (!hasName) extra.push("-c", "user.name=Midas");
+  if (!hasEmail) extra.push("-c", "user.email=midas@local");
   return extra;
 }
 
@@ -190,29 +192,58 @@ export function createBranchDraft(project) {
     throw e;
   }
 
-  function gitBlob(ref, relPosix) {
+  function gitBlobs(ref, relPosixList) {
+    const out = new Map();
+    if (!relPosixList.length) return out;
+    const input = relPosixList.map((p) => ref + ":" + p + "\n").join("");
+    let buf;
     try {
-      return execFileSync("git", ["show", ref + ":" + relPosix], {
+      buf = execFileSync("git", ["cat-file", "--batch"], {
         cwd: project,
-        stdio: ["ignore", "pipe", "ignore"],
+        input,
+        stdio: ["pipe", "pipe", "ignore"],
         maxBuffer: 1 << 26,
       });
+    } catch {
+      return out;
+    }
+    let pos = 0;
+    for (const rel of relPosixList) {
+      if (pos >= buf.length) break;
+      const nl = buf.indexOf(0x0a, pos);
+      if (nl < 0) break;
+      const header = buf.subarray(pos, nl).toString("utf8");
+      pos = nl + 1;
+      if (header.endsWith(" missing")) {
+        out.set(rel, null);
+        continue;
+      }
+      const parts = header.split(" ");
+      const type = parts[1];
+      const size = Number(parts[2]);
+      if (!Number.isFinite(size) || size < 0 || pos + size > buf.length) break;
+      out.set(rel, type === "blob" ? buf.subarray(pos, pos + size) : null);
+      pos += size + 1; // trailing LF
+    }
+    return out;
+  }
+
+  function readBranchHead() {
+    try {
+      const refPath = join(gitDir, "refs", "heads", ...state.branch.split("/"));
+      return fs.readFileSync(refPath, "utf8").trim();
     } catch {
       return null;
     }
   }
 
   function headMatchesBase() {
-    try {
-      const refPath = join(gitDir, "refs", "heads", ...state.branch.split("/"));
-      return fs.readFileSync(refPath, "utf8").trim() === state.baseCommit;
-    } catch {
-      return false;
-    }
+    return readBranchHead() === state.baseCommit;
   }
 
+  const statCache = new Map();
   const zeroOid = /^0+$/;
-  function review() {
+  function review(useCache = false) {
     const entries = new Map();
     if (headMatchesBase()) {
       // Fast path (1 git process): when HEAD === baseCommit, status lists both tracked and untracked changes.
@@ -267,22 +298,38 @@ export function createBranchDraft(project) {
     }
 
     const keys = [...entries.keys()].sort();
+    const seenKeys = new Set();
     const changes = [],
       files = [],
       deleted = [],
       added = [];
     for (const posix of keys) {
       const nativeKey = posix.replaceAll("/", sep);
+      seenKeys.add(nativeKey);
       const abs = join(project, nativeKey);
       const st = lstat(abs);
       const before = entries.get(posix);
-      const after = st?.isFile() ? hashFile(abs, st.size) : undefined;
+      let after;
+      if (st?.isFile()) {
+        const hit = useCache ? statCache.get(nativeKey) : null;
+        if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
+          after = hit.hash;
+        } else {
+          after = hashFile(abs, st.size);
+          statCache.set(nativeKey, {
+            size: st.size,
+            mtimeMs: st.mtimeMs,
+            hash: after,
+          });
+        }
+      }
       if (before === undefined && after === undefined) continue;
       files.push(nativeKey);
       if (after === undefined) deleted.push(nativeKey);
       else if (before === undefined) added.push(nativeKey);
       changes.push([nativeKey, before, after]);
     }
+    for (const k of statCache.keys()) if (!seenKeys.has(k)) statCache.delete(k);
     return {
       files,
       deleted,
@@ -319,30 +366,44 @@ export function createBranchDraft(project) {
         } catch {}
       }
       for (const key of untracked)
-        yield diffFile(key, undefined, join(project, key));
+        yield diffFile(key, undefined, join(project, key), maxBytes);
     }
     return joinDiffs(pieces(), maxBytes);
   }
 
-  function snapshot(plan = review()) {
+  function snapshot(plan = review(), knownBlobs) {
     return new Map(
       plan.changes.map(([key, , after]) => [
         key,
-        after === undefined ? null : fs.readFileSync(join(project, key)),
+        after === undefined
+          ? null
+          : (knownBlobs?.get(after) ?? fs.readFileSync(join(project, key))),
       ]),
     );
   }
 
   function restore(before, plan = review()) {
     const known = new Map(plan.changes.map(([key, , after]) => [key, after]));
+    const planBefore = new Map(plan.changes.map(([key, b]) => [key, b]));
+    const allKeys = new Set([...before.keys(), ...plan.files]);
+    // Batch-fetch all needed base blobs in ONE git cat-file --batch call; skip newly added files.
+    const needBase = [];
+    for (const key of allKeys) {
+      if (before.has(key)) continue;
+      if (planBefore.has(key) && planBefore.get(key) === undefined) continue;
+      needBase.push(key.replaceAll("\\", "/"));
+    }
+    const baseBlobs = gitBlobs(state.baseCommit, needBase);
     const { restored, kept } = restoreFiles({
       base,
       root: project,
-      keys: new Set([...before.keys(), ...plan.files]),
-      contentOf: (key) =>
-        before.has(key)
-          ? before.get(key)
-          : gitBlob(state.baseCommit, key.replaceAll("\\", "/")),
+      keys: allKeys,
+      contentOf: (key) => {
+        if (before.has(key)) return before.get(key);
+        if (planBefore.has(key) && planBefore.get(key) === undefined)
+          return null;
+        return baseBlobs.get(key.replaceAll("\\", "/")) ?? null;
+      },
       currentOf(key) {
         if (known.has(key)) return known.get(key);
         const path = join(project, key),
@@ -390,7 +451,21 @@ export function createBranchDraft(project) {
       throw fail("changed", "Draft changed. Review again.");
     if (!plan.files.length) return { applied: [] };
 
-    const curBranch = gitOk(project, ["symbolic-ref", "--short", "HEAD"]);
+    // Combine HEAD commit, optional baseBranch commit, and HEAD branch name into one git spawn.
+    // Note: --abbrev-ref applies to all subsequent args, so place it last.
+    const checkArgs = [
+      "rev-parse",
+      "HEAD",
+      ...(state.baseBranch ? ["refs/heads/" + state.baseBranch] : []),
+      "--abbrev-ref",
+      "HEAD",
+    ];
+    const meta = gitOk(project, checkArgs)?.split(/\r?\n/);
+    const branchIdx = state.baseBranch ? 2 : 1;
+    const curBranch =
+      meta?.[branchIdx] && meta[branchIdx] !== "HEAD"
+        ? meta[branchIdx]
+        : gitOk(project, ["symbolic-ref", "--short", "HEAD"]);
     if (curBranch !== state.branch)
       throw fail(
         "conflict",
@@ -398,11 +473,9 @@ export function createBranchDraft(project) {
       );
 
     if (state.baseBranch) {
-      const curBase = gitOk(project, [
-        "rev-parse",
-        "--verify",
-        state.baseBranch,
-      ]);
+      const curBase =
+        meta?.[1] ??
+        gitOk(project, ["rev-parse", "--verify", state.baseBranch]);
       if (curBase !== state.baseHead)
         throw fail(
           "conflict",
@@ -411,7 +484,7 @@ export function createBranchDraft(project) {
         );
     }
 
-    const prevHead = git(project, ["rev-parse", "HEAD"]).trim();
+    const prevHead = meta?.[0] || git(project, ["rev-parse", "HEAD"]).trim();
     stagePlanFiles(plan.files);
     git(project, [
       ...commitIdentityArgs(project),
@@ -420,12 +493,19 @@ export function createBranchDraft(project) {
       "-m",
       "Midas: incorporate design changes",
     ]);
-    const newHead = git(project, ["rev-parse", "HEAD"]).trim();
+    const newHead =
+      readBranchHead() || git(project, ["rev-parse", "HEAD"]).trim();
 
     if (!state.hasPreexisting && state.baseBranch) {
       try {
         // Fast-forward baseBranch ref directly without double-checking out the working tree.
-        git(project, ["merge-base", "--is-ancestor", state.baseHead, newHead]);
+        if (prevHead !== state.baseHead)
+          git(project, [
+            "merge-base",
+            "--is-ancestor",
+            state.baseHead,
+            newHead,
+          ]);
         git(project, [
           "update-ref",
           "refs/heads/" + state.baseBranch,

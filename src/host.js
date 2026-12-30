@@ -3,7 +3,7 @@ import http from "node:http";
 import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { earlyPath, overlayPath } from "./inject.js";
-import { sameToken } from "./local.js";
+import { tokenMatcher } from "./local.js";
 import { createProxy } from "./proxy.js";
 import { createReloader } from "./reload.js";
 import { createStatic } from "./static.js";
@@ -23,6 +23,7 @@ export async function createHost({
   hmrGraceMs = 650,
 }) {
   const bridge = queue.middleware(token);
+  const checkToken = tokenMatcher(token);
   const transcriber = createTranscriber();
   let expectedHost, expectedOrigin;
   const files = root && createStatic(root);
@@ -30,7 +31,7 @@ export async function createHost({
     upstream,
     watchRoot,
     hmrGraceMs,
-    onChange: () => files?.clear(),
+    onChange: (file) => (file ? files?.invalidate(file) : files?.clear()),
   });
   const allowedHost = (req) => req.headers.host === expectedHost;
   const allowedOrigin = (req, requireOrigin) => {
@@ -90,10 +91,7 @@ export async function createHost({
       if (req.url === transcribePath) {
         if (req.method !== "POST")
           return res.writeHead(405, { Allow: "POST" }).end();
-        if (
-          !allowedOrigin(req, true) ||
-          !sameToken(req.headers.authorization, token)
-        )
+        if (!allowedOrigin(req, true) || !checkToken(req.headers.authorization))
           return res.writeHead(403).end("Forbidden");
         const maxAudio = 10 * 1024 * 1024;
         const chunks = [];
@@ -149,7 +147,7 @@ export async function createHost({
           return res.writeHead(405, { Allow: "GET" }).end();
         if (
           !allowedOrigin(req, false) ||
-          !sameToken(req.headers.authorization, token)
+          !checkToken(req.headers.authorization)
         )
           return res.writeHead(403).end("Forbidden");
         return reloader.stream(req, res);

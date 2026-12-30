@@ -26,9 +26,12 @@ export function createProxy({
     keepAliveMsecs: 1000,
     autoSelectFamilyAttemptTimeout: 50,
   });
+  const upstreamHost = bare(upstream);
+  const upstreamPort = upstream.port || 80;
   const sockets = new Set();
-  function headers(req) {
+  function headers(req, forceIdentity = false) {
     const h = { ...req.headers, host: upstream.host };
+    if (forceIdentity) h["accept-encoding"] = "identity";
     if (h.origin && h.origin !== "null") h.origin = upstream.origin;
     if (h.referer)
       try {
@@ -49,11 +52,13 @@ export function createProxy({
       return res.writeHead(403).end("Forbidden");
     const maxHtml = 16 * 1024 * 1024;
     const up = http.request(
-      upstream.origin + req.url,
       {
+        hostname: upstreamHost,
+        port: upstreamPort,
+        path: req.url,
         method: req.method,
         agent: proxyAgent,
-        headers: { ...headers(req), "accept-encoding": "identity" },
+        headers: headers(req, true),
       },
       (r) => {
         const h = { ...r.headers };
@@ -139,7 +144,7 @@ export function createProxy({
           const encoding = (h["content-encoding"] || "").trim().toLowerCase();
           const decode = decoders[encoding];
           try {
-            if (decode) body = await decode(raw);
+            if (decode) body = await decode(raw, { maxOutputLength: maxHtml });
           } catch {
             delete h["content-encoding"];
             delete h["content-length"];
@@ -175,7 +180,13 @@ export function createProxy({
       if (!res.writableEnded) up.destroy();
     });
     req.on("error", () => up.destroy());
-    req.pipe(up);
+    if (
+      safe &&
+      !req.headers["content-length"] &&
+      !req.headers["transfer-encoding"]
+    )
+      up.end();
+    else req.pipe(up);
   }
   function upgrade(req, socket, head) {
     if (!allowedHost(req) || !allowedOrigin(req, true)) {

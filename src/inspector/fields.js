@@ -23,6 +23,8 @@ const groups = {
   ],
 };
 const colors = new Set(["background-color", "color", "fill", "stroke"]);
+export const propNames = Object.values(groups).flat();
+export const propSet = new Set(propNames);
 
 // Computed colors come as rgb()/rgba() or CSS Color 4 strings; the native picker only takes opaque #rrggbb.
 let colorCtx;

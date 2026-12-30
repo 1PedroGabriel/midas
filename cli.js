@@ -54,9 +54,22 @@ try {
     } catch {}
   });
   // npx, global installs, checkouts with node_modules and managed runtimes already
-  // have the dependencies. Only a bare copy (a git plugin clone) needs the runtime.
-  if (command === "serve" && resolves) await import("./src/server.js");
-  else
+  // have the dependencies. Only a bare copy (a git plugin clone) needs the runtime,
+  // and doctor/uninstall never need to materialize a fresh npm ci runtime.
+  if (command === "serve" && resolves) {
+    await import("./src/server.js");
+  } else if ((command === "doctor" || command === "uninstall") && resolves) {
+    if (command === "doctor") {
+      try {
+        process.env.MIDAS_RUNTIME_ROOT = runtimePlan(src).dest;
+      } catch {
+        process.env.MIDAS_RUNTIME_ROOT = src;
+      }
+    } else {
+      process.env.MIDAS_RUNTIME_ROOT = "";
+    }
+    await import("./src/setup.js");
+  } else {
     await import(
       pathToFileURL(
         join(
@@ -66,13 +79,13 @@ try {
         ),
       )
     );
+  }
 } catch (e) {
   if (/\bmidas\b/.test(process.env.DEBUG || "")) console.error(e);
   else console.error("midas-ui: " + e.message);
   process.exit(1);
 }
-// Agent configs need a path that survives npx cache pruning: a versioned copy.
-function runtime(src) {
+function runtimePlan(src) {
   // npm strips package-lock.json from tarballs. Release builds store it under a different name.
   const lock = ["runtime-lock.json", "package-lock.json"].find((f) =>
     fs.existsSync(join(src, f)),
@@ -96,6 +109,11 @@ function runtime(src) {
   for (const file of files) hash.update(fs.readFileSync(join(src, file)));
   const base = join(homedir(), ".midas", "runtime");
   const dest = join(base, hash.digest("hex").slice(0, 20));
+  return { lock, files, base, dest };
+}
+// Agent configs need a path that survives npx cache pruning: a versioned copy.
+function runtime(src) {
+  const { lock, files, base, dest } = runtimePlan(src);
   if (fs.existsSync(join(dest, "ready"))) return dest;
   fs.mkdirSync(base, { recursive: true });
   const tmp = fs.mkdtempSync(join(base, "install-"));

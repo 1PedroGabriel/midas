@@ -24,8 +24,13 @@ const project = process.argv.includes("--project");
 const root = project ? process.cwd() : homedir(),
   cmd = process.argv[2] || "install",
   remove = cmd === "uninstall";
+const packageRoot = dirname(import.meta.dirname);
+const runtimeDir =
+  process.env.MIDAS_RUNTIME_ROOT !== undefined
+    ? process.env.MIDAS_RUNTIME_ROOT
+    : packageRoot;
 const name = "midas",
-  runtime = join(import.meta.dirname, "server.js");
+  runtime = join(runtimeDir || packageRoot, "src", "server.js");
 const server = { command: "node", args: [runtime] };
 // wait_for_request blocks until the user sends something (see wait.js).
 const toolTimeout = 3600;
@@ -68,8 +73,13 @@ const targetsFor = (project) => {
 };
 const targets = targetsFor(project);
 const requested = process.argv.slice(3).filter((arg) => arg !== "--project");
-const detectAgents = () =>
-  Object.keys(targets).filter(
+const detectAgents = () => {
+  const pathDirs = [
+    ...new Set((process.env.PATH || "").split(delimiter).filter(Boolean)),
+  ];
+  const exts =
+    process.platform === "win32" ? [".exe", ".cmd", ".ps1", ""] : [""];
+  return Object.keys(targets).filter(
     (a) =>
       fs.existsSync(targets[a][0]) ||
       fs.existsSync(
@@ -77,14 +87,11 @@ const detectAgents = () =>
           ? targets[a][1]
           : dirname(targets[a][0]),
       ) ||
-      (process.env.PATH || "")
-        .split(delimiter)
-        .some((dir) =>
-          ["", ".cmd", ".exe", ".ps1"].some((ext) =>
-            fs.existsSync(join(dir, a + ext)),
-          ),
-        ),
+      pathDirs.some((dir) =>
+        exts.some((ext) => fs.existsSync(join(dir, a + ext))),
+      ),
   );
+};
 const agents = requested.length
   ? [...new Set(requested)]
   : project
@@ -97,11 +104,10 @@ if (!agents.length)
 const rerun = `npx -y midas-ui ${cmd} ${agents.join(" ")}${project ? " --project" : ""}`;
 const configs = agents.map((a) => targets[a][0]);
 const skillDirs = [...new Set(agents.map((a) => targets[a][1]))];
-const packageRoot = dirname(import.meta.dirname);
 const skill = read(join(packageRoot, "skills", name, "SKILL.md"));
 // Managed entries run <runtime>/src/server.js.
 const runtimeRoot = (entry) => dirname(dirname(entry));
-const runtimes = dirname(packageRoot);
+const runtimes = join(homedir(), ".midas", "runtime");
 const foreign = (file, key) =>
   Error(
     `${file} has a "${key}" MCP entry that does not run Midas. Rename or remove it, then run: ${rerun}`,
@@ -466,7 +472,7 @@ if (doctor) {
       Object.values(targetsFor(p)).map(([file]) => file),
     ),
     remove,
-    packageRoot,
+    packageRoot: remove ? "" : runtimeDir || packageRoot,
   });
   console.log(
     `Midas · ${cmd} OK · ${project ? "project" : "user"} · ${agents.join(", ")} · ${plans.length} changes${removed ? ` · removed ${removed} unused runtime${removed > 1 ? "s" : ""}` : ""}`,

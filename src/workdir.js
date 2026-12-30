@@ -100,10 +100,20 @@ export function restoreFiles({ base, root, keys, contentOf, currentOf }) {
         // Each undone version is kept: a.css, a.css.1, a.css.2.
         const first = join(base, "cancelled", key);
         let backup = first;
-        for (let n = 1; lstat(backup) && hashFile(backup) !== current; n++)
+        let same = false;
+        for (let n = 1; ; n++) {
+          const bst = lstat(backup);
+          if (!bst) break;
+          if (bst.isFile() && hashFile(backup, bst.size) === current) {
+            same = true;
+            break;
+          }
           backup = first + "." + n;
-        fs.mkdirSync(dirname(backup), { recursive: true });
-        fs.copyFileSync(target, backup);
+        }
+        if (!same) {
+          fs.mkdirSync(dirname(backup), { recursive: true });
+          fs.copyFileSync(target, backup);
+        }
       }
       if (data === null) fs.rmSync(target, { force: true });
       else {

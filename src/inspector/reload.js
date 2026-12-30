@@ -8,15 +8,23 @@ export function attachReload($, token, onForbidden) {
     closed = false,
     sseAbort = null,
     sseTimer = 0,
+    reloadTimer = 0,
     sseRetry = 500;
   function hotSwapCss(nextRev, files) {
     // A <style> can import the edited file, and only a reload refreshes that.
-    for (const sheet of document.styleSheets)
-      if (
-        sheet.ownerNode?.localName === "style" &&
-        [...sheet.cssRules].some((r) => r instanceof CSSImportRule)
-      )
-        return false;
+    for (const sheet of document.styleSheets) {
+      if (sheet.ownerNode?.localName !== "style") continue;
+      try {
+        for (const r of sheet.cssRules) {
+          if (r instanceof CSSImportRule) return false;
+          if (
+            typeof CSSLayerStatementRule === "undefined" ||
+            !(r instanceof CSSLayerStatementRule)
+          )
+            break;
+        }
+      } catch {}
+    }
     const links = [];
     for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) {
       const href = link.getAttribute("href");
@@ -97,8 +105,9 @@ export function attachReload($, token, onForbidden) {
     // Let a sentence being typed end first, but not for long.
     const latest = Date.now() + 5000;
     (function reload() {
+      if (closed) return;
       const wait = Math.min(typedAt + 1000, latest) - Date.now();
-      if (wait > 0) setTimeout(reload, wait);
+      if (wait > 0) reloadTimer = setTimeout(reload, wait);
       else location.reload();
     })();
   }
@@ -165,6 +174,7 @@ export function attachReload($, token, onForbidden) {
     pause,
     close() {
       closed = true;
+      clearTimeout(reloadTimer);
       pause();
       reloadGuardEl.hidden = true;
     },

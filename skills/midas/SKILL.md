@@ -37,7 +37,7 @@ Use the `midas` MCP tools in this conversation. The user points at elements on s
    - Apply previewed CSS in `changes` using the project's styling approach.
 3. `send_feedback` is optional on quick single-file edits; use it before writing on multi-file edits (if cancelled, stop without editing).
 4. Skip full builds/test suites for pure CSS/text tweaks (live preview verifies them); verify proportionally for logic/structural changes.
-5. Call `finish_request` (`id`, `success`, brief user-facing feedback/question), report in one line in chat, and immediately call `wait_for_request`.
+5. Call `finish_request` (`id`, `success`, brief user-facing feedback/question, and `wait: true` to immediately listen for the next request in the same turn — or call `wait_for_request` right after), and report in one line in chat.
 
 ## Context, Apply & Safety
 

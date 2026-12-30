@@ -118,7 +118,7 @@ function describeGeometry(el, brief = false) {
     scroll,
   };
 }
-function describeElement(el, inputs, brief = false) {
+function describeElement(el, props, brief = false) {
   const b = el.getBoundingClientRect(),
     styles = {},
     variables = {},
@@ -128,7 +128,8 @@ function describeElement(el, inputs, brief = false) {
       isSvg = el instanceof SVGElement,
       display = s.getPropertyValue("display");
     const isFlex = display.includes("flex");
-    for (const k in inputs) {
+    const keys = Array.isArray(props) ? props : Object.keys(props);
+    for (const k of keys) {
       if (!isSvg && (k === "fill" || k === "stroke" || k === "stroke-width"))
         continue;
       if (k === "width" || k === "height") continue;

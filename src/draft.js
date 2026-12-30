@@ -118,9 +118,13 @@ function reconcileRefresh(project, root, draft, listed, baseline) {
   const current = align(listed);
   const nextBaseline = align(baseline);
   // A file git stopped listing is still there: it was not deleted.
-  for (const key of nextBaseline.keys())
-    if (!current.has(key) && lstat(join(project, key))?.isFile())
-      current.set(key, hashFile(join(project, key)));
+  for (const key of nextBaseline.keys()) {
+    if (!current.has(key)) {
+      const origPath = join(project, key);
+      const st = lstat(origPath);
+      if (st?.isFile()) current.set(key, hashFile(origPath, st.size));
+    }
+  }
   const stale = [
     ...new Set([...nextBaseline.keys(), ...current.keys()]),
   ].filter(
@@ -132,6 +136,7 @@ function reconcileRefresh(project, root, draft, listed, baseline) {
   for (const key of stale.filter((k) => !current.has(k))) {
     const target = join(root, key);
     nextBaseline.delete(key);
+    draft.stats?.delete(key);
     fs.rmSync(target, { force: true });
     try {
       for (let p = dirname(target); p !== root; p = dirname(p)) fs.rmdirSync(p);
@@ -152,6 +157,14 @@ function reconcileRefresh(project, root, draft, listed, baseline) {
         fs.rmSync(tmp, { force: true });
       }
       nextBaseline.set(key, current.get(key));
+      const newSt = lstat(target);
+      if (newSt?.isFile())
+        draft.stats?.set(key, {
+          size: newSt.size,
+          mtimeMs: newSt.mtimeMs,
+          hash: current.get(key),
+        });
+      else draft.stats?.delete(key);
     } catch {}
   return nextBaseline;
 }
@@ -232,11 +245,13 @@ function buildDraftHandle({
     };
   }
   // Contents of the edited files (null when deleted); the others still match the baseline.
-  function snapshot(plan = review()) {
+  function snapshot(plan = review(), knownBlobs) {
     return new Map(
       plan.changes.map(([key, , after]) => [
         key,
-        after === undefined ? null : fs.readFileSync(join(root, key)),
+        after === undefined
+          ? null
+          : (knownBlobs?.get(after) ?? fs.readFileSync(join(root, key))),
       ]),
     );
   }
@@ -304,7 +319,12 @@ function buildDraftHandle({
     const pieces = plan.changes
       .values()
       .map(([key, before, after]) =>
-        diffFile(key, before && join(project, key), after && join(root, key)),
+        diffFile(
+          key,
+          before && join(project, key),
+          after && join(root, key),
+          maxBytes,
+        ),
       );
     return joinDiffs(pieces, maxBytes);
   }

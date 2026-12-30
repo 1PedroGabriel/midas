@@ -2,7 +2,7 @@
   all: initial;
   direction: ltr;
   /* Light — Alabaster & Ink */
-  --bg: rgba(255, 255, 255, 0.94);
+  --bg: rgba(255, 255, 255, 0.98);
   --surface: #ffffff;
   --well: #f5f5f7;
   --hover: rgba(15, 16, 20, 0.055);
@@ -35,7 +35,7 @@
 @media (prefers-color-scheme: dark) {
   :host {
     /* Dark — Obsidian & Zinc */
-    --bg: rgba(17, 18, 22, 0.94);
+    --bg: rgba(17, 18, 22, 0.98);
     --surface: #1c1d24;
     --well: #131419;
     --hover: rgba(255, 255, 255, 0.065);
@@ -199,8 +199,6 @@ section {
   -webkit-font-smoothing: antialiased;
   color: var(--fg);
   background: var(--bg);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
   border: 0;
   border-radius: 14px;
   box-shadow: var(--shadow);
@@ -212,8 +210,6 @@ section {
 section[data-moving] {
   box-shadow: var(--shadow-lift);
   opacity: 0.96;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 section[data-agent="busy"]::before,
 section[data-state="reconnecting"]::before,

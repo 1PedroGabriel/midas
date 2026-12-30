@@ -372,7 +372,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,pre:focus-visible{
 export const js = `const bs=[...document.querySelectorAll(".bar button,.bar input[type=submit]")];
 const hint=document.querySelector(".hint");
 const disc=document.querySelector(".bar input[type=submit]");
-let last,t,away,mouse,armT;
+let last,t,away,mouse,armT,prevOk,prevMsg;
 const armed=()=>disc&&disc.dataset.armed==="1";
 const disarm=()=>{clearTimeout(armT);if(!armed())return;disc.dataset.armed="0";disc.value=disc.dataset.label;disc.classList.remove("danger");show()};
 const sized=()=>innerWidth>=360&&innerHeight>=300;
@@ -380,25 +380,24 @@ const calm=()=>performance.now()-last>=1000;
 const ready=()=>!document.hidden&&sized()&&calm()&&(away||mouse===false);
 const show=()=>{
   const ok=ready();
+  const msg=ok?(armed()?hint?.dataset.confirm||"":""):(!sized()?hint?.dataset.size:!away&&mouse!==false?hint?.dataset.move:hint?.dataset.wait)||"";
+  if(ok===prevOk&&msg===prevMsg)return;
+  prevOk=ok;prevMsg=msg;
   for(const b of bs){
     b.classList.toggle("wait",!ok);
     if(ok)b.removeAttribute("aria-describedby");
     else b.setAttribute("aria-describedby","bar-hint");
   }
   if(!hint)return;
-  if(ok){
-    if(armed()){hint.hidden=false;hint.textContent=hint.dataset.confirm;return}
-    hint.textContent="";hint.hidden=true;return;
-  }
-  hint.hidden=false;
-  hint.textContent=!sized()?hint.dataset.size:!away&&mouse!==false?hint.dataset.move:hint.dataset.wait;
+  hint.hidden=!msg;
+  hint.textContent=msg;
 };
 const rest=()=>{last=performance.now();show();clearTimeout(t);t=setTimeout(show,1050)};
 const appear=()=>{away=false;mouse=matchMedia("(pointer: coarse)").matches?false:undefined;disarm();rest()};
 document.addEventListener("visibilitychange",appear);
 window.addEventListener("focus",appear);
 window.addEventListener("resize",show);
-document.addEventListener("pointermove",(e)=>{if(e.pointerType==="mouse"&&!bs.some(b=>b.contains(e.target))){away=true;show()}});
+document.addEventListener("pointermove",(e)=>{if(away||e.pointerType!=="mouse")return;if(!bs.some(b=>b.contains(e.target))){away=true;show()}});
 document.addEventListener("pointerdown",(e)=>{mouse=e.pointerType==="mouse";if(disc&&!disc.contains(e.target))disarm();show()},true);
 document.addEventListener("keydown",(e)=>{mouse=false;if(e.key==="Escape")disarm();show()},true);
 for(const f of document.querySelectorAll(".bar form")){

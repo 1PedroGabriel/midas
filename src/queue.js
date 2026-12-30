@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sameToken } from "./local.js";
+import { tokenMatcher } from "./local.js";
 const text = z.string().max(240),
   pair = z.tuple([z.number(), z.number()]);
 const maxRecord = (limit) =>
@@ -191,6 +191,7 @@ export class Queue {
     };
   }
   middleware(token) {
+    const checkToken = tokenMatcher(token);
     return async (req, res, next) => {
       if (req.url !== "/__midas") return next();
       const origin = "http://127.0.0.1:" + req.socket.localPort;
@@ -198,7 +199,7 @@ export class Queue {
         req.method !== "POST" ||
         req.headers.origin !== origin ||
         "http://" + req.headers.host !== origin ||
-        !sameToken(req.headers.authorization, token) ||
+        !checkToken(req.headers.authorization) ||
         (req.headers["content-type"] || "")
           .split(";")[0]
           .trim()

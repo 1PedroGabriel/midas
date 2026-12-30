@@ -277,8 +277,9 @@ export async function scanAsync(root, copyTo, skipLinks = false) {
     made = copyTo ? new Set() : null,
     work = [];
   files.stats = stats;
-  function collect(dir) {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  async function collect(dir) {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
       const path = join(dir, entry.name),
         key = relative(root, path);
       if (skipped(key)) continue;
@@ -286,21 +287,24 @@ export async function scanAsync(root, copyTo, skipLinks = false) {
         if (!skipLinks) throw Error("Unsupported draft link: " + key);
         continue;
       }
-      if (entry.isDirectory()) collect(path);
+      if (entry.isDirectory()) {
+        await collect(path);
+        continue;
+      }
       if (!entry.isFile()) continue;
       let target = null;
       if (copyTo) {
         target = join(copyTo, key);
         const parent = dirname(target);
         if (!made.has(parent)) {
-          fs.mkdirSync(parent, { recursive: true });
+          await fs.promises.mkdir(parent, { recursive: true });
           made.add(parent);
         }
       }
       work.push({ path, key, target });
     }
   }
-  collect(root);
+  await collect(root);
   const cachedAt = Date.now();
   await runPool(work, 16, async ({ path, key, target }) => {
     const st = await fs.promises.lstat(path);

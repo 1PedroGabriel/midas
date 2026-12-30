@@ -51,7 +51,11 @@ export function connect($, token, onClosed, onJobs) {
     $("clear").hidden = true;
     $("prompt").focus();
   };
+  let lastStatusKey = "";
   function status(state, agent) {
+    const statusKey = state + "|" + (agent || "");
+    if (statusKey === lastStatusKey) return;
+    lastStatusKey = statusKey;
     const el = $("status");
     el.dataset.state = state;
     el.toggleAttribute("data-online", state === "online");
@@ -172,9 +176,10 @@ export function connect($, token, onClosed, onJobs) {
   let pinned = true;
   list.onscroll = () =>
     (pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 24);
-  new ResizeObserver(() => {
+  const listObserver = new ResizeObserver(() => {
     if (pinned) list.scrollTop = list.scrollHeight;
-  }).observe(list);
+  });
+  listObserver.observe(list);
   // Updates only what changed: screen readers hear new text once and reading position is kept.
   function render(jobs, undoId) {
     last = jobs;
@@ -345,6 +350,7 @@ export function connect($, token, onClosed, onJobs) {
     if (closed) return;
     closed = true;
     reload.close();
+    listObserver.disconnect();
     clearTimeout(pollTimer);
     document.removeEventListener("visibilitychange", stream);
     for (const stop of timers) stop();
@@ -410,7 +416,7 @@ export function connect($, token, onClosed, onJobs) {
       stream();
       document.addEventListener("visibilitychange", stream);
     }
-    loop();
+    if (!busy && !closed) loop();
   }
   return { rpc, error, start };
 }

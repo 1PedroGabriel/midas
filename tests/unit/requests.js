@@ -336,7 +336,70 @@ test("Queue accepts selection.region and recovering; finished edit supports 1-cl
       "<h1>before</h1>",
     );
     const revAfterUndo = Number((await fetch(base)).headers.get("x-midas-rev"));
-    assert(revAfterUndo > revBeforeUndo, "undo must bump rev for reload");
+    assert.equal(
+      revAfterUndo > revBeforeUndo,
+      true,
+      "undo must bump rev for reload",
+    );
+    // finish_request({ wait: true }) finishes and immediately claims the next request in one call,
+    // and compacts empty selection fields.
+    const nextA = randomUUID();
+    const nextB = randomUUID();
+    await post({
+      action: "submit",
+      id: nextA,
+      prompt: "first chained",
+      selection: {
+        viewport: [800, 600],
+        scroll: [0, 0],
+        items: [
+          {
+            source: null,
+            component: null,
+            tag: "h1",
+            path: "body > h1:nth-child(1)",
+            classes: "",
+            box: [0, 0, 100, 20],
+            styles: {},
+            variables: {},
+            parents: [],
+            scroll: [],
+            related: [],
+          },
+        ],
+        scope: "instance",
+        changes: {},
+      },
+    });
+    const claimedA = await call("wait_for_request", { seconds: 1 });
+    assert.equal(claimedA.id, nextA);
+    assert.equal("changes" in claimedA.selection, false);
+    assert.equal("source" in claimedA.selection.items[0], false);
+    assert.equal("styles" in claimedA.selection.items[0], false);
+    assert.equal("feedback" in claimedA, false);
+    const chained = call("finish_request", {
+      id: nextA,
+      feedback: "Done A",
+      wait: true,
+    });
+    await pause(50);
+    await post({
+      action: "submit",
+      id: nextB,
+      prompt: "second chained",
+      selection: {
+        viewport: [800, 600],
+        scroll: [0, 0],
+        items: [],
+        scope: "instance",
+        changes: {},
+      },
+    });
+    const claimedB = await chained;
+    assert.equal(claimedB.ok, true);
+    assert.equal(claimedB.id, nextB);
+    assert.equal(claimedB.prompt, "second chained");
+    await call("finish_request", { id: nextB, feedback: "Done B" });
     await call("close_design");
   } finally {
     await client.close();

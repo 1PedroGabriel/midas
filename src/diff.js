@@ -2,9 +2,27 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const nullDev = process.platform === "win32" ? "NUL" : "/dev/null";
-function pureDiff(label, before, after) {
+function pureDiff(label, before, after, maxBytes = 0) {
   const readLines = (file) => {
-    const buf = fs.readFileSync(file);
+    let buf;
+    if (maxBytes > 0 && (before === undefined || after === undefined)) {
+      const cap = maxBytes + 4096;
+      const st = fs.statSync(file);
+      if (st.size > cap) {
+        buf = Buffer.allocUnsafe(cap);
+        const fd = fs.openSync(file, "r");
+        try {
+          const n = fs.readSync(fd, buf, 0, cap, 0);
+          buf = buf.subarray(0, n);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } else {
+        buf = fs.readFileSync(file);
+      }
+    } else {
+      buf = fs.readFileSync(file);
+    }
     if (buf.includes(0)) return null;
     if (!buf.length) return [];
     const text = buf.toString("utf8");
@@ -68,11 +86,11 @@ function pureDiff(label, before, after) {
 }
 
 // Unified diff of one file. An undefined path means that side does not exist.
-export function diffFile(key, before, after) {
+export function diffFile(key, before, after, maxBytes = 0) {
   const label = key.replaceAll("\\", "/");
   // Pure additions and deletions need no git subprocess spawn.
   if (before === undefined || after === undefined)
-    return pureDiff(label, before, after);
+    return pureDiff(label, before, after, maxBytes);
   const origPath = before ?? nullDev;
   const draftPath = after ?? nullDev;
   try {
