@@ -61,7 +61,10 @@ try {
   } else if ((command === "doctor" || command === "uninstall") && resolves) {
     if (command === "doctor") {
       try {
-        process.env.MIDAS_RUNTIME_ROOT = runtimePlan(src).dest;
+        const dest = runtimePlan(src).dest;
+        process.env.MIDAS_RUNTIME_ROOT = fs.existsSync(dest)
+          ? fs.realpathSync.native(dest)
+          : dest;
       } catch {
         process.env.MIDAS_RUNTIME_ROOT = src;
       }

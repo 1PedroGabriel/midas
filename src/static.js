@@ -33,7 +33,7 @@ const types = {
 // Serves a plain folder, with the overlay and source positions added to its pages.
 export function createStatic(root) {
   const htmlCache = new Map();
-  const realRoot = root ? fs.realpathSync(root) : null;
+  const realRoot = root ? fs.realpathSync.native(root) : null;
   const rootPrefix =
     realRoot && (realRoot.endsWith(sep) ? realRoot : realRoot + sep);
   const statOrNull = (p) =>
