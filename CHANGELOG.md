@@ -2,6 +2,18 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.5.0
+
+### Added
+
+- **Opt-in anonymous telemetry (`src/telemetry.js`, `cli.js`, `TELEMETRY.md`):** strictly off by default; shows a discrete, non-blocking first-open consent prompt in the browser panel (EN/PT-BR), sends only `{ event, version }` (`session_started` and `request_sent`), honors `DO_NOT_TRACK=1` and `MIDAS_TELEMETRY=0`, adds `npx -y midas-ui telemetry [status|on|off]`, and includes the open-source zero-IP Cloudflare Worker + D1 collector in `docs/telemetry-worker/`.
+- **Close Midas button in the browser panel (`src/inspector/panel.html`, `src/queue.js`, `src/server.js`):** end design mode directly from the browser header and wake `wait_for_request` with `{ status: "closed" }` without returning to chat.
+
+### Changed
+
+- **Deterministic per-project preview port (`src/host.js`, `src/server.js`):** binds `127.0.0.1` to a stable port per project (`45000–49999` with ephemeral fallback) so `localStorage`, cookies, and API CORS origins persist across sessions.
+- **Route & query URLs in `open_design` (`src/local.js`, `src/server.js`):** `url` now accepts local paths and query strings (e.g. `http://localhost:3000/dashboard?tab=1`) and opens directly at that route while proxying the root origin.
+
 ## 0.4.5
 
 ### Changed

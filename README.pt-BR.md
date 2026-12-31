@@ -133,7 +133,7 @@ Segure `Alt+V` (ou clique no botão de microfone) para ditar — há uma janela 
 - **Qualquer stack web, zero mudança no app:** Funciona com React, Vue, Svelte, Next.js, Astro, Rails, Django, Laravel ou uma pasta simples com `index.html`. Não adiciona dependência nem código ao seu projeto.
 - **Seguro por padrão:** Quando o Midas sobe seu app ou serve HTML estático, o agente edita apenas `.midas-drafts/`. Em repositórios git via proxy, as edições ficam numa branch temporária `midas/preview-*`. Nada altera seus arquivos reais até você clicar em **Aplicar**.
 - **Seu navegador, seu agente:** Continue no Chrome, Edge, Firefox ou Arc usando o agente de código que você já prefere.
-- **100% local e privado:** Roda apenas em `127.0.0.1` com token por sessão e validação de origem. Sem telemetria, conta ou serviço em nuvem.
+- **100% local e privado por padrão:** Roda apenas em `127.0.0.1` com token por sessão e validação de origem. Sem conta ou serviço em nuvem; a telemetria anônima é estritamente opt-in e desativada por padrão ([TELEMETRY.md](TELEMETRY.md)).
 
 ## Comparação
 
@@ -203,7 +203,7 @@ No macOS, `Alt` é a tecla `Option`. Sem seleção ativa, o pedido vale para a p
 
 **Quais frameworks funcionam?** Qualquer app web com servidor de dev local (React, Vue, Svelte, Angular, Next.js, Nuxt, Astro, Remix, Rails, Django, Laravel, etc.) ou uma pasta com `index.html`.
 
-**Ele envia meu código ou dados para algum lugar?** Não. Não há telemetria, conta nem serviço hospedado. Depois que o npm baixa o pacote, o Midas roda offline (a voz usa a API do navegador ou um CLI local opcional do Whisper). Seu agente envia apenas o que lê normalmente ao próprio provedor de modelo.
+**Ele envia meu código ou dados para algum lugar?** Não. O Midas é local e privado por padrão — a telemetria anônima opcional (`session_started`, `request_sent`, `version`) é estritamente opt-in e fica desativada até você ativar (veja [TELEMETRY.md](TELEMETRY.md)). A voz usa a API do navegador ou um CLI local opcional do Whisper. Seu agente envia apenas o que lê normalmente ao próprio provedor de modelo.
 
 **O Midas consome tokens enquanto fica ocioso?** Não — aguardar em `wait_for_request` consome **0 tokens** (os keepalives de 20s são notificações MCP de progresso, não turnos do modelo). Em agentes instalados, a espera fica aberta por até 30 minutos antes de um curto turno de renovação. Diga **"Feche o Midas"** ao sair por várias horas.
 

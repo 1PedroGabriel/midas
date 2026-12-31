@@ -15,6 +15,22 @@ export function loopback(url) {
   return u;
 }
 
+export function parseLocalTarget(url) {
+  const u = new URL(url);
+  if (u.protocol !== "http:" || !loopbackNames.includes(u.hostname))
+    throw Error(
+      "Pass a local http dev server URL (localhost, 127.0.0.1 or [::1])",
+    );
+  if (u.username || u.password)
+    throw Error(
+      "Pass the root of a local http dev server URL (for example http://127.0.0.1:3000)",
+    );
+  return {
+    upstream: new URL(u.origin + "/"),
+    startPath: u.pathname + u.search,
+  };
+}
+
 export const loopbackNames = ["localhost", "127.0.0.1", "[::1]"];
 export const bare = (u) => u.hostname.replace(/^\[|\]$/g, "");
 

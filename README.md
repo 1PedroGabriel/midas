@@ -133,7 +133,7 @@ Hold `Alt+V` (or click the mic button) to dictate a request — there is a 1.2s 
 - **Any web stack, zero app changes:** Works with React, Vue, Svelte, Next.js, Astro, Rails, Django, Laravel or a plain folder with `index.html`. No dependencies or code added to your project.
 - **Safe by default:** When Midas starts your app or serves static HTML, edits go to `.midas-drafts/`. On proxied git repos, edits are isolated on a temporary `midas/preview-*` branch. Nothing touches your working files until you press **Apply**.
 - **Your browser, your agent:** Keep Chrome, Edge, Firefox or Arc and use whichever coding agent you already pay for.
-- **100% local and private:** Runs only on `127.0.0.1` with session tokens and origin checks. Zero telemetry, accounts or cloud services.
+- **100% local and private by default:** Runs only on `127.0.0.1` with session tokens and origin checks. No accounts or cloud services; anonymous telemetry is strictly opt-in and off by default ([TELEMETRY.md](TELEMETRY.md)).
 
 ## How it compares
 
@@ -203,7 +203,7 @@ On macOS, `Alt` is `Option`. Leave nothing selected to target the whole page. Gi
 
 **Which frameworks work?** Any web app with a local dev server (React, Vue, Svelte, Angular, Next.js, Nuxt, Astro, Remix, Rails, Django, Laravel, etc.) or a plain `index.html` folder.
 
-**Does it send my code or data anywhere?** No. There is no telemetry, account or hosted service. After npm downloads the package, Midas runs offline (voice dictation uses your browser's Speech API or an optional local Whisper CLI). Your agent sends only what it normally reads to its own model provider.
+**Does it send my code or data anywhere?** No. Midas is local and private by default — optional anonymous telemetry (`session_started`, `request_sent`, `version`) is strictly opt-in and off unless you enable it (see [TELEMETRY.md](TELEMETRY.md)). Voice dictation uses your browser's Speech API or an optional local Whisper CLI. Your agent sends only what it normally reads to its own model provider.
 
 **Does Midas burn tokens while idle?** No — waiting inside `wait_for_request` consumes **0 tokens** (20s keepalives are MCP progress notifications, not model turns). Installed agents keep the wait open up to 30 minutes before a short renewal turn. Tell the agent **"Close Midas"** when stepping away for hours.
 

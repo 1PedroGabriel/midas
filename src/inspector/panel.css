@@ -454,6 +454,10 @@ header button {
 header button:hover:enabled {
   color: var(--fg);
 }
+#closeSession:hover:enabled {
+  color: var(--bad-text);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
 #fold[aria-expanded="true"] .plus {
   display: none;
 }
@@ -1100,6 +1104,53 @@ footer small {
 }
 #send:active:enabled {
   transform: scale(0.98);
+}
+
+/* Opt-in anonymous telemetry prompt */
+#telemetry {
+  margin: 6px 10px 0;
+  padding: 9px 10px;
+  background: var(--well);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+#telemetry strong {
+  display: block;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+#telemetry p {
+  margin: 0 0 8px;
+}
+.telemetry-actions {
+  display: flex;
+  gap: 6px;
+}
+.telemetry-actions button {
+  min-height: 26px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+#telemetryAllow {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+#telemetryAllow:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+#telemetryDeny {
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+}
+#telemetryDeny:hover:enabled {
+  color: var(--fg);
 }
 
 /* Voice input — quiet, zero clutter when off */

@@ -118,6 +118,17 @@ const dict = {
   copyResume: ["Copy resume prompt", "Copiar 'Retome o Midas'"],
   resumePrompt: ["Resume Midas", "Retome o Midas"],
   copied: ["Copied", "Copiado"],
+  closeSession: ["Close Midas", "Encerrar Midas"],
+  telemetryTitle: ["Help improve Midas", "Ajude a melhorar o Midas"],
+  telemetryBody: [
+    "Share anonymous usage statistics (session_started, request_sent, version). We never collect your code, prompts, URLs or personal information.",
+    "Compartilhe estatísticas anônimas de uso (session_started, request_sent, versão). Nunca coletamos código, prompts, URLs ou dados pessoais.",
+  ],
+  telemetryAllow: [
+    "Allow anonymous statistics",
+    "Permitir estatísticas anônimas",
+  ],
+  telemetryDeny: ["No thanks", "Não, obrigado"],
   queued: ["Queued", "Na fila"],
   active: ["In progress", "Em andamento"],
   done: ["Done", "Concluído"],

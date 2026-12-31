@@ -13,6 +13,7 @@ Commands:
   update     Refresh the runtime, MCP entry and skill
   doctor     Check the configuration without changing it
   uninstall  Remove the MCP entry and skill
+  telemetry  View or toggle opt-in anonymous telemetry (status|on|off)
   serve      Run the MCP server on stdio (what agents launch)
 
 Agents: claude, codex, cursor, agy. Default: every detected agent.
@@ -37,15 +38,54 @@ try {
     console.log(help);
     process.exit(0);
   }
-  if (!["install", "update", "uninstall", "doctor", "serve"].includes(command))
+  if (
+    ![
+      "install",
+      "update",
+      "uninstall",
+      "doctor",
+      "serve",
+      "telemetry",
+    ].includes(command)
+  )
     throw Error(`Unknown command "${command}". Run: npx -y midas-ui --help`);
   const bad =
     command === "serve"
       ? options[0]
-      : options.find(
-          (o) => !["--project", "codex", "claude", "cursor", "agy"].includes(o),
-        );
+      : command === "telemetry"
+        ? options.length > 1 ||
+          (options[0] && !["status", "on", "off"].includes(options[0]))
+          ? options[options.length > 1 ? 1 : 0]
+          : undefined
+        : options.find(
+            (o) =>
+              !["--project", "codex", "claude", "cursor", "agy"].includes(o),
+          );
   if (bad) throw Error(`Unknown option "${bad}". Run: npx -y midas-ui --help`);
+  if (command === "telemetry") {
+    const { setTelemetryEnabled, telemetryStatus } =
+      await import("./src/telemetry.js");
+    const sub = options[0] || "status";
+    if (sub === "on") {
+      setTelemetryEnabled(true);
+      console.log(
+        "Anonymous telemetry enabled (sends only session_started, request_sent, and version).",
+      );
+    } else if (sub === "off") {
+      setTelemetryEnabled(false);
+      console.log("Anonymous telemetry disabled.");
+    } else {
+      const s = telemetryStatus();
+      const label = s.state === "prompt" ? "not set (off by default)" : s.state;
+      console.log(
+        `Telemetry: ${label} (source: ${s.source}${s.endpointConfigured ? "" : ", no endpoint configured"}).`,
+      );
+      console.log(
+        "Override anytime with DO_NOT_TRACK=1, MIDAS_TELEMETRY=0, or `midas-ui telemetry on|off`.",
+      );
+    }
+    process.exit(0);
+  }
   const src = import.meta.dirname;
   const pkg = JSON.parse(fs.readFileSync(join(src, "package.json"), "utf8"));
   const resolves = Object.keys(pkg.dependencies).every((dep) => {

@@ -27,6 +27,7 @@ await client.connect(
   new StdioClientTransport({
     command: process.execPath,
     args: ["src/server.js"],
+    env: { ...process.env, MIDAS_TELEMETRY: "0" },
   }),
 );
 const browser = await chromium.launch(

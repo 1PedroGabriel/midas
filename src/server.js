@@ -11,11 +11,16 @@ import { Diagnostics } from "./diagnostics.js";
 import { createReview } from "./review.js";
 import { maxWait, waitSeconds } from "./wait.js";
 import { statSync } from "node:fs";
-import { createHost } from "./host.js";
-import { loopback, openBrowser, reachable } from "./local.js";
+import { createHost, projectPort } from "./host.js";
+import { openBrowser, parseLocalTarget, reachable } from "./local.js";
 import { detectTarget } from "./detect.js";
 import { isServerTemplate } from "./reload.js";
 import { startDevServer } from "./runner.js";
+import {
+  sendTelemetry,
+  setTelemetryEnabled,
+  telemetryStatus,
+} from "./telemetry.js";
 import pkg from "../package.json" with { type: "json" };
 // Agents without the Midas skill operate from these instructions and the tool descriptions.
 const instructions = `Midas lets the user point at elements in their running web app and request edits right there.
@@ -319,7 +324,7 @@ tool(
       .url()
       .optional()
       .describe(
-        "Local url of a running dev server (e.g. http://127.0.0.1:3000).",
+        "Local url of a running dev server (e.g. http://127.0.0.1:3000 or http://localhost:3000/dashboard).",
       ),
     command: z
       .string()
@@ -337,7 +342,9 @@ tool(
       throw Error(
         "Pass either url (already-running server) or command (managed draft), not both.",
       );
-    let upstream = target ? loopback(target) : undefined;
+    const parsedTarget = target ? parseLocalTarget(target) : undefined;
+    let upstream = parsedTarget?.upstream;
+    const startPath = parsedTarget?.startPath || "/";
     if (opening)
       throw Error(
         "open_design is already starting. Wait for it to finish, then call it again.",
@@ -360,11 +367,13 @@ tool(
             session.root +
             ". Call close_design, then open_design again.",
         );
-      const link = session.url + "#midas=" + session.token;
+      const baseHref =
+        startPath !== "/" ? new URL(startPath, session.url).href : session.url;
+      const link = baseHref + "#midas=" + session.token;
       if (browser) openBrowser(link);
       return {
         status: "open",
-        url: browser ? session.url : link,
+        url: browser ? baseHref : link,
         ...(session.draft &&
           !session.draft.isBranch && {
             draft: session.draft.root,
@@ -383,6 +392,18 @@ tool(
           diagnostics = new Diagnostics();
         queue.onProblem = (kind, text) => diagnostics.add(kind, text);
         queue.onUndo = undoFinished;
+        queue.onClose = () => {
+          close().catch(() => {});
+        };
+        queue.onTelemetry = (enabled) => {
+          setTelemetryEnabled(enabled);
+          queue.telemetry = telemetryStatus().state;
+          if (enabled) sendTelemetry("session_started", pkg.version);
+        };
+        queue.onSubmit = () => {
+          sendTelemetry("request_sent", pkg.version);
+        };
+        queue.telemetry = telemetryStatus().state;
         const found = await detectTarget(root, { command, upstream });
         const { mode, script, root: effectiveRoot } = found;
         upstream = found.upstream;
@@ -430,6 +451,7 @@ tool(
           root: mode === "static" ? draft?.root : undefined,
           watchRoot: draft?.root || effectiveRoot,
           onResponse: (...args) => diagnostics.http(...args),
+          preferredPort: projectPort(effectiveRoot),
         });
         if (mode === "managed") {
           await Promise.all([runnerPromise, reviewPromise]);
@@ -466,13 +488,15 @@ tool(
         };
         unfinished.delete(root);
         watchBreakage(session);
-        const targetUrl = url + "#midas=" + token;
+        sendTelemetry("session_started", pkg.version);
+        const baseHref = startPath !== "/" ? new URL(startPath, url).href : url;
+        const targetUrl = baseHref + "#midas=" + token;
         if (browser) openBrowser(targetUrl);
         return {
           status: "open",
           ...(draft && !draft.isBranch && { draft: draft.root }),
           ...workspace(effectiveRoot, draft),
-          url: browser ? url : targetUrl,
+          url: browser ? baseHref : targetUrl,
           // A resumed draft carries edits from an earlier session that are not applied yet.
           ...(draft?.resumed && pending.length && { resumed: slash(pending) }),
           next: next(draft),

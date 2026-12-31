@@ -46,6 +46,7 @@ try {
     new StdioClientTransport({
       command: process.execPath,
       args: [process.env.MIDAS_SERVER || "src/server.js"],
+      env: { ...process.env, MIDAS_TELEMETRY: "0" },
     }),
   );
   assert.equal((await client.listTools()).tools.length, 10);

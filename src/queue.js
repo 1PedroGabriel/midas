@@ -46,6 +46,8 @@ const selection = z.object({
 });
 const message = z.discriminatedUnion("action", [
   z.object({ action: z.literal("poll") }),
+  z.object({ action: z.literal("close") }),
+  z.object({ action: z.literal("telemetry"), enabled: z.boolean() }),
   z.object({ action: z.literal("cancel"), id: z.string().uuid() }),
   z.object({ action: z.literal("undo"), id: z.string().uuid() }),
   z.object({ action: z.literal("select"), selection }),
@@ -79,7 +81,11 @@ export class Queue {
   baseBranch = null;
   undoId = null;
   recovering = false;
+  telemetry = null;
   onUndo = null;
+  onClose = null;
+  onTelemetry = null;
+  onSubmit = null;
   wake() {
     for (const f of [...this.listeners]) f();
   }
@@ -147,6 +153,7 @@ export class Queue {
         }),
         ...(this.undoId && { undoId: this.undoId }),
         ...(this.recovering && { recovering: true }),
+        ...(this.telemetry && { telemetry: this.telemetry }),
         agent: this.agentState(),
       };
     }
@@ -169,6 +176,7 @@ export class Queue {
         status: "queued",
         feedback: "",
       });
+      this.onSubmit?.();
       this.wake();
     }
     if (m.action === "cancel") {
@@ -177,6 +185,9 @@ export class Queue {
         this.update(m.id, "", "cancelled");
     }
     if (m.action === "undo") this.onUndo?.(m.id);
+    if (m.action === "telemetry") this.onTelemetry?.(m.enabled);
+    const closing = m.action === "close";
+    if (closing) setImmediate(() => this.onClose?.());
     return {
       jobs: [...this.jobs.values()].map(({ selection, ...rest }) => rest),
       draft: this.draft,
@@ -187,6 +198,8 @@ export class Queue {
       }),
       ...(this.undoId && { undoId: this.undoId }),
       ...(this.recovering && { recovering: true }),
+      ...(this.telemetry && { telemetry: this.telemetry }),
+      ...(closing && { closing: true }),
       agent: this.agentState(),
     };
   }

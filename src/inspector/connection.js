@@ -15,6 +15,8 @@ export function connect($, token, onClosed, onJobs) {
     idleSince = 0,
     pollTimer = 0;
   const reload = attachReload($, token, () => end());
+  const closeBtn = $("closeSession");
+  const telemetryEl = $("telemetry");
   const timers = [],
     rendered = new Map(),
     threadKey = "midas:thread",
@@ -140,8 +142,21 @@ export function connect($, token, onClosed, onJobs) {
         reload.handleRev(nextNum, res.headers.get("x-midas-kind"), files);
       }
     }
-    const { jobs, draft, review, branch, agent, undoId, recovering } =
-      await res.json();
+    const {
+      jobs,
+      draft,
+      review,
+      branch,
+      agent,
+      undoId,
+      recovering,
+      telemetry,
+      closing,
+    } = await res.json();
+    if (closing) {
+      end();
+      return;
+    }
     const agentState =
       agent === "waiting" || agent === "busy" || agent === "idle"
         ? agent
@@ -167,6 +182,7 @@ export function connect($, token, onClosed, onJobs) {
     status("online", agentState);
     idle(jobs, agentState);
     renderRecovering(recovering);
+    renderTelemetry(telemetry);
     render(jobs, undoId);
     onJobs?.(jobs);
     drafted(draft, review, branch);
@@ -346,6 +362,33 @@ export function connect($, token, onClosed, onJobs) {
     }
     panel?.toggleAttribute("data-recovering", active);
   }
+  let lastTelemetry = null;
+  function renderTelemetry(state) {
+    const show = !closed && state === "prompt";
+    if (show === lastTelemetry) return;
+    lastTelemetry = show;
+    if (telemetryEl) telemetryEl.hidden = !show;
+  }
+  if ($("telemetryAllow"))
+    $("telemetryAllow").onclick = () => {
+      renderTelemetry("on");
+      rpc({ action: "telemetry", enabled: true }).catch(error);
+    };
+  if ($("telemetryDeny"))
+    $("telemetryDeny").onclick = () => {
+      renderTelemetry("off");
+      rpc({ action: "telemetry", enabled: false }).catch(error);
+    };
+  if (closeBtn) {
+    closeBtn.hidden = !token;
+    closeBtn.onclick = () => {
+      if (closed) return;
+      closeBtn.disabled = true;
+      rpc({ action: "close" })
+        .catch(() => {})
+        .finally(() => end());
+    };
+  }
   function end() {
     if (closed) return;
     closed = true;
@@ -355,6 +398,8 @@ export function connect($, token, onClosed, onJobs) {
     document.removeEventListener("visibilitychange", stream);
     for (const stop of timers) stop();
     actionError = connError = "";
+    if (closeBtn) closeBtn.hidden = true;
+    renderTelemetry("off");
     status("ended");
     renderRecovering(false);
     $("notice").removeAttribute("data-warn");

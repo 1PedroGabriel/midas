@@ -7,9 +7,9 @@ import os from "node:os";
 import { join } from "node:path";
 import { Queue } from "../../src/queue.js";
 import { Diagnostics } from "../../src/diagnostics.js";
-import { createHost } from "../../src/host.js";
+import { createHost, projectPort } from "../../src/host.js";
 import { inject } from "../../src/inject.js";
-import { loopback } from "../../src/local.js";
+import { loopback, parseLocalTarget } from "../../src/local.js";
 import { tail, withHost, withProject, pause } from "../helpers.js";
 
 test("static host serves instrumented HTML/HTM, allows .well-known, MIME types and hides dotfiles", async () => {
@@ -56,6 +56,11 @@ test("loopback and inject enforce local HTTP and safe HTML injection", () => {
   assert.equal(loopback("http://localhost:3000").hostname, "localhost");
   assert.equal(loopback("http://127.0.0.1:5173").hostname, "127.0.0.1");
   assert.equal(loopback("http://[::1]:3000").hostname, "[::1]");
+  const parsed = parseLocalTarget("http://localhost:3000/dashboard?tab=1#sec");
+  assert.equal(parsed.upstream.origin, "http://localhost:3000");
+  assert.equal(parsed.startPath, "/dashboard?tab=1");
+  assert.throws(() => parseLocalTarget("http://user:pass@localhost:3000/"));
+  assert.throws(() => parseLocalTarget("https://localhost:3000/dashboard"));
   for (const bad of [
     "https://127.0.0.1:3000",
     "http://example.com",
@@ -68,6 +73,34 @@ test("loopback and inject enforce local HTTP and safe HTML injection", () => {
   assert.match(upper, /<script[^>]*><\/script><\/BODY><\/HTML>$/);
   const inScript = inject('<script>const s="</body>";</script><body>x</body>');
   assert.match(inScript, /const s="<\/body>";<\/script><body>x<script/);
+});
+
+test("projectPort is deterministic and createHost falls back when preferredPort is busy", async () => {
+  const p1 = projectPort("/tmp/demo-app");
+  const p2 = projectPort("/tmp/demo-app");
+  assert.equal(p1, p2);
+  assert(p1 >= 45000 && p1 < 50000);
+  await withProject({ "index.html": "<p>ok</p>" }, async (dir) => {
+    const first = await createHost({
+      queue: new Queue(),
+      token: "t1",
+      root: dir,
+      preferredPort: p1,
+    });
+    const second = await createHost({
+      queue: new Queue(),
+      token: "t2",
+      root: dir,
+      preferredPort: p1,
+    });
+    try {
+      assert.equal(Number(new URL(first.url).port), p1);
+      assert.notEqual(new URL(second.url).port, new URL(first.url).port);
+    } finally {
+      await second.close();
+      await first.close();
+    }
+  });
 });
 
 test("the host survives bad requests and leaves the app's own traffic alone", async () => {

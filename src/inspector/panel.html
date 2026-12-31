@@ -45,6 +45,16 @@
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M5 12h14" />
         <path class="plus" d="M12 5v14" />
+      </svg></button
+    ><button
+      id="closeSession"
+      type="button"
+      title="{{closeSession}}"
+      aria-label="{{closeSession}}"
+      hidden
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M6 6l12 12M18 6 6 18" />
       </svg>
     </button>
   </header>
@@ -158,6 +168,14 @@
     <p id="recovering" role="status" hidden></p>
     <p id="notice" role="status"></p>
     <p id="draft" role="status" hidden></p>
+    <div id="telemetry" role="region" aria-label="{{telemetryTitle}}" hidden>
+      <strong>{{telemetryTitle}}</strong>
+      <p>{{telemetryBody}}</p>
+      <div class="telemetry-actions">
+        <button id="telemetryAllow" type="button">{{telemetryAllow}}</button>
+        <button id="telemetryDeny" type="button">{{telemetryDeny}}</button>
+      </div>
+    </div>
     <div id="composer">
       <div id="changes"></div>
       <textarea

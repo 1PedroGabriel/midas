@@ -12,6 +12,11 @@ import { createTranscriber } from "./transcribe.js";
 const eventsPath = "/__midas/events";
 const transcribePath = "/__midas/transcribe";
 const scriptCache = new Map();
+export function projectPort(root) {
+  const key = process.platform === "win32" ? root.toLowerCase() : root;
+  const digest = createHash("sha256").update(key).digest();
+  return 45000 + (digest.readUInt16BE(0) % 5000);
+}
 // One local origin for overlay, bridge and app: either a reverse proxy in front of any dev server or a static file server.
 export async function createHost({
   queue,
@@ -21,6 +26,7 @@ export async function createHost({
   watchRoot = root,
   onResponse,
   hmrGraceMs = 650,
+  preferredPort,
 }) {
   const bridge = queue.middleware(token);
   const checkToken = tokenMatcher(token);
@@ -177,16 +183,30 @@ export async function createHost({
   server.on("upgrade", (req, socket, head) =>
     proxy ? proxy.upgrade(req, socket, head) : socket.destroy(),
   );
-  await new Promise((ok, fail) => {
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", fail);
-      server.on("error", () => {});
-      expectedHost = "127.0.0.1:" + server.address().port;
-      expectedOrigin = "http://" + expectedHost;
-      ok();
+  const tryListen = (port) =>
+    new Promise((ok, fail) => {
+      server.once("error", fail);
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", fail);
+        server.on("error", () => {});
+        expectedHost = "127.0.0.1:" + server.address().port;
+        expectedOrigin = "http://" + expectedHost;
+        ok();
+      });
     });
-  });
+  const wantPort =
+    Number.isInteger(preferredPort) &&
+    preferredPort >= 1024 &&
+    preferredPort <= 65535
+      ? preferredPort
+      : 0;
+  try {
+    await tryListen(wantPort);
+  } catch (e) {
+    if (wantPort && (e.code === "EADDRINUSE" || e.code === "EACCES"))
+      await tryListen(0);
+    else throw e;
+  }
   return {
     url: expectedOrigin + "/",
     bumpRev: reloader.bumpRev,
