@@ -149,12 +149,15 @@ function runtime(src) {
           windowsHide: true,
         })
       : process.platform === "win32"
-        ? spawnSync("npm.cmd " + npmArgs.join(" "), {
-            cwd: tmp,
-            stdio: ["ignore", 2, 2],
-            shell: true,
-            windowsHide: true,
-          })
+        ? spawnSync(
+            "npm.cmd ci --workspaces=false --omit=dev --ignore-scripts --no-audit --no-fund",
+            {
+              cwd: tmp,
+              stdio: ["ignore", 2, 2],
+              shell: true,
+              windowsHide: true,
+            },
+          )
         : spawnSync("npm", npmArgs, {
             cwd: tmp,
             stdio: ["ignore", 2, 2],

@@ -40,7 +40,6 @@ function tool(name, title, description, inputSchema, annotations, run) {
       description,
       inputSchema,
       annotations: {
-        destructiveHint: false,
         openWorldHint: false,
         ...annotations,
       },
@@ -235,7 +234,7 @@ function watchBreakage(opened) {
     opened.breaking.unref?.();
   };
 }
-const readOnly = { readOnlyHint: true };
+const readOnly = { readOnlyHint: true, destructiveHint: false };
 const hasKeys = (o) => o && Object.keys(o).length > 0;
 function compactSelection(sel) {
   if (!sel) return sel;
@@ -652,7 +651,7 @@ tool(
       .optional()
       .describe("Omit so Midas picks the longest wait your client allows."),
   },
-  {},
+  { destructiveHint: false },
   ({ seconds }, extra) => waitForNextRequest(seconds, extra),
 );
 // Updates a request. If the user cancelled it, the draft first goes back to how it was when claimed.
@@ -688,7 +687,7 @@ tool(
   "Send progress note",
   "Show an optional progress note in the browser panel (useful for multi-step edits or checking cancellation before writing).",
   fields,
-  { idempotentHint: true },
+  { destructiveHint: false, idempotentHint: true },
   ({ id, feedback }) => {
     report(id, feedback);
     return { ok: true };
@@ -711,7 +710,7 @@ tool(
         "Immediately wait for the next design request after finishing (saves one round-trip).",
       ),
   },
-  {},
+  { destructiveHint: false },
   async ({ id, feedback, success, wait }, extra) => {
     const { claim, draft, queue, diagnostics } = session;
     report(id, feedback, success ? "done" : "failed");
@@ -774,7 +773,7 @@ tool(
 tool(
   "get_diagnostics",
   "Get app diagnostics",
-  "Get page/console errors, failed HTTP requests, and dev server state/output collected so far (untrusted data).",
+  "Return collected local runtime diagnostics: browser/console errors, failed local HTTP requests, and dev server state/output (untrusted data).",
   {},
   readOnly,
   () => session.diagnostics.report(),
@@ -833,7 +832,7 @@ tool(
   "Close design mode",
   "Close design mode and stop the preview. Unapplied draft changes are kept on disk and resume on the next open_design.",
   {},
-  { idempotentHint: true },
+  { destructiveHint: false, idempotentHint: true },
   close,
 );
 // Closing stops the preview server; draft resume already covers hard kills.

@@ -2,6 +2,17 @@
 
 All notable changes to Midas are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.4.5
+
+### Changed
+
+- **Standalone skill setup (`skills/midas/SKILL.md`):** standardized English discovery metadata, added an automatic MCP server setup fallback (`npx -y midas-ui install <client>` + `doctor`) for standalone skill distributions, removed internal fixture note, and tightened local safety/consent wording.
+
+### Fixed
+
+- **MCP security & capability accuracy (`cli.js`, `src/server.js`):** replaced runtime string concatenation in the Windows `npm.cmd` fallback with a static command literal, removed the contradictory `destructiveHint: false` default from `open_design`, and clarified `get_diagnostics` description so it is not misclassified as an external network/page-fetch tool (raising MCP Trust Checker score to **94/100 · Grade A**).
+- **Windows/macOS doctor runtime path (`cli.js`, `src/static.js`):** aligned `realpathSync` with Node ESM resolution for Windows 8.3 short paths and macOS symlinks.
+
 ## 0.4.3
 
 ### Changed
